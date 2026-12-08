@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "muse-studio": {
+      "command": "npx",
+      "args": [
+        "tsx",
+        "mcp/server.ts"
+      ]
+    }
+  }
+}

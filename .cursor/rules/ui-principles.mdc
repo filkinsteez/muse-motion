@@ -1,0 +1,24 @@
+---
+description: Creative-tool UI craft principles for Eric's projects — zero layout jumps, zero superfluous chrome, established design systems, selection-driven inspectors.
+alwaysApply: true
+---
+
+# UI Craft Principles
+
+1. **Zero layout jumps within the same component.**
+   - Switching modes/tabs/options inside a panel (e.g., `Cut | Match | Zoom`, expanding/collapsing accordions, toggling conditional fields) must never shift horizontal widths or make controls jump.
+   - Always reserve scrollbar space (`scrollbar-gutter: stable`) on scrollable panels/inspectors so appearing/disappearing scrollbars never resize content width.
+   - Use `font-variant-numeric: tabular-nums` on every live number, timecode, and scrubber so values never jitter horizontally as digits change.
+   - Keep segmented controls, buttons, and icons sized so labels never truncate into ellipses (`"Bott..."`) and icons stay optically centered against text.
+
+2. **No superfluous controls or vibe-coded clichés.**
+   - Never add dropdowns or toggles for things that can be inferred automatically (e.g., no `"Import as: Auto (by file type)"` selector).
+   - Never duplicate actions (e.g., no collapsed sidebar rail with both an expand icon AND an icon+label button for the same toggle; no stray mystery status icons without context — silence means saved).
+   - Never put thick colored `border-left` accent stripes on rounded cards.
+   - Prefer established creative-tool design systems (Adobe Spectrum 2 + DialKit-style scrubbable parameter controls) over generic SaaS card-soup UIs.
+
+3. **Selection-driven, WYSIWYG inspectors.**
+   - Selecting an item on the timeline or stage (a message cue, entrance pill, punch-in marker, or beat) must scope the right inspector to **only** the relevant controls for that selection.
+   - Scrubbing any timing or transform parameter must visibly reflect on the canvas 1:1 — if the playhead is outside that parameter's active range, seek cleanly to a representative active frame rather than letting the user scrub a dead slider.
+   - Media panels must be directly actionable (drag onto canvas/timeline, 1-click replace, collapsible categories, newest items at top).
+   - Keyboard playback shortcuts (`Space` to play/pause) must work reliably in capture phase even when inspector buttons or accordion headers hold focus.

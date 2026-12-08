@@ -1,0 +1,860 @@
+{
+  "schemaVersion": 1,
+  "id": "parents-school-pickup",
+  "name": "Parents: school pickup",
+  "notes": "First fixture. Demo copy only, not approved product copy; fictional adult personas. The payoff screen is the coded SharedSpace stand-in (Field Notebook) until an approved family-hub frame is available.",
+  "revision": 148,
+  "createdAt": "2026-12-04T19:00:00.000Z",
+  "updatedAt": "2026-12-07T23:40:00.815Z",
+  "fps": 24,
+  "formats": [
+    "9x16",
+    "16x9",
+    "4x5"
+  ],
+  "defaultLocale": "en-US",
+  "locales": {
+    "en-US": {
+      "text": {},
+      "timing": {},
+      "participants": {},
+      "strings": {}
+    },
+    "ja-JP": {
+      "text": {
+        "request-1": "木曜の早めのお迎え、誰が行けるか確認して、ファミリーハブも更新しておいて。",
+        "request-2": "了解！",
+        "pickup-1": "木曜1時半のお迎え、ダンさん行けますか？",
+        "pickup-2": "はい、ダンが行けます。",
+        "pickup-3": "完了！お迎えはダンさん。"
+      },
+      "timing": {
+        "pickup-2": {
+          "inFrame": 62
+        }
+      },
+      "participants": {
+        "you": {
+          "ownerLabel": "あなた"
+        },
+        "muse-a": {
+          "ownerLabel": "あなたのMuse"
+        },
+        "muse-b": {
+          "ownerLabel": "ダンのMuse"
+        }
+      },
+      "strings": {
+        "card:end-card": "Museと、みんなで、もっとはかどる。",
+        "screen:payoff-phone:0:title": "PLACEHOLDER — 承認済みの共有スペース画面が必要です",
+        "screen:payoff-phone:0:body": "ファミリーハブ：カレンダー・担当者・ToDo",
+        "thread:request-phone:0:title": "会話履歴",
+        "thread:footer:title": "会話履歴はここまでです",
+        "thread:footer:body": "Muse同士のやり取りは上からすべて確認できます。"
+      }
+    },
+    "de-DE": {
+      "text": {
+        "request-1": "Finde heraus, wer am Donnerstag die frühe Abholung von der Schule übernehmen kann, und aktualisiere unseren Familien-Hub.",
+        "request-2": "Mach ich!",
+        "pickup-1": "Kann Dan am Donnerstag um 13:30 Uhr abholen?",
+        "pickup-2": "Ja, Dan kann das machen.",
+        "pickup-3": "Erledigt – Dan holt ab."
+      },
+      "timing": {
+        "pickup-2": {
+          "inFrame": 64
+        }
+      },
+      "participants": {
+        "you": {
+          "ownerLabel": "Du"
+        },
+        "muse-a": {
+          "ownerLabel": "Deine Muse"
+        },
+        "muse-b": {
+          "ownerLabel": "Dans Muse"
+        }
+      },
+      "strings": {
+        "card:end-card": "Gemeinsam mehr erledigen – mit Muse.",
+        "screen:payoff-phone:0:title": "PLACEHOLDER — freigegebene Shared-Space-Aufnahme erforderlich",
+        "screen:payoff-phone:0:body": "Familien-Hub: Kalender, Zuständige, To-dos",
+        "thread:request-phone:0:title": "Gesprächsverlauf",
+        "thread:footer:title": "Ende des Gesprächsverlaufs",
+        "thread:footer:body": "Du kannst oben den gesamten Austausch zwischen euren Muses nachlesen."
+      }
+    }
+  },
+  "readingSpeed": {
+    "latinCps": 15,
+    "cjkCps": 6,
+    "minSeconds": 1.2,
+    "leadSeconds": 0.4
+  },
+  "participants": [
+    {
+      "id": "you",
+      "kind": "user",
+      "displayName": "Maya",
+      "ownerLabel": "You",
+      "color": {
+        "bubbleFill": "#E3EBFF",
+        "bubbleText": "#0B1B33",
+        "label": "#3A5BD9"
+      },
+      "sceneAnchors": {
+        "9x16": {
+          "x": 910,
+          "y": 270,
+          "align": "right",
+          "maxWidth": 680
+        },
+        "16x9": {
+          "x": 1824,
+          "y": 110,
+          "align": "right",
+          "maxWidth": 520
+        },
+        "4x5": {
+          "x": 984,
+          "y": 84,
+          "align": "right",
+          "maxWidth": 640
+        }
+      }
+    },
+    {
+      "id": "muse-a",
+      "kind": "agent",
+      "displayName": "Jollybot",
+      "ownerLabel": "Your Muse",
+      "isOwnMuse": true,
+      "avatar": "avatar-plush-cap",
+      "color": {
+        "bubbleFill": "#ECECEE",
+        "bubbleText": "#2A2A2A",
+        "label": "#3E5A8C"
+      },
+      "sceneAnchors": {
+        "9x16": {
+          "x": 65,
+          "y": 270,
+          "align": "left",
+          "maxWidth": 680
+        },
+        "16x9": {
+          "x": 110,
+          "y": 220,
+          "align": "left",
+          "maxWidth": 440
+        },
+        "4x5": {
+          "x": 96,
+          "y": 84,
+          "align": "left",
+          "maxWidth": 640
+        }
+      }
+    },
+    {
+      "id": "muse-b",
+      "kind": "agent",
+      "displayName": "Nomos",
+      "ownerLabel": "Dan's Muse",
+      "avatar": "avatar-plush-sunglasses",
+      "color": {
+        "bubbleFill": "#F5EDE1",
+        "bubbleText": "#2A2A2A",
+        "label": "#8A5A1F"
+      },
+      "sceneAnchors": {
+        "9x16": {
+          "x": 910,
+          "y": 270,
+          "align": "right",
+          "maxWidth": 680
+        },
+        "16x9": {
+          "x": 1330,
+          "y": 340,
+          "align": "left",
+          "maxWidth": 480
+        },
+        "4x5": {
+          "x": 984,
+          "y": 84,
+          "align": "right",
+          "maxWidth": 640
+        }
+      }
+    }
+  ],
+  "assets": [
+    {
+      "id": "plate-hamster-dog",
+      "kind": "video",
+      "path": "assets/plates/seedance-hamster-dog-21-14-02.mov",
+      "proxyPath": "cache/proxies/seedance-hamster-dog-21-14-02.mp4",
+      "width": 3852,
+      "height": 2152,
+      "fps": 24,
+      "durationSec": 10.041667,
+      "frameCount": 241,
+      "hasAudio": true,
+      "edgeColor": "#ffffff",
+      "label": "Hamster in space suit (left) and golden retriever with glasses (right) at a table; clean plate, no text",
+      "source": {
+        "type": "file",
+        "originalPath": "/Users/ericfilkins/Desktop/Motion/120226 – Muse Network/Assets/untitled_Seedance 2.5_2026-12-02_21-14-02.mov",
+        "sha256": "f396a9d67b64cdda1fe286fcb82bee495fb7c57ff32735bba50176eee0ef2473",
+        "importedAt": "2026-12-04T19:00:00.000Z"
+      }
+    },
+    {
+      "id": "plate-plush-duo",
+      "kind": "video",
+      "path": "assets/plates/seedance-muse-network-2026-12-04-21-31-05.mov",
+      "proxyPath": "cache/proxies/seedance-muse-network-2026-12-04-21-31-05.mp4",
+      "width": 3852,
+      "height": 2152,
+      "fps": 24,
+      "durationSec": 10.041667,
+      "frameCount": 241,
+      "hasAudio": true,
+      "edgeColor": "#ffffff",
+      "label": "Two plush characters at a table: mint cap + denim jacket on the laptop (left), sunglasses + lavender hoodie writing (right); clean plate, no logos or legible text",
+      "source": {
+        "type": "file",
+        "originalPath": "/Users/ericfilkins/Desktop/Motion/120226 – Muse Network/Assets/Muse Network_Seedance 2.5_2026-12-04_21-31-05.mov",
+        "sha256": "ee030d9fe32effe90520422eb8df209e3cc59e9edb8e181d3f7bbdbefe7c9c3c",
+        "importedAt": "2026-12-04T21:33:09.572Z"
+      }
+    },
+    {
+      "id": "avatar-jollybot",
+      "kind": "avatar",
+      "path": "assets/figma/avatars/jollybot.png",
+      "width": 1600,
+      "height": 1600,
+      "label": "Jollybot avatar (Figma image fill, layer 0:113)",
+      "source": {
+        "type": "figma",
+        "sha256": "5788ef3d2cb25bea64d2d0f2490887e44b16835861aa30664ab5384bb499261d",
+        "figma": {
+          "url": "https://www.figma.com/design/TKGDKdTAx6urxoYiBvgiIV/Untitled?node-id=0-106",
+          "fileKey": "TKGDKdTAx6urxoYiBvgiIV",
+          "nodeId": "0:106",
+          "nodeName": "Conversation History",
+          "scale": 1
+        },
+        "importedAt": "2026-12-04T19:05:25.189Z"
+      }
+    },
+    {
+      "id": "avatar-nomos",
+      "kind": "avatar",
+      "path": "assets/figma/avatars/nomos.png",
+      "width": 1600,
+      "height": 1600,
+      "label": "Nomos avatar (Figma image fill, layer 0:121)",
+      "source": {
+        "type": "figma",
+        "sha256": "c6f24c67a3f38fe3947960495336603f21a64d383c5d2b6116d710b3e32ac4a5",
+        "figma": {
+          "url": "https://www.figma.com/design/TKGDKdTAx6urxoYiBvgiIV/Untitled?node-id=0-106",
+          "fileKey": "TKGDKdTAx6urxoYiBvgiIV",
+          "nodeId": "0:106",
+          "nodeName": "Conversation History",
+          "scale": 1
+        },
+        "importedAt": "2026-12-04T19:05:25.189Z"
+      }
+    },
+    {
+      "id": "avatar-plush-cap",
+      "kind": "avatar",
+      "path": "assets/avatars/plush-cap.png",
+      "width": 512,
+      "height": 512,
+      "label": "Your Muse avatar (plush, mint cap): plate-plush-duo source frame 10, crop x 983 y 563 w 994 h 994 (plate px), scaled to 512",
+      "source": {
+        "type": "generated",
+        "originalPath": "assets/plates/seedance-muse-network-2026-12-04-21-31-05.mov",
+        "sha256": "7de2f79ca0951793cba37221536d43d17f8af9a952c9230425a2f18c8fa8ae1c",
+        "importedAt": "2026-12-05T14:29:45.004Z"
+      }
+    },
+    {
+      "id": "avatar-plush-sunglasses",
+      "kind": "avatar",
+      "path": "assets/avatars/plush-sunglasses.png",
+      "width": 512,
+      "height": 512,
+      "label": "Dan's Muse avatar (plush, sunglasses + lavender hood): plate-plush-duo source frame 114, crop x 1791 y 619 w 994 h 994 (plate px), scaled to 512",
+      "source": {
+        "type": "generated",
+        "originalPath": "assets/plates/seedance-muse-network-2026-12-04-21-31-05.mov",
+        "sha256": "c6dc2f38be86cd5d1c0209f2b5c010c03e5452759e0c84a79e770bc4fa3f1cc9",
+        "importedAt": "2026-12-05T14:29:45.004Z"
+      }
+    },
+    {
+      "id": "shared-space-8-702",
+      "kind": "image",
+      "path": "assets/figma/space/space_8-702@3x.png",
+      "width": 1179,
+      "height": 2556,
+      "placeholder": true,
+      "label": "Shared space stand-in (Field Notebook): awaiting family-hub frame",
+      "source": {
+        "type": "figma",
+        "sha256": "d332849de2bd9df36e3e6886b795e8ff92be2238b743eaa6d2852d38f9432a15",
+        "figma": {
+          "url": "https://www.figma.com/design/TKGDKdTAx6urxoYiBvgiIV/Muse-Network-Launch?node-id=8-702",
+          "fileKey": "TKGDKdTAx6urxoYiBvgiIV",
+          "nodeId": "8:702",
+          "nodeName": "Space",
+          "scale": 3
+        },
+        "importedAt": "2026-12-04T19:39:30.774Z"
+      }
+    },
+    {
+      "id": "space-family-hub-before",
+      "kind": "image",
+      "path": "assets/figma/space/family-hub-before_39-2320@3x.png",
+      "width": 1179,
+      "height": 2556,
+      "placeholder": false,
+      "label": "Space · Family hub · Before (Figma 39:2320) @3x · parents / pickup",
+      "source": {
+        "type": "figma",
+        "sha256": "b0ded9d270d394a9cf3d552ddf35411f6a3461327ded8f379654aaeeea227fd0",
+        "figma": {
+          "url": "https://www.figma.com/design/TKGDKdTAx6urxoYiBvgiIV/Muse-Network-Launch?node-id=39-2320",
+          "fileKey": "TKGDKdTAx6urxoYiBvgiIV",
+          "nodeId": "39:2320",
+          "nodeName": "Family hub · Before",
+          "scale": 3
+        },
+        "importedAt": "2026-12-05T16:27:03.810Z"
+      }
+    },
+    {
+      "id": "space-family-hub-after",
+      "kind": "image",
+      "path": "assets/figma/space/family-hub-after_39-2346@3x.png",
+      "width": 1179,
+      "height": 2556,
+      "placeholder": false,
+      "label": "Space · Family hub · After (Figma 39:2346) @3x · parents / pickup",
+      "source": {
+        "type": "figma",
+        "sha256": "782e3684c6d27f9ea89bf28eb3e4653d94388010d58016557b4d8a2bf3fbfda4",
+        "figma": {
+          "url": "https://www.figma.com/design/TKGDKdTAx6urxoYiBvgiIV/Muse-Network-Launch?node-id=39-2346",
+          "fileKey": "TKGDKdTAx6urxoYiBvgiIV",
+          "nodeId": "39:2346",
+          "nodeName": "Family hub · After",
+          "scale": 3
+        },
+        "importedAt": "2026-12-05T16:27:03.810Z"
+      }
+    },
+    {
+      "id": "space-family-hub-reaction",
+      "kind": "image",
+      "path": "assets/figma/space/family-hub-reaction_39-2372@3x.png",
+      "width": 1179,
+      "height": 2556,
+      "placeholder": false,
+      "label": "Space · Family hub · Reaction (Figma 39:2372) @3x · parents / pickup",
+      "source": {
+        "type": "figma",
+        "sha256": "9a099bf1bcf81d5249bcd3731197d865a985383414e0c08c1b62ce42fe5bd64f",
+        "figma": {
+          "url": "https://www.figma.com/design/TKGDKdTAx6urxoYiBvgiIV/Muse-Network-Launch?node-id=39-2372",
+          "fileKey": "TKGDKdTAx6urxoYiBvgiIV",
+          "nodeId": "39:2372",
+          "nodeName": "Family hub · Reaction",
+          "scale": 3
+        },
+        "importedAt": "2026-12-05T16:27:03.810Z"
+      }
+    },
+    {
+      "id": "space-ski-weekend-before",
+      "kind": "image",
+      "path": "assets/figma/space/ski-weekend-before_39-2398@3x.png",
+      "width": 1179,
+      "height": 2556,
+      "placeholder": false,
+      "label": "Space · Ski weekend · Before (Figma 39:2398) @3x · close friends",
+      "source": {
+        "type": "figma",
+        "sha256": "5f19adee6548e2d57e3e91baf7efd780cf9a5368e19f46ac6f523a7b9759c3aa",
+        "figma": {
+          "url": "https://www.figma.com/design/TKGDKdTAx6urxoYiBvgiIV/Muse-Network-Launch?node-id=39-2398",
+          "fileKey": "TKGDKdTAx6urxoYiBvgiIV",
+          "nodeId": "39:2398",
+          "nodeName": "Ski weekend · Before",
+          "scale": 3
+        },
+        "importedAt": "2026-12-05T16:27:03.810Z"
+      }
+    },
+    {
+      "id": "space-ski-weekend-after",
+      "kind": "image",
+      "path": "assets/figma/space/ski-weekend-after_39-2424@3x.png",
+      "width": 1179,
+      "height": 2556,
+      "placeholder": false,
+      "label": "Space · Ski weekend · After (Figma 39:2424) @3x · close friends",
+      "source": {
+        "type": "figma",
+        "sha256": "7d1725b8b0cf88315351da27770bbd71f7bc817a128e9cce31534a4b33bf35a6",
+        "figma": {
+          "url": "https://www.figma.com/design/TKGDKdTAx6urxoYiBvgiIV/Muse-Network-Launch?node-id=39-2424",
+          "fileKey": "TKGDKdTAx6urxoYiBvgiIV",
+          "nodeId": "39:2424",
+          "nodeName": "Ski weekend · After",
+          "scale": 3
+        },
+        "importedAt": "2026-12-05T16:27:03.810Z"
+      }
+    },
+    {
+      "id": "space-ski-weekend-packing",
+      "kind": "image",
+      "path": "assets/figma/space/ski-weekend-packing_39-2450@3x.png",
+      "width": 1179,
+      "height": 2556,
+      "placeholder": false,
+      "label": "Space · Ski weekend · Packing (Figma 39:2450) @3x · close friends",
+      "source": {
+        "type": "figma",
+        "sha256": "8ffeaa1fefbd91a0659c86e1e6f243d71ad18b42fa9bfa9a9d3c71c834d5b5bf",
+        "figma": {
+          "url": "https://www.figma.com/design/TKGDKdTAx6urxoYiBvgiIV/Muse-Network-Launch?node-id=39-2450",
+          "fileKey": "TKGDKdTAx6urxoYiBvgiIV",
+          "nodeId": "39:2450",
+          "nodeName": "Ski weekend · Packing",
+          "scale": 3
+        },
+        "importedAt": "2026-12-05T16:27:03.810Z"
+      }
+    },
+    {
+      "id": "space-invoices-before",
+      "kind": "image",
+      "path": "assets/figma/space/invoices-before_39-2476@3x.png",
+      "width": 1179,
+      "height": 2556,
+      "placeholder": false,
+      "label": "Space · December invoices · Before (Figma 39:2476) @3x · work partners (SMB)",
+      "source": {
+        "type": "figma",
+        "sha256": "a0a21834760c1f307fcaf9e7d183588aeb2ade0eaee7e07268d150817844b4e9",
+        "figma": {
+          "url": "https://www.figma.com/design/TKGDKdTAx6urxoYiBvgiIV/Muse-Network-Launch?node-id=39-2476",
+          "fileKey": "TKGDKdTAx6urxoYiBvgiIV",
+          "nodeId": "39:2476",
+          "nodeName": "December invoices · Before",
+          "scale": 3
+        },
+        "importedAt": "2026-12-05T16:27:03.810Z"
+      }
+    },
+    {
+      "id": "space-invoices-after",
+      "kind": "image",
+      "path": "assets/figma/space/invoices-after_39-2501@3x.png",
+      "width": 1179,
+      "height": 2556,
+      "placeholder": false,
+      "label": "Space · December invoices · After (Figma 39:2501) @3x · work partners (SMB)",
+      "source": {
+        "type": "figma",
+        "sha256": "118acc60f5e5e67eb893da7294a41d9537e0f27421fb7d95894fb1ac17087b51",
+        "figma": {
+          "url": "https://www.figma.com/design/TKGDKdTAx6urxoYiBvgiIV/Muse-Network-Launch?node-id=39-2501",
+          "fileKey": "TKGDKdTAx6urxoYiBvgiIV",
+          "nodeId": "39:2501",
+          "nodeName": "December invoices · After",
+          "scale": 3
+        },
+        "importedAt": "2026-12-05T16:27:03.810Z"
+      }
+    },
+    {
+      "id": "asset-zlz0v9ns",
+      "kind": "video",
+      "path": "assets/videos/muse-network-seedance-2-5-2026-12-05-17-14-45-3a23f9a7.mov",
+      "proxyPath": "cache/proxies/muse-network-seedance-2-5-2026-12-05-17-14-45-3a23f9a7.mp4",
+      "width": 3852,
+      "height": 2152,
+      "fps": 24,
+      "durationSec": 10.041667,
+      "frameCount": 241,
+      "hasAudio": true,
+      "edgeColor": "#ffffff",
+      "label": "Muse Network_Seedance 2.5_2026-12-05_17-14-45.mov",
+      "source": {
+        "type": "file",
+        "originalPath": "Muse Network_Seedance 2.5_2026-12-05_17-14-45.mov",
+        "sha256": "3a23f9a7a4f797091a3d1265507506b7f0767c23dac079e62fe7c81ca77ae4da",
+        "importedAt": "2026-12-05T17:16:29.874Z"
+      }
+    },
+    {
+      "id": "plate-plush-duo-v3",
+      "kind": "video",
+      "path": "assets/plates/seedance-muse-network-2026-12-05-20-49-31.mov",
+      "proxyPath": "cache/proxies/seedance-muse-network-2026-12-05-20-49-31.mp4",
+      "width": 3852,
+      "height": 2152,
+      "fps": 24,
+      "durationSec": 10.041667,
+      "frameCount": 241,
+      "hasAudio": true,
+      "edgeColor": "#ffffff",
+      "label": "Plush duo v3 (same cast and framing as plate-plush-duo): right Muse turns to answer ~f85-100, high-five f141-197; frame 0 jumps; clean plate, no logos or text",
+      "source": {
+        "type": "file",
+        "originalPath": "/Users/ericfilkins/Desktop/Motion/120226 – Muse Network/Assets/Muse Network_Seedance 2.5_2026-12-05_20-49-31.mov",
+        "sha256": "d7e201d3bb60c2bcf78fcfe5c8388212ab930abbdea23aed32d22e61853e1cac",
+        "importedAt": "2026-12-05T20:52:34.964Z"
+      }
+    }
+  ],
+  "conversations": [
+    {
+      "id": "request",
+      "title": "Thursday pickup request",
+      "variant": "agent-user",
+      "participants": [
+        "you",
+        "muse-a"
+      ],
+      "lines": [
+        {
+          "id": "request-1",
+          "speaker": "you",
+          "text": "Check who can cover Thursday's early school pickup and update our family hub.",
+          "inFrame": 0,
+          "timestamp": "2",
+          "typing": true
+        },
+        {
+          "id": "request-2",
+          "speaker": "muse-a",
+          "text": "On it!",
+          "inFrame": 82
+        }
+      ]
+    },
+    {
+      "id": "pickup",
+      "title": "Thursday pickup",
+      "variant": "agent-agent",
+      "participants": [
+        "muse-a",
+        "muse-b"
+      ],
+      "lines": [
+        {
+          "id": "pickup-1",
+          "speaker": "muse-a",
+          "text": "Can Dan cover Thursday's 1:30 pickup?",
+          "inFrame": 5
+        },
+        {
+          "id": "pickup-2",
+          "speaker": "muse-b",
+          "text": "Yes, Dan can do it.",
+          "inFrame": 47,
+          "positions": {
+            "16x9": {
+              "x": 1330,
+              "y": 380
+            }
+          }
+        },
+        {
+          "id": "pickup-3",
+          "speaker": "muse-a",
+          "text": "Done. Dan's on pickup.",
+          "inFrame": 103,
+          "positions": {
+            "16x9": {
+              "x": 110,
+              "y": 485
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "beats": [
+    {
+      "id": "request-phone",
+      "label": "User request (phone)",
+      "durationFrames": 131,
+      "enabled": true,
+      "type": "phone",
+      "device": {
+        "kind": "webgl3d",
+        "finish": "black-titanium",
+        "turn": {
+          "yawStartDeg": -45,
+          "yawEndDeg": -14,
+          "pitchStartDeg": 28,
+          "pitchEndDeg": 11,
+          "rollStartDeg": -14,
+          "rollEndDeg": -4.5,
+          "holdFloatDeg": 1.5
+        }
+      },
+      "entrance": {
+        "direction": "bottom",
+        "startFrame": 0,
+        "durationFrames": 24,
+        "easing": "easeOutQuint"
+      },
+      "punchIn": {
+        "startFrame": 35,
+        "durationFrames": 0,
+        "scale": 1.8,
+        "focusY": 0.989,
+        "focusX": 0.5,
+        "yawDeg": 13,
+        "pitchDeg": 5,
+        "rollDeg": -1.5,
+        "formats": {
+          "16x9": {
+            "scale": 1.65,
+            "focusX": 0.5,
+            "focusY": 0.92,
+            "yawDeg": 12,
+            "pitchDeg": 6,
+            "rollDeg": -2
+          }
+        },
+        "easing": "easeInOutCubic",
+        "mode": "match",
+        "rampFrames": 16,
+        "easeFrames": 96
+      },
+      "layout": {
+        "9x16": {
+          "cx": 540,
+          "cy": 960,
+          "height": 1360
+        },
+        "16x9": {
+          "cx": 960,
+          "cy": 226,
+          "height": 1316
+        },
+        "4x5": {
+          "cx": 540,
+          "cy": 675,
+          "height": 1200
+        }
+      },
+      "screen": [
+        {
+          "kind": "thread",
+          "atFrame": 0,
+          "conversation": "request",
+          "template": "museChat",
+          "typeSeconds": 2.45,
+          "sendPauseSeconds": 0.3,
+          "typeVariation": 1
+        }
+      ],
+      "screenStartFrame": 24,
+      "background": {
+        "kind": "color",
+        "color": "#FFFFFF"
+      },
+      "contactShadow": false
+    },
+    {
+      "id": "agents-scene",
+      "label": "Muses coordinate (scene)",
+      "durationFrames": 168,
+      "enabled": true,
+      "type": "scene",
+      "plate": "plate-plush-duo-v3",
+      "plateTrimInFrame": 26,
+      "plateLayout": {
+        "9x16": {
+          "mode": "contain",
+          "scale": 1.75,
+          "offsetX": 39,
+          "offsetY": 220,
+          "fill": "#ffffff"
+        },
+        "16x9": {
+          "mode": "cover",
+          "scale": 1,
+          "offsetX": 0,
+          "offsetY": 0,
+          "fill": "#ffffff"
+        },
+        "4x5": {
+          "mode": "contain",
+          "scale": 1.65,
+          "offsetX": 0,
+          "offsetY": 214,
+          "fill": "#ffffff"
+        }
+      },
+      "conversation": "pickup",
+      "conversationStart": 0,
+      "speakerLabels": true,
+      "characterZones": [
+        {
+          "x": 0.305,
+          "y": 0.268,
+          "width": 0.152,
+          "height": 0.212,
+          "participant": "muse-a",
+          "part": "head"
+        },
+        {
+          "x": 0.303,
+          "y": 0.44,
+          "width": 0.157,
+          "height": 0.135,
+          "participant": "muse-a",
+          "part": "body"
+        },
+        {
+          "x": 0.31,
+          "y": 0.575,
+          "width": 0.155,
+          "height": 0.17,
+          "participant": "muse-a",
+          "part": "legs"
+        },
+        {
+          "x": 0.522,
+          "y": 0.298,
+          "width": 0.148,
+          "height": 0.182,
+          "participant": "muse-b",
+          "part": "head"
+        },
+        {
+          "x": 0.498,
+          "y": 0.43,
+          "width": 0.18,
+          "height": 0.145,
+          "participant": "muse-b",
+          "part": "body"
+        },
+        {
+          "x": 0.52,
+          "y": 0.575,
+          "width": 0.11,
+          "height": 0.16,
+          "participant": "muse-b",
+          "part": "legs"
+        }
+      ]
+    },
+    {
+      "id": "payoff-phone",
+      "label": "Shared space payoff (phone)",
+      "durationFrames": 68,
+      "enabled": true,
+      "type": "phone",
+      "device": {
+        "kind": "webgl3d",
+        "finish": "natural-titanium"
+      },
+      "entrance": {
+        "direction": "none",
+        "startFrame": 0,
+        "durationFrames": 0,
+        "easing": "easeOutQuint"
+      },
+      "punchIn": {
+        "startFrame": 0,
+        "durationFrames": 68,
+        "scale": 1.045,
+        "focusY": 0.35,
+        "focusX": 0.5,
+        "easing": "easeOutCubic",
+        "mode": "zoom"
+      },
+      "layout": {
+        "9x16": {
+          "cx": 540,
+          "cy": 1143,
+          "height": 2207
+        },
+        "16x9": {
+          "cx": 960,
+          "cy": 785,
+          "height": 1480
+        },
+        "4x5": {
+          "cx": 540,
+          "cy": 632,
+          "height": 1560
+        }
+      },
+      "screen": [
+        {
+          "kind": "space",
+          "atFrame": 0,
+          "template": "sharedSpace",
+          "space": "family-hub",
+          "animate": true
+        }
+      ],
+      "screenStartFrame": 0,
+      "background": {
+        "kind": "color",
+        "color": "#FFFFFF"
+      },
+      "contactShadow": false
+    },
+    {
+      "id": "end-card",
+      "label": "End card",
+      "durationFrames": 72,
+      "enabled": true,
+      "type": "card",
+      "text": "Get more done together, with Muse.",
+      "background": "#FFFFFF",
+      "color": "#111112",
+      "fadeInFrames": 6,
+      "fontScale": 1.5,
+      "fontScales": {
+        "9x16": 1.5,
+        "16x9": 1.05,
+        "4x5": 1.25
+      },
+      "reveal": "fade",
+      "mark": {
+        "assets": [
+          "avatar-plush-cap",
+          "avatar-plush-sunglasses"
+        ]
+      },
+      "positions": {
+        "9x16": {
+          "x": 540,
+          "y": 928
+        }
+      }
+    }
+  ]
+}

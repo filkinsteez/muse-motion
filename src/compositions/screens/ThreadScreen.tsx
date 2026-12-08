@@ -1,0 +1,72 @@
+import { useMemo } from 'react';
+import type { Frame, PhoneBeat, ScreenState } from '../../engine/schema';
+import { useFrameContext } from '../../engine/FrameContext';
+import { localizedString, resolveLines } from '../../engine/timeline';
+import { ConversationHistory } from '../thread/ConversationHistory';
+import { MuseChat } from '../thread/museChat/MuseChat';
+import { LogicalScreen } from './LogicalScreen';
+import { PlaceholderCard } from './PlaceholderScreen';
+import { threadFrame } from './screenState';
+
+const OPEN_ENDED = 100000;
+
+export function ThreadScreen({
+  beat,
+  index,
+  state,
+  clock,
+  width,
+}: {
+  beat: PhoneBeat;
+  index: number;
+  state: Extract<ScreenState, { kind: 'thread' }>;
+  clock: Frame;
+  width: number;
+}) {
+  const { project, locale, fps, assetUrl, showPlaceholderLabels } = useFrameContext();
+  const conversation = project.conversations.find((c) => c.id === state.conversation);
+  const lines = useMemo(
+    () => (conversation ? resolveLines(project, conversation.id, locale, 0, OPEN_ENDED) : []),
+    [project, conversation, locale],
+  );
+
+  if (!conversation) return <PlaceholderCard title="Missing conversation" body={state.conversation} width={width} />;
+
+  if (state.template === 'museChat') {
+    return (
+      <LogicalScreen width={width}>
+        <MuseChat
+          lines={lines}
+          frame={threadFrame(state, clock)}
+          fps={fps}
+          locale={locale}
+          project={project}
+          assetUrl={assetUrl}
+          typeSeconds={state.typeSeconds}
+          sendPauseSeconds={state.sendPauseSeconds}
+          typeVariation={state.typeVariation}
+          typeSeed={state.typeSeed}
+          showKeyboard={state.showKeyboard ?? false}
+        />
+      </LogicalScreen>
+    );
+  }
+
+  const title = localizedString(project, locale, `thread:${beat.id}:${index}:title`, state.title ?? '') || undefined;
+
+  return (
+    <LogicalScreen width={width}>
+      <ConversationHistory
+        lines={lines}
+        frame={threadFrame(state, clock)}
+        fps={fps}
+        locale={locale}
+        variant={conversation.variant}
+        title={title}
+        project={project}
+        assetUrl={assetUrl}
+        showPlaceholderLabel={showPlaceholderLabels}
+      />
+    </LogicalScreen>
+  );
+}

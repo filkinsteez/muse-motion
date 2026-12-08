@@ -1,0 +1,114 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { layerVisibility, type LayerId } from '../../engine/contracts';
+import { createEmptyProject } from '../../engine/defaults';
+import { BeatContext, FrameContext, type FrameContextValue } from '../../engine/FrameContext';
+import { FORMATS } from '../../engine/formats';
+import { parseProject, type PhoneBeat, type Project } from '../../engine/schema';
+import { buildTimeline } from '../../engine/timeline';
+import { validate } from '../../engine/validate';
+import { PhoneBeatView } from '../beats/PhoneBeat';
+
+function make3DProject(beatOverrides: Partial<PhoneBeat> = {}): Project {
+  const base = createEmptyProject('phone-3d-test');
+  const beat: PhoneBeat = {
+    id: 'phone-3d',
+    type: 'phone',
+    durationFrames: 96,
+    device: { kind: 'webgl3d', finish: 'natural-titanium' },
+    entrance: { direction: 'bottom', startFrame: 0, durationFrames: 20, easing: 'easeOutQuint' },
+    layout: { '9x16': { cx: 540, cy: 910, height: 1520 } },
+    screen: [{ kind: 'thread', atFrame: 0, conversation: 'req', template: 'conversationHistory' }],
+    screenStartFrame: 24,
+    background: { kind: 'color', color: '#FFFFFF' },
+    contactShadow: true,
+    ...beatOverrides,
+  };
+  return parseProject({
+    ...base,
+    participants: [
+      {
+        id: 'you',
+        kind: 'user',
+        displayName: 'Maya',
+        ownerLabel: 'You',
+        color: { bubbleFill: '#fff', bubbleText: '#111', label: '#111' },
+        sceneAnchors: {},
+      },
+    ],
+    conversations: [
+      {
+        id: 'req',
+        variant: 'agent-agent',
+        participants: ['you'],
+        lines: [{ id: 'l1', speaker: 'you', text: 'Check pickup.', inFrame: 0 }],
+      },
+    ],
+    beats: [beat],
+  });
+}
+
+function renderBeat(project: Project, frame: number, layer: LayerId = 'combined', showPlaceholderLabels = true): string {
+  const timeline = buildTimeline(project);
+  const resolved = timeline.beats[0]!;
+  const beat = resolved.beat as PhoneBeat;
+  const ctx: FrameContextValue = {
+    project,
+    timeline,
+    frame,
+    fps: project.fps,
+    format: FORMATS['9x16'],
+    locale: project.defaultLocale,
+    mode: 'preview',
+    playing: false,
+    layers: layerVisibility(layer),
+    assetUrl: (p) => '/' + encodeURI(p),
+    showPlaceholderLabels,
+  };
+  return renderToStaticMarkup(
+    <FrameContext.Provider value={ctx}>
+      <BeatContext.Provider value={{ resolved, frame }}>
+        <PhoneBeatView beat={beat} />
+      </BeatContext.Provider>
+    </FrameContext.Provider>,
+  );
+}
+
+describe('Phone3D SSR/validation integration', () => {
+  it('renders webgl3d phone beat cleanly across layers without throwing when WebGL is unavailable', () => {
+    const project = make3DProject();
+    const combined = renderBeat(project, 24, 'combined');
+    expect(combined).toContain('data-device-kind="webgl3d"');
+    expect(combined).toContain('data-device-finish="natural-titanium"');
+    expect(combined).toContain('Check pickup.');
+    expect(combined).not.toContain('PLACEHOLDER DEVICE');
+
+    const phoneOnly = renderBeat(project, 24, 'phone');
+    expect(phoneOnly).toContain('data-device-kind="webgl3d"');
+
+    const bubblesOnly = renderBeat(project, 24, 'bubbles');
+    expect(bubblesOnly).not.toContain('data-device-kind="webgl3d"');
+  });
+
+  it('hides all on-screen placeholder pills when showPlaceholderLabels is false', () => {
+    const base = make3DProject();
+    const withAgentUser: Project = {
+      ...base,
+      conversations: base.conversations.map((c) => ({ ...c, variant: 'agent-user' as const })),
+    };
+    expect(renderBeat(withAgentUser, 24, 'combined', true)).toContain('PLACEHOLDER');
+    expect(renderBeat(withAgentUser, 24, 'combined', false)).not.toContain('PLACEHOLDER');
+  });
+
+  it('does not emit a placeholder device warning for webgl3d and validates optional modelAsset', () => {
+    const clean = make3DProject();
+    const warnings = validate({ project: clean, format: '9x16', locale: 'en-US' });
+    expect(warnings.some((w) => w.code === 'placeholder')).toBe(false);
+
+    const missingGlb = make3DProject({
+      device: { kind: 'webgl3d', finish: 'silver', modelAsset: 'missing-glb-id' },
+    });
+    const missingWarnings = validate({ project: missingGlb, format: '9x16', locale: 'en-US' });
+    expect(missingWarnings.some((w) => w.code === 'missing-asset' && w.message.includes('missing-glb-id'))).toBe(true);
+  });
+});

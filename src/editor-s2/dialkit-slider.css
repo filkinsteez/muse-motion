@@ -1,0 +1,177 @@
+/*
+ * DialKit Slider styles scoped strictly to `.editor-ui` (excluding `.muse-composition`).
+ * Preserves DialKit's exact slider visuals & interaction states while avoiding
+ * external Google Fonts @import and guaranteeing zero CSS leaks into `.muse-composition`.
+ */
+
+@scope (.editor-ui) to (.muse-composition) {
+  .dialkit-root {
+    position: relative;
+    --dial-surface: rgba(255, 255, 255, 0.055);
+    --dial-surface-hover: rgba(255, 255, 255, 0.09);
+    --dial-surface-active: rgba(255, 255, 255, 0.115);
+    --dial-surface-subtle: rgba(255, 255, 255, 0.06);
+    --dial-text-root: #f4f4f5;
+    --dial-text-section: rgba(255, 255, 255, 0.68);
+    --dial-text-label: rgba(255, 255, 255, 0.66);
+    --dial-text-focus: #ffffff;
+    --dial-text-primary: rgba(255, 255, 255, 0.92);
+    --dial-text-secondary: rgba(255, 255, 255, 0.56);
+    --dial-text-tertiary: rgba(255, 255, 255, 0.36);
+    --dial-border: rgba(255, 255, 255, 0.085);
+    --dial-border-hover: rgba(255, 255, 255, 0.16);
+    --dial-focus-ring: rgba(75, 124, 243, 0.75);
+    --dial-radius: 6px;
+    --dial-row-height: 28px;
+    --dial-row-gap: 5px;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  .dialkit-slider-wrapper {
+    position: relative;
+    height: var(--dial-row-height);
+  }
+
+  .dialkit-slider {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    cursor: pointer;
+    user-select: none;
+    overflow: hidden;
+    background: var(--dial-surface);
+    border: 1px solid rgba(255, 255, 255, 0.065);
+    border-radius: var(--dial-radius);
+    touch-action: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 10px;
+    box-sizing: border-box;
+    transition: border-color 120ms, background-color 120ms;
+  }
+
+  .dialkit-slider:hover,
+  .dialkit-slider.dialkit-slider-active {
+    border-color: rgba(255, 255, 255, 0.14);
+  }
+
+  .dialkit-slider:focus-visible {
+    outline: 1.5px solid var(--dial-focus-ring);
+    outline-offset: 1px;
+  }
+
+  .dialkit-slider-hashmarks {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+
+  .dialkit-slider-hashmark {
+    position: absolute;
+    top: 50%;
+    width: 1px;
+    height: 6px;
+    border-radius: 999px;
+    transform: translateX(-50%) translateY(-50%);
+    background: rgba(255, 255, 255, 0);
+    transition: background 200ms;
+  }
+
+  .dialkit-slider-active .dialkit-slider-hashmark {
+    background: var(--dial-border-hover);
+  }
+
+  .dialkit-slider-active .dialkit-slider-value,
+  .dialkit-slider:focus-visible .dialkit-slider-value,
+  .dialkit-slider:focus-within .dialkit-slider-value {
+    color: var(--dial-text-focus);
+  }
+
+  .dialkit-slider-fill {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    background: var(--dial-surface-active);
+    transition: background 0.15s;
+    pointer-events: none;
+  }
+
+  .dialkit-slider-active .dialkit-slider-fill,
+  .dialkit-slider:focus-visible .dialkit-slider-fill {
+    background: var(--dial-border-hover);
+  }
+
+  .dialkit-slider-handle {
+    position: absolute;
+    top: 50%;
+    width: 2.5px;
+    height: 16px;
+    border-radius: 999px;
+    background: var(--dial-text-primary);
+    pointer-events: none;
+  }
+
+  .dialkit-slider-label {
+    position: relative;
+    min-width: 0;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--dial-text-label);
+    pointer-events: none;
+    transition: color 0.15s;
+    display: flex;
+    align-items: center;
+  }
+
+  .dialkit-slider-label-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    pointer-events: auto;
+  }
+
+  .dialkit-slider-value {
+    position: relative;
+    flex-shrink: 0;
+    margin-left: auto;
+    font-size: 11.5px;
+    font-weight: 500;
+    font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+    font-variant-numeric: tabular-nums;
+    color: var(--dial-text-label);
+    pointer-events: auto;
+    transition: color 0.15s, border-color 0.15s;
+    border-bottom: 1px solid transparent;
+    padding-bottom: 1px;
+  }
+
+  .dialkit-slider-value-editable {
+    border-bottom-color: var(--dial-text-label);
+  }
+
+  .dialkit-slider-input {
+    position: relative;
+    flex-shrink: 0;
+    margin-left: auto;
+    width: 5ch;
+    min-width: 3ch;
+    max-width: 7ch;
+    font-size: 11.5px;
+    font-weight: 500;
+    font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+    font-variant-numeric: tabular-nums;
+    color: var(--dial-text-focus);
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid var(--dial-text-label);
+    padding: 0 0 1px 0;
+    outline: none;
+    text-align: right;
+  }
+}

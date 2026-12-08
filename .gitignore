@@ -1,0 +1,43 @@
+node_modules
+dist
+exports
+cache
+.npm-lock
+.fixture-lock
+.foundation-ready
+*.log
+.DS_Store
+.vercel
+
+# Environment & local credentials (keep .env.example tracked)
+.env*
+!.env.example
+.muse-connections.json
+
+# Proprietary brand font (defense in depth alongside assets/fonts/optimistic/.gitignore)
+assets/fonts/optimistic/*.ttf
+assets/fonts/optimistic/*.otf
+assets/fonts/optimistic/*.woff*
+
+# Scratch, internal docs & local project snapshots
+Docs/
+STATUS.md
+.editor-fixes-done
+projects/versions/
+projects/dev/
+
+# Scope tracked projects & heavy video plates to the single playable demo (parents-school-pickup)
+projects/*.muse.json
+!projects/parents-school-pickup.muse.json
+
+assets/plates/*
+!assets/plates/seedance-hamster-dog-21-14-02.mov
+!assets/plates/seedance-muse-network-2026-12-04-21-31-05.mov
+!assets/plates/seedance-muse-network-2026-12-05-20-49-31.mov
+
+assets/videos/*
+!assets/videos/muse-network-seedance-2-5-2026-12-05-17-14-45-3a23f9a7.mov
+
+# Exclude large Figma pixel-diff reference dumps (not needed at runtime)
+assets/figma/reference/
+assets/figma/muse-chat/reference/

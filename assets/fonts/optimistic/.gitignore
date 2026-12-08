@@ -1,0 +1,6 @@
+# Optimistic AI VF is proprietary: keep the binaries local, never commit them.
+# Expected file: OptimisticAIVF.ttf (variable; axes DRKM, opsz 8–48, wght 300–800, ital).
+*.ttf
+*.otf
+*.woff
+*.woff2

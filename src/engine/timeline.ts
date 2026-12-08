@@ -1,0 +1,112 @@
+import type { Asset, Beat, FormatId, Frame, Locale, Participant, Point, Project, SceneBeat } from './schema';
+
+/** Absolute [start, end) span of one beat; `index` is the beat's position in project.beats. */
+export interface ResolvedBeat { beat: Beat; index: number; start: Frame; end: Frame }
+export interface Timeline { fps: number; durationFrames: Frame; beats: ResolvedBeat[] }
+
+export function buildTimeline(project: Project, opts?: { beatIds?: string[] }): Timeline {
+  const ids = opts?.beatIds ? new Set(opts.beatIds) : undefined;
+  const beats: ResolvedBeat[] = [];
+  let start = 0;
+  project.beats.forEach((beat, index) => {
+    const included = ids ? ids.has(beat.id) : beat.enabled !== false;
+    if (!included) return;
+    const end = start + Math.max(0, Math.round(beat.durationFrames));
+    beats.push({ beat, index, start, end });
+    start = end;
+  });
+  return { fps: project.fps, durationFrames: start, beats };
+}
+
+export function beatAt(tl: Timeline, frame: Frame): ResolvedBeat | undefined {
+  return tl.beats.find((b) => frame >= b.start && frame < b.end);
+}
+
+export interface ResolvedLine {
+  id: string; index: number; speaker: Participant; // speaker with locale overrides applied
+  text: string; // locale text, falls back to base
+  inFrame: Frame; outFrame: Frame; // offset applied; locale timing applied; outFrame defaults to beatDuration
+  timestamp?: string; typing: boolean; positions?: Partial<Record<FormatId, Point>>;
+}
+
+function nonEmpty(value: string | undefined): value is string {
+  return value !== undefined && value !== '';
+}
+
+export function resolveLines(project: Project, conversationId: string, locale: Locale, offset: Frame, beatDuration: Frame): ResolvedLine[] {
+  const conversation = project.conversations.find((c) => c.id === conversationId);
+  if (!conversation) return [];
+  const overrides = project.locales[locale];
+  return conversation.lines.map((line, index) => {
+    const retime = overrides?.timing[line.id];
+    const inFrame = (retime ? retime.inFrame : line.inFrame) + offset;
+    const out = retime ? retime.outFrame : line.outFrame;
+    const localized = overrides?.text[line.id];
+    return {
+      id: line.id,
+      index,
+      speaker: resolveParticipant(project, line.speaker, locale),
+      text: nonEmpty(localized) ? localized : line.text,
+      inFrame,
+      outFrame: out === undefined ? beatDuration : out + offset,
+      timestamp: line.timestamp,
+      typing: line.typing ?? false,
+      positions: line.positions,
+    };
+  });
+}
+
+/** Participant with locale overrides; unknown ids resolve to a neutral stand-in instead of throwing. */
+export function resolveParticipant(project: Project, id: string, locale: Locale): Participant {
+  const base: Participant = project.participants.find((p) => p.id === id) ?? {
+    id,
+    kind: 'agent',
+    displayName: id,
+    ownerLabel: '',
+    color: { bubbleFill: '#EEEFF1', bubbleText: '#1C1C1E', label: '#5B5F66' },
+    sceneAnchors: {},
+  };
+  const override = project.locales[locale]?.participants[id];
+  if (!override) return base;
+  return {
+    ...base,
+    displayName: nonEmpty(override.displayName) ? override.displayName : base.displayName,
+    ownerLabel: nonEmpty(override.ownerLabel) ? override.ownerLabel : base.ownerLabel,
+  };
+}
+
+export function localizedString(project: Project, locale: Locale, key: string, fallback: string): string {
+  const value = project.locales[locale]?.strings[key];
+  return nonEmpty(value) ? value : fallback;
+}
+
+export function getAsset(project: Project, id: string | undefined): Asset | undefined {
+  if (!id) return undefined;
+  return project.assets.find((a) => a.id === id);
+}
+
+/** The plate a scene shows in `locale` and its trim: the locale's overrides, else the beat's own. */
+export function resolveScenePlate(beat: SceneBeat, locale: Locale): { assetId: string | undefined; trimInFrame: Frame } {
+  return {
+    assetId: beat.localePlates?.[locale] ?? beat.plate,
+    trimInFrame: beat.localePlateTrims?.[locale] ?? beat.plateTrimInFrame ?? 0,
+  };
+}
+
+export function secondsToFrames(seconds: number, fps: number): Frame {
+  return Math.round(seconds * fps);
+}
+
+export function framesToSeconds(frames: Frame, fps: number): number {
+  return frames / fps;
+}
+
+/** 'MM:SS:FF'; negative frames get a leading '-'. */
+export function formatTimecode(frame: Frame, fps: number): string {
+  const sign = frame < 0 ? '-' : '';
+  const f = Math.floor(Math.abs(frame));
+  const rate = Math.max(1, Math.round(fps));
+  const totalSeconds = Math.floor(f / rate);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${sign}${pad(Math.floor(totalSeconds / 60))}:${pad(totalSeconds % 60)}:${pad(f % rate)}`;
+}

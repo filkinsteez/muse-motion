@@ -1,0 +1,50 @@
+{
+  "participants": {
+    "you": {
+      "color": { "bubbleFill": "#E3EBFF", "bubbleText": "#0B1B33", "label": "#3A5BD9" },
+      "sceneAnchors": {
+        "16x9": { "x": 1824, "y": 110, "align": "right", "maxWidth": 520 },
+        "9x16": { "x": 960, "y": 270, "align": "right", "maxWidth": 680 },
+        "4x5": { "x": 984, "y": 84, "align": "right", "maxWidth": 640 }
+      }
+    },
+    "muse-a": {
+      "color": { "bubbleFill": "#ECECEE", "bubbleText": "#2A2A2A", "label": "#3E5A8C" },
+      "sceneAnchors": {
+        "16x9": { "x": 160, "y": 141, "align": "left", "maxWidth": 430 },
+        "9x16": { "x": 60, "y": 270, "align": "left", "maxWidth": 680 },
+        "4x5": { "x": 96, "y": 84, "align": "left", "maxWidth": 640 }
+      }
+    },
+    "muse-b": {
+      "color": { "bubbleFill": "#F5EDE1", "bubbleText": "#2A2A2A", "label": "#8A5A1F" },
+      "sceneAnchors": {
+        "16x9": { "x": 1300, "y": 341, "align": "left", "maxWidth": 520 },
+        "9x16": { "x": 960, "y": 270, "align": "right", "maxWidth": 680 },
+        "4x5": { "x": 984, "y": 84, "align": "right", "maxWidth": 640 }
+      }
+    }
+  },
+  "beats": {
+    "agents-scene": {
+      "plateLayout": {
+        "16x9": { "mode": "cover", "scale": 1, "offsetX": 0, "offsetY": 0, "fill": "#ffffff" },
+        "9x16": { "mode": "contain", "scale": 1.75, "offsetX": 0, "offsetY": 180, "fill": "#ffffff" },
+        "4x5": { "mode": "contain", "scale": 1.65, "offsetX": 0, "offsetY": 214, "fill": "#ffffff" }
+      },
+      "characterZones": [
+        { "x": 0.31, "y": 0.243, "width": 0.13, "height": 0.171 },
+        { "x": 0.275, "y": 0.33, "width": 0.182, "height": 0.23 },
+        { "x": 0.294, "y": 0.56, "width": 0.163, "height": 0.226 },
+        { "x": 0.51, "y": 0.22, "width": 0.159, "height": 0.203 },
+        { "x": 0.502, "y": 0.388, "width": 0.161, "height": 0.257 },
+        { "x": 0.512, "y": 0.645, "width": 0.12, "height": 0.145 }
+      ]
+    }
+  },
+  "lines": {
+    "pickup": {
+      "pickup-3": { "positions": { "16x9": { "x": 150, "y": 612 } } }
+    }
+  }
+}

@@ -1,0 +1,14 @@
+node_modules
+dist
+exports
+cache
+.git
+.vercel
+.env.local
+assets/plates
+assets/videos
+assets/fonts/optimistic/OptimisticAIVF.ttf
+projects/versions
+projects/dev
+*.log
+.DS_Store

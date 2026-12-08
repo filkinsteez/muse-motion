@@ -1,0 +1,596 @@
+import { useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { bubbleMetrics } from '../../compositions/bubbles/metrics';
+import { deviceLayout, phoneScreenRect } from '../../compositions/device/geometry';
+import { phonePunchIn } from '../../compositions/device/motion';
+import { PHONE_3D_ASPECT } from '../../compositions/device3d/specs';
+import { defaultCardTextPos, getCardPlateFit, getPhoneRest, getPlateFit } from '../../engine/defaults';
+import { safeRect, type FormatSpec } from '../../engine/formats';
+import { normToRect, phoneRestRect, plateRect } from '../../engine/geometry';
+import type { CardBeat, PhoneBeat, Project, Rect, SceneBeat } from '../../engine/schema';
+import { getAsset, localizedString, resolveLines, resolveParticipant } from '../../engine/timeline';
+import { FONT_STACK, langAttr } from '../../styles/text';
+import { currentResolvedBeat, select, update } from '../actions';
+import { findLine, isBaseLocale, setStringOverride, setText, stringKeys } from '../model/edit';
+import { setState, useEditor, useProject } from '../store';
+import { C } from '../theme';
+import { trackPointerDrag } from '../ui/pointerDrag';
+import { getView, setView, useView } from '../view';
+import { InlineTextEditor } from './InlineTextEditor';
+
+let gestureSeq = 0;
+
+/** Centers (and bubble/card edges, to the safe area) within this many frame px snap (hold ⌥ to place freely). */
+const SNAP_PX = 18;
+const GUIDE = '#FF2D87';
+const HALO = 'rgba(0,0,0,0.3)';
+
+/** What a drag snaps: the dragged thing's visual center, plus its box when its edges should snap to the safe area. */
+type Snap = { cx: number; cy: number; rect?: Rect };
+type Edges = { x: number | null; y: number | null };
+
+const round4 = (v: number) => Math.round(v * 10000) / 10000;
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+const sameRect = (a: Rect, b: Rect) => Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) < 0.5 && Math.abs(a.width - b.width) < 0.5 && Math.abs(a.height - b.height) < 0.5;
+
+type Editing = { kind: 'card'; beatId: string } | { kind: 'line'; beatId: string; conversationId: string; lineId: string };
+
+/**
+ * The phone where it's seen at `beatFrame` (punch-in zoom included): the area that grabs it, and the visual center
+ * that snaps, so a punched-in or close-up phone is grabbed and centered where it shows.
+ */
+function phoneView(project: Project, beat: PhoneBeat, format: FormatSpec, beatFrame: number): { rect: Rect; center: { cx: number; cy: number } } {
+  const rest = getPhoneRest(beat, format);
+  const is3d = beat.device.kind === 'webgl3d';
+  const body = is3d ? phoneRestRect(rest, PHONE_3D_ASPECT) : deviceLayout(project, beat, format).body;
+  const r = is3d ? body : phoneScreenRect(project, beat, format);
+  const p = phonePunchIn(beat, beatFrame, body, format.id);
+  const center = { cx: rest.cx + p.offsetX, cy: rest.cy + p.offsetY };
+  if (p.scale === 1) return { rect: r, center };
+  return {
+    rect: {
+      x: rest.cx + (r.x - rest.cx) * p.scale + p.offsetX,
+      y: rest.cy + (r.y - rest.cy) * p.scale + p.offsetY,
+      width: r.width * p.scale,
+      height: r.height * p.scale,
+    },
+    center,
+  };
+}
+
+/**
+ * Editor-only layer above the composition (never inside it). End-card text, bubbles, the phone, the plate and
+ * character zones are dragged here; card text and bubbles open an inline editor on double-click. While dragging,
+ * centers snap to the frame's center lines (pink guides) and the safe area shows as a ghost.
+ */
+export function StageOverlays({ scale, format, hideSafeArea }: { scale: number; format: FormatSpec; hideSafeArea?: boolean }) {
+  const project = useProject();
+  const frame = useEditor((s) => s.frame);
+  const overlays = useEditor((s) => s.overlays);
+  const boxes = useEditor((s) => s.bubbleBoxes);
+  const selection = useEditor((s) => s.selection);
+  const locale = useEditor((s) => s.locale);
+  const stageDrag = useView((s) => s.stageDrag);
+  const [dragRect, setDragRect] = useState<{ lineId: string; rect: Rect } | null>(null);
+  const [cardRect, setCardRect] = useState<Rect | null>(null);
+  const [editing, setEditing] = useState<Editing | null>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
+
+  const resolved = currentResolvedBeat(project, frame);
+  const beat = resolved?.beat;
+  const W = format.width;
+  const H = format.height;
+  const px = 1 / scale;
+  const stroke = 1.5 * px;
+  const dash = `${6 * px} ${4 * px}`;
+
+  // The card text is laid out by the composition; measure it so it can be grabbed and edited.
+  useLayoutEffect(() => {
+    const host = svgRef.current?.parentElement;
+    const el = beat?.type === 'card' ? host?.querySelector(`[data-muse-card-text="${CSS.escape(beat.id)}"]`) : null;
+    if (!host || !el) {
+      if (cardRect) setCardRect(null);
+      return;
+    }
+    const hb = host.getBoundingClientRect();
+    const eb = el.getBoundingClientRect();
+    const r = { x: (eb.left - hb.left) / scale, y: (eb.top - hb.top) / scale, width: eb.width / scale, height: eb.height / scale };
+    if (!cardRect || !sameRect(cardRect, r)) setCardRect(r);
+  });
+
+  const safe = safeRect(format.id);
+  const edgesRef = useRef<Edges | null>(null);
+  const [edges, setEdges] = useState<Edges | null>(null);
+  const showEdges = (next: Edges | null) => {
+    const cur = edgesRef.current;
+    if (cur === next || (cur && next && cur.x === next.x && cur.y === next.y)) return;
+    edgesRef.current = next;
+    setEdges(next);
+  };
+
+  /**
+   * Pointer drag in frame px. With `snap`, the dragged thing's center snaps to the frame's center lines and, when it
+   * passes its box, its edges snap to the safe area, whichever is nearest; ⌥ places freely and ⇧ locks to one axis.
+   */
+  const beginDrag = (e: ReactPointerEvent<SVGElement>, snap: Snap | null, onMove: (dx: number, dy: number) => void, onEnd?: () => void) => {
+    if (e.button !== 0 || e.detail > 1) return;
+    e.stopPropagation();
+    e.preventDefault();
+    setState({ playing: false });
+    const sx = e.clientX;
+    const sy = e.clientY;
+    let moved = false;
+    // the nearest offset that lands on a guide, with the edge it snapped to (null = the center line)
+    const nearest = (options: [number, number | null][]) => options.filter(([d]) => Math.abs(d) <= SNAP_PX).sort((a, b) => Math.abs(a[0]) - Math.abs(b[0]))[0];
+    trackPointerDrag(e.currentTarget, e.pointerId, {
+      onMove: (ev) => {
+        let dx = (ev.clientX - sx) / scale;
+        let dy = (ev.clientY - sy) / scale;
+        if (!moved && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 3) return;
+        moved = true;
+        let held: 'x' | 'y' | null = null;
+        if (ev.shiftKey) {
+          held = Math.abs(dx) > Math.abs(dy) ? 'y' : 'x';
+          if (held === 'y') dy = 0;
+          else dx = 0;
+        }
+        let snapX = false;
+        let snapY = false;
+        const next: Edges = { x: null, y: null };
+        if (snap && !ev.altKey) {
+          const r = snap.rect;
+          const bx =
+            held === 'x'
+              ? undefined
+              : nearest([
+                  [W / 2 - (snap.cx + dx), null],
+                  ...(r ? ([[safe.x - (r.x + dx), safe.x], [safe.x + safe.width - (r.x + r.width + dx), safe.x + safe.width]] as [number, number][]) : []),
+                ]);
+          if (bx) {
+            dx += bx[0];
+            if (bx[1] === null) snapX = true;
+            else next.x = bx[1];
+          }
+          const by =
+            held === 'y'
+              ? undefined
+              : nearest([
+                  [H / 2 - (snap.cy + dy), null],
+                  ...(r ? ([[safe.y - (r.y + dy), safe.y], [safe.y + safe.height - (r.y + r.height + dy), safe.y + safe.height]] as [number, number][]) : []),
+                ]);
+          if (by) {
+            dy += by[0];
+            if (by[1] === null) snapY = true;
+            else next.y = by[1];
+          }
+        }
+        const current = getView().stageDrag;
+        if (!current || current.snapX !== snapX || current.snapY !== snapY) setView({ stageDrag: { snapX, snapY } });
+        showEdges(next.x === null && next.y === null ? null : next);
+        onMove(Math.round(dx), Math.round(dy));
+      },
+      onEnd: () => {
+        setView({ stageDrag: null });
+        showEdges(null);
+        onEnd?.();
+      },
+    });
+  };
+
+  const items: ReactNode[] = [];
+  let chip: { rect: Rect; text: string } | null = null;
+
+  // ---------- safe area (always drawn while dragging, as a ghost) ----------
+  const guideSafe = overlays.safeArea && !hideSafeArea;
+  if (guideSafe || stageDrag) {
+    const s = safeRect(format.id);
+    items.push(
+      <g key="safe" opacity={guideSafe ? 1 : 0.55}>
+        <title>Safe area</title>
+        <rect x={s.x} y={s.y} width={s.width} height={s.height} fill="none" stroke="rgba(0,0,0,0.35)" strokeWidth={stroke * 2} />
+        <rect x={s.x} y={s.y} width={s.width} height={s.height} fill="none" stroke="rgba(255,255,255,0.9)" strokeWidth={stroke} strokeDasharray={dash} />
+      </g>,
+    );
+  }
+
+  // ---------- plate (scene): drag to reframe ----------
+  if (beat?.type === 'scene' && !editing) {
+    const plate = getAsset(project, beat.plate);
+    if (plate?.width && plate.height) {
+      const fit = getPlateFit(beat, format);
+      const pr = plateRect({ width: plate.width, height: plate.height }, fit, format);
+      items.push(
+        <rect
+          key="plate"
+          data-testid="overlay-plate"
+          x={pr.x}
+          y={pr.y}
+          width={pr.width}
+          height={pr.height}
+          fill="transparent"
+          aria-label={`Plate: drag to reframe in ${format.id.replace('x', ':')}`}
+          style={{ pointerEvents: 'all', cursor: 'grab' }}
+          onPointerDown={(e) => {
+            const key = `plate:${beat.id}:${++gestureSeq}`;
+            beginDrag(e, { cx: pr.x + pr.width / 2, cy: pr.y + pr.height / 2 }, (dx, dy) =>
+              update(
+                (d) => {
+                  const b = d.beats.find((x): x is SceneBeat => x.id === beat.id && x.type === 'scene');
+                  if (b) b.plateLayout[format.id] = { ...fit, offsetX: Math.round(fit.offsetX + dx), offsetY: Math.round(fit.offsetY + dy) };
+                },
+                { key, select: { beatId: beat.id } },
+              ),
+            );
+          }}
+        />,
+      );
+    }
+  }
+
+  // ---------- character zones ----------
+  if (overlays.characterZones && beat?.type === 'scene') {
+    const plate = getAsset(project, beat.plate);
+    if (plate?.width && plate.height) {
+      const pr = plateRect({ width: plate.width, height: plate.height }, getPlateFit(beat, format), format);
+      beat.characterZones.forEach((z, i) => {
+        const r = normToRect(z, pr);
+        const dragZone = (e: ReactPointerEvent<SVGElement>, mode: 'move' | 'resize') => {
+          const key = `zone:${beat.id}:${i}:${++gestureSeq}`;
+          const orig = { ...z };
+          beginDrag(e, mode === 'move' ? { cx: r.x + r.width / 2, cy: r.y + r.height / 2 } : null, (dx, dy) => {
+            update(
+              (d) => {
+                const b = d.beats.find((x): x is SceneBeat => x.id === beat.id && x.type === 'scene');
+                const zone = b?.characterZones[i];
+                if (!zone) return;
+                if (mode === 'move') {
+                  zone.x = round4(clamp(orig.x + dx / pr.width, 0, 1 - orig.width));
+                  zone.y = round4(clamp(orig.y + dy / pr.height, 0, 1 - orig.height));
+                } else {
+                  zone.width = round4(clamp(orig.width + dx / pr.width, 0.01, 1 - orig.x));
+                  zone.height = round4(clamp(orig.height + dy / pr.height, 0.01, 1 - orig.y));
+                }
+              },
+              { key, select: { beatId: beat.id } },
+            );
+          });
+        };
+        items.push(
+          <g key={`zone-${i}`} data-testid={`overlay-zone-${i}`} aria-label={`Character zone ${i + 1}: drag to move, corner to resize`}>
+            <rect
+              x={r.x}
+              y={r.y}
+              width={r.width}
+              height={r.height}
+              fill="rgba(255,181,71,0.10)"
+              stroke={C.zone}
+              strokeWidth={stroke}
+              strokeDasharray={dash}
+              style={{ pointerEvents: 'all', cursor: 'move' }}
+              onPointerDown={(e) => dragZone(e, 'move')}
+            />
+            <rect
+              x={r.x + r.width - 7 * px}
+              y={r.y + r.height - 7 * px}
+              width={14 * px}
+              height={14 * px}
+              fill={C.zone}
+              style={{ pointerEvents: 'all', cursor: 'nwse-resize' }}
+              onPointerDown={(e) => dragZone(e, 'resize')}
+            />
+          </g>,
+        );
+      });
+    }
+  }
+
+  // ---------- phone: dragged directly, nothing drawn ----------
+  if (beat?.type === 'phone') {
+    let seen: ReturnType<typeof phoneView> | null = null;
+    try {
+      seen = phoneView(project, beat, format, frame - (resolved?.start ?? 0));
+    } catch {
+      seen = null;
+    }
+    if (seen) {
+      const { rect: r, center } = seen;
+      items.push(
+        <rect
+          key="phone"
+          data-testid="overlay-phone"
+          x={r.x}
+          y={r.y}
+          width={r.width}
+          height={r.height}
+          fill="transparent"
+          aria-label={`Phone: drag to move in ${format.id.replace('x', ':')}`}
+          style={{ pointerEvents: 'all', cursor: 'move' }}
+          onPointerDown={(e) => {
+            const key = `phone:${beat.id}:${++gestureSeq}`;
+            const rest = getPhoneRest(beat, format);
+            beginDrag(e, center, (dx, dy) =>
+              update(
+                (d) => {
+                  const b = d.beats.find((x): x is PhoneBeat => x.id === beat.id && x.type === 'phone');
+                  if (b) b.layout[format.id] = { cx: Math.round(rest.cx + dx), cy: Math.round(rest.cy + dy), height: rest.height };
+                },
+                { key, select: { beatId: beat.id } },
+              ),
+            );
+          }}
+        />,
+      );
+    }
+  }
+
+  // ---------- closing video plate (card): drag to reframe behind card text (full mode only) ----------
+  if (beat?.type === 'card' && beat.plate && (beat.plateStyle ?? 'full') === 'full' && !editing) {
+    const plate = getAsset(project, beat.plate);
+    if (plate?.width && plate.height) {
+      const fit = getCardPlateFit(beat, format);
+      const pr = plateRect({ width: plate.width, height: plate.height }, fit, format);
+      items.push(
+        <rect
+          key="card-plate"
+          data-testid="overlay-card-plate"
+          x={pr.x}
+          y={pr.y}
+          width={pr.width}
+          height={pr.height}
+          fill="transparent"
+          aria-label={`Closing plate: drag to reframe in ${format.id.replace('x', ':')}`}
+          style={{ pointerEvents: 'all', cursor: 'grab' }}
+          onPointerDown={(e) => {
+            const key = `card-plate:${beat.id}:${++gestureSeq}`;
+            beginDrag(e, { cx: pr.x + pr.width / 2, cy: pr.y + pr.height / 2 }, (dx, dy) =>
+              update(
+                (d) => {
+                  const b = d.beats.find((x): x is CardBeat => x.id === beat.id && x.type === 'card');
+                  if (b) {
+                    b.plateLayout = {
+                      ...(b.plateLayout ?? {}),
+                      [format.id]: { ...fit, offsetX: Math.round(fit.offsetX + dx), offsetY: Math.round(fit.offsetY + dy) },
+                    };
+                  }
+                },
+                { key, select: { beatId: beat.id } },
+              ),
+            );
+          }}
+        />,
+      );
+    }
+  }
+
+  // ---------- end card text: drag to move, double-click to edit ----------
+  if (beat?.type === 'card' && cardRect && !editing) {
+    const r = cardRect;
+    items.push(
+      <rect
+        key="card"
+        data-testid="overlay-card-text"
+        x={r.x}
+        y={r.y}
+        width={r.width}
+        height={r.height}
+        fill="transparent"
+        stroke={stageDrag ? C.accent : 'none'}
+        strokeWidth={stroke}
+        aria-label="End card text: drag to move, double-click to edit"
+        style={{ pointerEvents: 'all', cursor: 'move' }}
+        onPointerDown={(e) => {
+          select({ beatId: beat.id });
+          const key = `card-pos:${beat.id}:${++gestureSeq}`;
+          const defaultCenter = defaultCardTextPos(beat, format);
+          const center = beat.positions?.[format.id] ?? defaultCenter;
+          beginDrag(e, { cx: r.x + r.width / 2, cy: r.y + r.height / 2, rect: r }, (dx, dy) =>
+            update(
+              (d) => {
+                const b = d.beats.find((x): x is CardBeat => x.id === beat.id && x.type === 'card');
+                if (!b) return;
+                const x = Math.round(center.x + dx);
+                const y = Math.round(center.y + dy);
+                const positions = { ...(b.positions ?? {}) };
+                // back on the default is clean: drop the override
+                if (Math.abs(x - defaultCenter.x) < 1 && Math.abs(y - defaultCenter.y) < 1) delete positions[format.id];
+                else positions[format.id] = { x, y };
+                if (Object.keys(positions).length) b.positions = positions;
+                else delete b.positions;
+              },
+              { key },
+            ),
+          );
+        }}
+        onDoubleClick={() => setEditing({ kind: 'card', beatId: beat.id })}
+      />,
+    );
+  }
+
+  // ---------- bubbles: box only while selected or dragged ----------
+  if (beat?.type === 'scene') {
+    const conversationId = beat.conversation;
+    const beatBoxes = boxes.filter((b) => b.beatId === beat.id);
+    const selectedLine = selection.conversationId === conversationId ? selection.lineId : undefined;
+    for (const box of beatBoxes) {
+      const live = frame >= box.visibleFrom && frame < box.visibleTo;
+      const isSelected = box.lineId === selectedLine;
+      if ((!live && !isSelected) || (editing?.kind === 'line' && editing.lineId === box.lineId)) continue;
+      const r = dragRect?.lineId === box.lineId ? dragRect.rect : box.rect;
+      if (isSelected || dragRect?.lineId === box.lineId) {
+        const pinned = !!findLine(project, conversationId, box.lineId)?.positions?.[format.id];
+        chip = { rect: r, text: `${resolveParticipant(project, box.speaker, locale).displayName}${pinned ? ' · pinned' : ''}` };
+      }
+      items.push(
+        <rect
+          key={`bubble-${box.lineId}`}
+          data-testid={`overlay-bubble-${box.lineId}`}
+          x={r.x}
+          y={r.y}
+          width={r.width}
+          height={r.height}
+          rx={4 * px}
+          fill="transparent"
+          stroke={isSelected ? C.accent : 'none'}
+          strokeWidth={stroke * 1.4}
+          strokeDasharray={live ? undefined : dash}
+          aria-label={`Bubble: drag to pin in ${format.id.replace('x', ':')}, double-click to edit`}
+          style={{ pointerEvents: live ? 'all' : 'none', cursor: 'move' }}
+          onPointerDown={(e) => {
+            const key = `pos:${box.lineId}:${++gestureSeq}`;
+            const start = box.rect;
+            select({ beatId: beat.id, conversationId, lineId: box.lineId });
+            beginDrag(
+              e,
+              { cx: start.x + start.width / 2, cy: start.y + start.height / 2, rect: start },
+              (dx, dy) => {
+                const next = { ...start, x: start.x + dx, y: start.y + dy };
+                setDragRect({ lineId: box.lineId, rect: next });
+                update(
+                  (d) => {
+                    const line = findLine(d, conversationId, box.lineId);
+                    if (line) line.positions = { ...(line.positions ?? {}), [format.id]: { x: next.x, y: next.y } };
+                  },
+                  { key },
+                );
+              },
+              () => setDragRect(null),
+            );
+          }}
+          onDoubleClick={() => {
+            select({ beatId: beat.id, conversationId, lineId: box.lineId });
+            setEditing({ kind: 'line', beatId: beat.id, conversationId, lineId: box.lineId });
+          }}
+        />,
+      );
+    }
+  }
+
+  // ---------- guides while dragging: center ticks, pink center lines when snapped, safe-area edges ----------
+  const guides: ReactNode[] = [];
+  if (stageDrag) {
+    const tick = 16 * px;
+    const guideLine = (key: string, x1: number, y1: number, x2: number, y2: number, testId: string, dashed = false) => (
+      <g key={key}>
+        <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={HALO} strokeWidth={4 * px} />
+        <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={GUIDE} strokeWidth={2 * px} strokeDasharray={dashed ? dash : undefined} data-testid={testId} />
+      </g>
+    );
+    guides.push(
+      <g key="ticks" stroke={GUIDE} strokeWidth={2 * px} opacity={0.8} data-testid="center-ticks">
+        <line x1={W / 2} y1={0} x2={W / 2} y2={tick} />
+        <line x1={W / 2} y1={H - tick} x2={W / 2} y2={H} />
+        <line x1={0} y1={H / 2} x2={tick} y2={H / 2} />
+        <line x1={W - tick} y1={H / 2} x2={W} y2={H / 2} />
+      </g>,
+    );
+    if (stageDrag.snapX) guides.push(guideLine('snap-x', W / 2, 0, W / 2, H, 'snap-guide-x'));
+    if (stageDrag.snapY) guides.push(guideLine('snap-y', 0, H / 2, W, H / 2, 'snap-guide-y'));
+    if (stageDrag.snapX && stageDrag.snapY) guides.push(<circle key="snap-center" cx={W / 2} cy={H / 2} r={6 * px} fill="none" stroke={GUIDE} strokeWidth={2 * px} />);
+    if (edges?.x != null) guides.push(guideLine('edge-x', edges.x, 0, edges.x, H, 'snap-edge-x', true));
+    if (edges?.y != null) guides.push(guideLine('edge-y', 0, edges.y, W, edges.y, 'snap-edge-y', true));
+  }
+
+  return (
+    <>
+      <svg
+        ref={svgRef}
+        width="100%"
+        height="100%"
+        viewBox={`0 0 ${W} ${H}`}
+        preserveAspectRatio="none"
+        style={{ position: 'absolute', inset: 0, overflow: 'visible', pointerEvents: 'none' }}
+        data-testid="stage-overlays"
+      >
+        {items}
+      </svg>
+      {guides.length > 0 && (
+        <svg
+          width="100%"
+          height="100%"
+          viewBox={`0 0 ${W} ${H}`}
+          preserveAspectRatio="none"
+          style={{ position: 'absolute', inset: 0, overflow: 'visible', pointerEvents: 'none', zIndex: 40 }}
+          data-testid="snap-guides"
+        >
+          {guides}
+        </svg>
+      )}
+      {chip && !editing && (
+        <div
+          className="pointer-events-none absolute rounded-sm bg-selection px-1.5 py-px text-[10px] font-medium whitespace-nowrap text-background"
+          style={{ left: chip.rect.x * scale, top: chip.rect.y * scale - 18 }}
+        >
+          {chip.text}
+        </div>
+      )}
+      {editing && <StageTextEditor editing={editing} scale={scale} format={format} cardRect={cardRect} onDone={() => setEditing(null)} />}
+    </>
+  );
+}
+
+/** The inline editor for the card text or a bubble, writing the base text or the current language's text. */
+function StageTextEditor({ editing, scale, format, cardRect, onDone }: { editing: Editing; scale: number; format: FormatSpec; cardRect: Rect | null; onDone: () => void }) {
+  const project = useProject();
+  const locale = useEditor((s) => s.locale);
+  const boxes = useEditor((s) => s.bubbleBoxes);
+  const base = isBaseLocale(project, locale);
+
+  if (editing.kind === 'card') {
+    const beat = project.beats.find((b): b is CardBeat => b.id === editing.beatId && b.type === 'card');
+    if (!beat || !cardRect) return null;
+    const fontSize = Math.round(88 * (beat.fontScales?.[format.id] ?? beat.fontScale ?? 1) * Math.sqrt(format.width / 1080));
+    const width = Math.max(cardRect.width, fontSize * 6);
+    const rect = { x: cardRect.x + cardRect.width / 2 - width / 2, y: cardRect.y, width, height: cardRect.height };
+    const key = stringKeys.card(beat.id);
+    return (
+      <InlineTextEditor
+        rect={rect}
+        scale={scale}
+        lang={langAttr(locale)}
+        initial={localizedString(project, locale, key, beat.text)}
+        type={{ fontFamily: FONT_STACK, fontSize, lineHeight: 1.12, fontWeight: 600, letterSpacing: '-0.015em', textAlign: 'center', color: beat.color, background: beat.background }}
+        onCommit={(text) => {
+          update((d) => {
+            if (!base) return setStringOverride(d, locale, key, text);
+            const b = d.beats.find((x): x is CardBeat => x.id === beat.id && x.type === 'card');
+            if (b) b.text = text;
+          });
+          onDone();
+        }}
+        onCancel={onDone}
+      />
+    );
+  }
+
+  const box = boxes.find((b) => b.beatId === editing.beatId && b.lineId === editing.lineId);
+  const scene = project.beats.find((b): b is SceneBeat => b.id === editing.beatId && b.type === 'scene');
+  const line = scene ? resolveLines(project, editing.conversationId, locale, scene.conversationStart ?? 0, scene.durationFrames).find((l) => l.id === editing.lineId) : undefined;
+  if (!box || !line) return null;
+  const m = bubbleMetrics(format.id);
+  const labelHeight = scene?.speakerLabels !== false ? m.labelLineHeight + m.labelGap : 0;
+  const rect = { x: box.rect.x, y: box.rect.y + labelHeight, width: box.rect.width, height: Math.max(m.lineHeight + 2 * m.padY, box.rect.height - labelHeight) };
+  return (
+    <InlineTextEditor
+      rect={rect}
+      scale={scale}
+      lang={langAttr(locale)}
+      initial={line.text}
+      type={{
+        fontFamily: FONT_STACK,
+        fontSize: m.fontSize,
+        lineHeight: `${m.lineHeight * scale}px`,
+        fontWeight: 400,
+        letterSpacing: '-0.005em',
+        textAlign: 'left',
+        color: line.speaker.color.bubbleText,
+        background: line.speaker.color.bubbleFill,
+        padding: [m.padY, m.padX],
+        radius: Math.min(rect.height / 2, m.radiusCap),
+      }}
+      onCommit={(text) => {
+        update((d) => setText(d, locale, editing.conversationId, editing.lineId, text));
+        onDone();
+      }}
+      onCancel={onDone}
+    />
+  );
+}

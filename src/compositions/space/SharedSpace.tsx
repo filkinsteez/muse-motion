@@ -1,0 +1,136 @@
+import type { JSX } from 'react';
+import type { Frame, Locale, Project } from '../../engine/schema';
+import { FONT_STACK, langAttr } from '../../styles/text';
+import { buildSchedule } from './animation';
+import { FamilyHubSpace } from './familyHub/FamilyHubSpace';
+import { InvoicesSpace } from './invoices/InvoicesSpace';
+import { SkiWeekendSpace } from './skiWeekend/SkiWeekendSpace';
+import { SpaceContent } from './SpaceContent';
+import { SpaceNavBar } from './SpaceNavBar';
+import { DEFAULT_SPACE, spaceStandInReason, type SpaceId } from './spaces';
+import { spaceString } from './strings';
+import { COLORS, FRAME_RADIUS, SPACE_SCREEN, TYPE_PLACEHOLDER } from './tokens';
+
+export { SPACE_SCREEN } from './tokens';
+export { SPACE_IDS, type SpaceId } from './spaces';
+
+export interface SharedSpaceProps {
+  frame: Frame; // space clock = beatFrame - screenStartFrame - (buildStart ?? 0); may be negative
+  fps: number;
+  locale: Locale;
+  project: Project;
+  assetUrl: (path: string) => string;
+  showPlaceholderLabel: boolean;
+  beatId?: string; // scopes the `space:<beatId>:<key>` localization keys
+  build?: boolean; // default true; false shows the finished design at every frame
+  placeholderReason?: string; // labels the screen as a placeholder when showPlaceholderLabel is on
+  space?: SpaceId; // default 'field-notebook', a stand-in that is always labeled as a placeholder
+}
+
+// Every space renders at SPACE_SCREEN (393x852) logical px with its chrome present from the first frame.
+// 'field-notebook' is Figma 8:702 (captured content regions build in BUILD_ORDER); 'family-hub' is the
+// Before → After → Reaction payoff from Figma 39:2320 / 39:2346 / 39:2372; 'invoices' is 39:2476 → 39:2501;
+// 'ski-weekend' is Before → Booked → Packing from 39:2398 / 39:2424 / 39:2450.
+export function SharedSpace(props: SharedSpaceProps): JSX.Element {
+  const standIn = spaceStandInReason(props);
+  if (props.space === 'ski-weekend') {
+    return (
+      <SkiWeekendSpace
+        frame={props.frame}
+        fps={props.fps}
+        locale={props.locale}
+        project={props.project}
+        assetUrl={props.assetUrl}
+        showPlaceholderLabel={props.showPlaceholderLabel}
+        beatId={props.beatId}
+        animate={props.build !== false}
+        placeholderReason={standIn ?? undefined}
+      />
+    );
+  }
+  if (props.space === 'invoices') {
+    return (
+      <InvoicesSpace
+        frame={props.frame}
+        fps={props.fps}
+        locale={props.locale}
+        project={props.project}
+        assetUrl={props.assetUrl}
+        showPlaceholderLabel={props.showPlaceholderLabel}
+        beatId={props.beatId}
+        animate={props.build !== false}
+        placeholderReason={standIn ?? undefined}
+      />
+    );
+  }
+  if ((props.space ?? DEFAULT_SPACE) === 'family-hub') {
+    return (
+      <FamilyHubSpace
+        frame={props.frame}
+        fps={props.fps}
+        locale={props.locale}
+        project={props.project}
+        assetUrl={props.assetUrl}
+        showPlaceholderLabel={props.showPlaceholderLabel}
+        beatId={props.beatId}
+        animate={props.build !== false}
+        placeholderReason={standIn ?? undefined}
+      />
+    );
+  }
+  const { project, locale, beatId } = props;
+  const text = (key: Parameters<typeof spaceString>[3]) => spaceString(project, locale, beatId, key);
+  return (
+    <div
+      lang={langAttr(locale)}
+      data-space-screen="sharedSpace"
+      style={{
+        position: 'relative',
+        width: SPACE_SCREEN.width,
+        height: SPACE_SCREEN.height,
+        overflow: 'hidden',
+        borderRadius: FRAME_RADIUS,
+        background: COLORS.background,
+        fontFamily: FONT_STACK,
+        isolation: 'isolate',
+      }}
+    >
+      <SpaceContent
+        frame={props.frame}
+        schedule={props.build === false ? null : buildSchedule(props.fps)}
+        assetUrl={props.assetUrl}
+        label={text('content')}
+      />
+      <SpaceNavBar assetUrl={props.assetUrl} labels={{ menu: text('menu'), more: text('more'), avatar: text('avatar') }} />
+      {props.showPlaceholderLabel && standIn ? (
+        <div
+          data-space-placeholder=""
+          lang="en"
+          style={{
+            position: 'absolute',
+            left: 24,
+            right: 24,
+            bottom: 34,
+            display: 'flex',
+            justifyContent: 'center',
+            pointerEvents: 'none',
+          }}
+        >
+          <div
+            style={{
+              padding: '4px 10px',
+              borderRadius: 9999,
+              background: COLORS.placeholderFill,
+              color: COLORS.placeholderText,
+              ...TYPE_PLACEHOLDER,
+              letterSpacing: 0.2,
+              textAlign: 'center',
+            }}
+          >
+            {`PLACEHOLDER — ${standIn}`}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

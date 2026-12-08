@@ -1,0 +1,66 @@
+import type { FormatSpec } from '../../engine/formats';
+import type { Anchor, FormatId, Locale, Participant, Project } from '../../engine/schema';
+import { resolveParticipant, type ResolvedLine } from '../../engine/timeline';
+import { formatSafeRect, speakerAnchor } from '../layout/bubbleLayout';
+
+/** Everything that determines one bubble block's size and look. */
+export interface BubbleSpec {
+  id: string;
+  text: string;
+  /** Speaker label above the pill; omitted when labels are off or empty. */
+  label?: string;
+  maxWidth: number;
+  align: Anchor['align'];
+  fill: string;
+  textColor: string;
+  labelColor: string;
+}
+
+/** Lines that draw a bubble (blank text draws nothing). */
+export function bubbleLines(lines: ResolvedLine[]): ResolvedLine[] {
+  return lines.filter((line) => line.text.trim().length > 0);
+}
+
+/** Conversation participants in conversation order (locale-resolved), then any other speakers. */
+export function sceneParticipants(project: Project, conversationId: string, locale: Locale, lines: ResolvedLine[]): Participant[] {
+  const conversation = project.conversations.find((c) => c.id === conversationId);
+  const out: Participant[] = [];
+  const seen = new Set<string>();
+  for (const id of conversation?.participants ?? []) {
+    if (seen.has(id)) continue;
+    const fromLine = lines.find((l) => l.speaker.id === id)?.speaker;
+    const participant = fromLine ?? (project.participants.some((p) => p.id === id) ? resolveParticipant(project, id, locale) : undefined);
+    if (!participant) continue;
+    seen.add(id);
+    out.push(participant);
+  }
+  for (const line of lines) {
+    if (seen.has(line.speaker.id)) continue;
+    seen.add(line.speaker.id);
+    out.push(line.speaker);
+  }
+  return out;
+}
+
+export function bubbleSpecs(lines: ResolvedLine[], participants: Participant[], format: FormatSpec, speakerLabels: boolean): BubbleSpec[] {
+  const safeWidth = formatSafeRect(format).width;
+  return bubbleLines(lines).map((line) => {
+    const anchor = speakerAnchor(line, participants, format);
+    const label = speakerLabels && line.speaker.ownerLabel.trim() ? line.speaker.ownerLabel : undefined;
+    return {
+      id: line.id,
+      text: line.text,
+      label,
+      maxWidth: Math.max(1, Math.min(anchor.maxWidth, safeWidth)),
+      align: anchor.align,
+      fill: line.speaker.color.bubbleFill,
+      textColor: line.speaker.color.bubbleText,
+      labelColor: line.speaker.color.label,
+    };
+  });
+}
+
+/** Changes whenever anything that affects measured sizes changes (colors excluded). */
+export function measureKey(specs: BubbleSpec[], format: FormatId, locale: Locale): string {
+  return JSON.stringify([format, locale, specs.map((s) => [s.id, s.text, s.label ?? null, s.maxWidth, s.align])]);
+}

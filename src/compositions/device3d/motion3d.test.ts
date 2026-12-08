@@ -1,0 +1,349 @@
+import { describe, expect, it } from 'vitest';
+import { FORMATS } from '../../engine/formats';
+import type { PhoneBeat } from '../../engine/schema';
+import { computePhone3DPose } from './motion3d';
+
+const baseBeat: PhoneBeat = {
+  id: 'p',
+  type: 'phone',
+  durationFrames: 96,
+  device: { kind: 'webgl3d', finish: 'natural-titanium' },
+  entrance: { direction: 'bottom', startFrame: 0, durationFrames: 20, easing: 'easeOutQuint' },
+  layout: { '9x16': { cx: 540, cy: 910, height: 1520 } },
+  screen: [],
+  screenStartFrame: 24,
+  background: { kind: 'color', color: '#FFFFFF' },
+};
+
+const bounds = { x: 120, y: 120, width: 840, height: 1680 };
+
+describe('computePhone3DPose', () => {
+  it('starts at full 3/4 entrance turn and settles dead front-on at settleFrame', () => {
+    const start = computePhone3DPose({ beat: baseBeat, frame: 0, fps: 24, bounds, format: FORMATS['9x16'] });
+    expect(start.arrival).toBe(0);
+    expect(start.yawRad).toBeCloseTo((-42 * Math.PI) / 180, 6);
+    expect(start.pitchRad).toBeCloseTo((-18 * Math.PI) / 180, 6);
+    expect(start.rollRad).toBeCloseTo((-6 * Math.PI) / 180, 6);
+    expect(start.isSettledFrontOn).toBe(false);
+
+    // Mid-entrance (frames 5, 8, 12, 16) shows monotonic, clearly visible 3/4 turn with zero overshoot
+    const f5 = computePhone3DPose({ beat: baseBeat, frame: 5, fps: 24, bounds, format: FORMATS['9x16'] });
+    const f8 = computePhone3DPose({ beat: baseBeat, frame: 8, fps: 24, bounds, format: FORMATS['9x16'] });
+    const f12 = computePhone3DPose({ beat: baseBeat, frame: 12, fps: 24, bounds, format: FORMATS['9x16'] });
+    const f16 = computePhone3DPose({ beat: baseBeat, frame: 16, fps: 24, bounds, format: FORMATS['9x16'] });
+    expect(Math.abs(f5.yawRad)).toBeGreaterThan((20 * Math.PI) / 180);
+    expect(Math.abs(f8.yawRad)).toBeGreaterThan((12 * Math.PI) / 180);
+    expect(Math.abs(f12.yawRad)).toBeGreaterThan((5 * Math.PI) / 180);
+    expect(Math.abs(f16.yawRad)).toBeGreaterThan((1 * Math.PI) / 180);
+    expect(Math.abs(f8.yawRad)).toBeLessThan(Math.abs(f5.yawRad));
+    expect(Math.abs(f12.yawRad)).toBeLessThan(Math.abs(f8.yawRad));
+    expect(Math.abs(f16.yawRad)).toBeLessThan(Math.abs(f12.yawRad));
+    expect(f16.yawRad).toBeLessThan(0);
+
+    // Settled at frame 20 (strictly before screenStartFrame = 24)
+    const settled = computePhone3DPose({ beat: baseBeat, frame: 20, fps: 24, bounds, format: FORMATS['9x16'] });
+    expect(settled.txPx).toBe(0);
+    expect(settled.tyPx).toBe(0);
+    expect(settled.yawRad).toBe(0);
+    expect(settled.pitchRad).toBe(0);
+    expect(settled.rollRad).toBe(0);
+    expect(settled.isSettledFrontOn).toBe(true);
+  });
+
+  it('supports optional deterministic holdFloatDeg parallax without drift at settleFrame', () => {
+    const floating: PhoneBeat = {
+      ...baseBeat,
+      device: { kind: 'webgl3d', finish: 'natural-titanium', turn: { holdFloatDeg: 2 } },
+    };
+    const atSettle = computePhone3DPose({ beat: floating, frame: 20, fps: 24, bounds, format: FORMATS['9x16'] });
+    expect(atSettle.yawRad).toBe(0);
+
+    const a = computePhone3DPose({ beat: floating, frame: 44, fps: 24, bounds, format: FORMATS['9x16'] });
+    const b = computePhone3DPose({ beat: floating, frame: 44, fps: 24, bounds, format: FORMATS['9x16'] });
+    expect(a).toEqual(b);
+    expect(Math.abs(a.yawRad)).toBeGreaterThan(0);
+    expect(Math.abs(a.yawRad)).toBeLessThanOrEqual((2.1 * Math.PI) / 180);
+  });
+
+  it('applies symmetric exit turn when beat.exit is configured', () => {
+    const exiting: PhoneBeat = {
+      ...baseBeat,
+      exit: { direction: 'bottom', startFrame: 76, durationFrames: 20, easing: 'easeOutQuint' },
+    };
+    const hold = computePhone3DPose({ beat: exiting, frame: 60, fps: 24, bounds, format: FORMATS['9x16'] });
+    expect(hold.isSettledFrontOn).toBe(true);
+
+    const midExit = computePhone3DPose({ beat: exiting, frame: 86, fps: 24, bounds, format: FORMATS['9x16'] });
+    expect(midExit.departure).toBeGreaterThan(0);
+    expect(midExit.yawRad).toBeGreaterThan(0);
+  });
+
+  it('computes continuous fractional punchIn dolly scale and vertical focus offset', () => {
+    const restRect = { x: 215, y: 280, width: 650, height: 1360 };
+    const punched: PhoneBeat = {
+      ...baseBeat,
+      punchIn: { startFrame: 60, durationFrames: 18, scale: 1.48, focusY: 0.23, easing: 'easeInOutCubic' },
+    };
+    const before = computePhone3DPose({ beat: punched, frame: 59, fps: 24, bounds, format: FORMATS['9x16'], restRect });
+    expect(before.punchScale).toBe(1);
+    expect(before.punchOffsetY).toBe(0);
+
+    const f69 = computePhone3DPose({ beat: punched, frame: 69, fps: 24, bounds, format: FORMATS['9x16'], restRect });
+    const f69q = computePhone3DPose({ beat: punched, frame: 69.25, fps: 24, bounds, format: FORMATS['9x16'], restRect });
+    expect(f69.punchScale).toBeCloseTo(1.24, 5);
+    expect(f69q.punchScale).toBeGreaterThan(f69.punchScale);
+
+    const after = computePhone3DPose({ beat: punched, frame: 78, fps: 24, bounds, format: FORMATS['9x16'], restRect });
+    expect(after.punchScale).toBeCloseTo(1.48, 6);
+    expect(after.punchOffsetY).toBeCloseTo((0.5 - 0.23) * restRect.height * 0.48, 6);
+    expect(after.isSettledFrontOn).toBe(true);
+  });
+
+  it('plays a match punch-in on the dolly: ramp, cut at the same zoom speed, ease onto the scale', () => {
+    const restRect = { x: 215, y: 280, width: 650, height: 1360 };
+    const matched: PhoneBeat = {
+      ...baseBeat,
+      punchIn: { startFrame: 60, durationFrames: 0, scale: 1.48, focusY: 0.23, mode: 'match', rampFrames: 6, easeFrames: 10 },
+    };
+    const pose = (frame: number) => computePhone3DPose({ beat: matched, frame, fps: 24, bounds, format: FORMATS['9x16'], restRect });
+    const ln = (frame: number) => Math.log(pose(frame).punchScale);
+    const h = 1e-6;
+
+    expect(pose(54).punchScale).toBe(1);
+    expect(pose(57).punchScale).toBeGreaterThan(1);
+    expect(pose(59).punchOffsetY).toBe(0);
+    expect(pose(60 - 1e-9).punchScale).toBeCloseTo(1.48 ** 0.2, 6);
+    expect(pose(60).punchScale).toBeCloseTo(1.48 ** 0.76, 9);
+    expect(pose(60).punchOffsetY).toBeCloseTo((0.5 - 0.23) * restRect.height * (1.48 ** 0.76 - 1), 6);
+    expect((ln(60 + h) - ln(60)) / h).toBeCloseTo((ln(60 - h) - ln(60 - 2 * h)) / h, 5);
+
+    const landed = pose(70);
+    expect(landed.punchScale).toBe(1.48);
+    expect(landed.punchProgress).toBe(1);
+    expect(landed.punchOffsetY).toBeCloseTo((0.5 - 0.23) * restRect.height * 0.48, 6);
+    expect(landed.isSettledFrontOn).toBe(true);
+  });
+
+  it('cross-matches 3D rotation continuously across the match cut with exact C1 velocity match and per-format overrides', () => {
+    const restRect = { x: 215, y: 280, width: 650, height: 1360 };
+    const DEG = Math.PI / 180;
+    const crossMatched: PhoneBeat = {
+      ...baseBeat,
+      durationFrames: 131,
+      device: {
+        kind: 'webgl3d',
+        finish: 'black-titanium',
+        turn: { yawStartDeg: -45, yawEndDeg: -14, pitchStartDeg: 28, pitchEndDeg: 11, rollStartDeg: -14, rollEndDeg: -4.5, holdFloatDeg: 0 },
+      },
+      entrance: { direction: 'bottom', startFrame: 0, durationFrames: 24, easing: 'easeOutQuint' },
+      punchIn: {
+        startFrame: 35,
+        durationFrames: 0,
+        scale: 1.8,
+        focusY: 0.989,
+        yawDeg: 13,
+        pitchDeg: 5,
+        rollDeg: -1.5,
+        formats: { '16x9': { scale: 1.65, focusY: 0.92, yawDeg: 12, pitchDeg: 6, rollDeg: -2 } },
+        mode: 'match',
+        rampFrames: 14,
+        easeFrames: 24,
+      },
+    };
+    const pose9 = (frame: number) => computePhone3DPose({ beat: crossMatched, frame, fps: 24, bounds, format: FORMATS['9x16'], restRect });
+    const pose16 = (frame: number) => computePhone3DPose({ beat: crossMatched, frame, fps: 24, bounds, format: FORMATS['16x9'], restRect });
+    const h = 1e-5;
+
+    // Wide shot stays angled before cut (never flat 0°)
+    expect(pose9(24).yawRad).toBeLessThan(-10 * DEG);
+    expect(pose9(34).yawRad).toBeLessThan(-5 * DEG);
+
+    // At cut (f35): crosses cleanly past 0° into positive hero yaw with exact C1 velocity match!
+    const beforeCut = pose9(35 - 1e-6);
+    const atCut = pose9(35);
+    expect(beforeCut.yawRad).toBeLessThan(0);
+    expect(atCut.yawRad).toBeGreaterThan(4 * DEG);
+    expect(atCut.yawRad).toBeLessThan(13 * DEG);
+
+    const vIn = (pose9(35 - h).yawRad - pose9(35 - 2 * h).yawRad) / h;
+    const vOut = (pose9(35 + h).yawRad - pose9(35).yawRad) / h;
+    expect(vIn).toBeGreaterThan(0);
+    expect(vOut).toBeCloseTo(vIn, 4);
+
+    // Settles at cut + easeFrames (f59) onto exact target hero tilt
+    const settled9 = pose9(59);
+    expect(settled9.yawRad).toBeCloseTo(13 * DEG, 5);
+    expect(settled9.pitchRad).toBeCloseTo(-5 * DEG, 5);
+    expect(settled9.rollRad).toBeCloseTo(-1.5 * DEG, 5);
+
+    // 16:9 uses its own independent scale and tilt overrides
+    const settled16 = pose16(59);
+    expect(settled16.yawRad).toBeCloseTo(12 * DEG, 5);
+    expect(settled16.punchScale).toBeCloseTo(1.65, 6);
+  });
+
+  it('glides monotonically with asymptotic drift across the entire request-phone beat (never oscillates, never dead-stops)', () => {
+    const restRect = { x: 215, y: 280, width: 650, height: 1360 };
+    const beat: PhoneBeat = {
+      ...baseBeat,
+      durationFrames: 131,
+      device: {
+        kind: 'webgl3d',
+        finish: 'black-titanium',
+        turn: { yawStartDeg: -45, yawEndDeg: -14, pitchStartDeg: 28, pitchEndDeg: 11, rollStartDeg: -14, rollEndDeg: -4.5, holdFloatDeg: 1.5 },
+      },
+      entrance: { direction: 'bottom', startFrame: 0, durationFrames: 24, easing: 'easeOutQuint' },
+      punchIn: {
+        startFrame: 35,
+        durationFrames: 0,
+        scale: 1.8,
+        focusY: 0.989,
+        yawDeg: 13,
+        pitchDeg: 5,
+        rollDeg: -1.5,
+        mode: 'match',
+        rampFrames: 14,
+        easeFrames: 24,
+      },
+    };
+    const yawAt = (f: number) => computePhone3DPose({ beat, frame: f, fps: 24, bounds, format: FORMATS['9x16'], restRect }).yawRad;
+
+    // Strictly monotonic across ALL 131 frames (entrance -> ramp -> cross-cut -> ease -> asymptotic hold), zero reversals!
+    for (let f = 0; f < 130; f++) {
+      expect(yawAt(f + 1)).toBeGreaterThan(yawAt(f));
+    }
+    // Still subtly gliding near the end of the beat (never fully dead-stopped)
+    expect(yawAt(130) - yawAt(110)).toBeGreaterThan((0.03 * Math.PI) / 180);
+  });
+
+  it('keeps square-to-camera payoff-phone at 0°/0°/0° with a monotonic subtle push-in, and glides monotonically if tilted', () => {
+    const restRect = { x: 10, y: 40, width: 1060, height: 2207 };
+    const squarePayoff: PhoneBeat = {
+      ...baseBeat,
+      id: 'payoff-phone',
+      durationFrames: 68,
+      device: { kind: 'webgl3d', finish: 'natural-titanium' },
+      entrance: { direction: 'none', startFrame: 0, durationFrames: 0, easing: 'easeOutQuint' },
+      punchIn: { mode: 'zoom', startFrame: 0, durationFrames: 68, scale: 1.045, focusX: 0.5, focusY: 0.35, easing: 'easeOutCubic' },
+    };
+    let prevScale = 0;
+    for (let f = 0; f < 68; f++) {
+      const p = computePhone3DPose({ beat: squarePayoff, frame: f, fps: 24, bounds, format: FORMATS['9x16'], restRect });
+      expect(p.yawRad).toBe(0);
+      expect(p.pitchRad).toBe(0);
+      expect(p.rollRad).toBe(0);
+      expect(p.punchScale).toBeGreaterThan(prevScale);
+      prevScale = p.punchScale;
+    }
+    expect(prevScale).toBeLessThanOrEqual(1.045);
+
+    // Optional close-up tilted payoff with holdFloatDeg also drifts strictly monotonically (zero oscillation)
+    const tiltedPayoff: PhoneBeat = {
+      ...squarePayoff,
+      punchIn: undefined,
+      device: {
+        kind: 'webgl3d',
+        finish: 'natural-titanium',
+        turn: { yawStartDeg: -8, yawEndDeg: -8, pitchStartDeg: 5, pitchEndDeg: 5, rollStartDeg: 1.5, rollEndDeg: 1.5, holdFloatDeg: 1.8 },
+      },
+    };
+    const pYaw = (f: number) => computePhone3DPose({ beat: tiltedPayoff, frame: f, fps: 24, bounds, format: FORMATS['9x16'], restRect }).yawRad;
+    for (let f = 0; f < 67; f++) {
+      expect(pYaw(f + 1)).toBeGreaterThan(pYaw(f));
+    }
+    expect(pYaw(67) - pYaw(55)).toBeGreaterThan((0.03 * Math.PI) / 180);
+  });
+
+  it('sustains perceptible scale and 3D rotational motion through the final 48 frames of request-phone and payoff-phone', () => {
+    const DEG = Math.PI / 180;
+    const reqRect = { x: 215, y: 280, width: 650, height: 1360 };
+    const requestPhone: PhoneBeat = {
+      ...baseBeat,
+      id: 'request-phone',
+      durationFrames: 131,
+      device: {
+        kind: 'webgl3d',
+        finish: 'black-titanium',
+        turn: { yawStartDeg: -45, yawEndDeg: -14, pitchStartDeg: 28, pitchEndDeg: 11, rollStartDeg: -14, rollEndDeg: -4.5, holdFloatDeg: 1.5 },
+      },
+      entrance: { direction: 'bottom', startFrame: 0, durationFrames: 24, easing: 'easeOutQuint' },
+      punchIn: {
+        startFrame: 35,
+        durationFrames: 0,
+        scale: 1.8,
+        focusX: 0.5,
+        focusY: 0.989,
+        yawDeg: 13,
+        pitchDeg: 5,
+        rollDeg: -1.5,
+        formats: { '16x9': { scale: 1.65, focusX: 0.5, focusY: 0.92, yawDeg: 12, pitchDeg: 6, rollDeg: -2 } },
+        mode: 'match',
+        rampFrames: 16,
+        easeFrames: 96,
+      },
+    };
+
+    for (const fmtId of ['9x16', '16x9'] as const) {
+      const poseAt = (f: number) =>
+        computePhone3DPose({ beat: requestPhone, frame: f, fps: 24, bounds, format: FORMATS[fmtId], restRect: reqRect });
+      // Strictly monotonic yaw across all 131 frames and strictly monotonic scale across all post-cut frames
+      for (let f = 0; f < 130; f++) {
+        expect(poseAt(f + 1).yawRad).toBeGreaterThan(poseAt(f).yawRad);
+        if (f >= 35) expect(poseAt(f + 1).punchScale).toBeGreaterThan(poseAt(f).punchScale);
+      }
+      // Final 48 frames (2 full seconds, f83 -> f130) stay visibly alive in both scale and 3D turn
+      const p83 = poseAt(83);
+      const p107 = poseAt(107);
+      const p130 = poseAt(130);
+      expect((p130.punchScale / p83.punchScale - 1) * 100).toBeGreaterThan(1.8);
+      expect((p130.punchScale / p107.punchScale - 1) * 100).toBeGreaterThan(0.9);
+      expect((p130.yawRad - p83.yawRad) / DEG).toBeGreaterThan(1.5);
+      expect((p130.yawRad - p107.yawRad) / DEG).toBeGreaterThan(0.75);
+    }
+
+    // Payoff-phone at 68f, 96f, and 120f stays square-to-camera (0°/0°/0° for anti-snap homography) with live push-in to N-1
+    const payoffRect = { x: 10, y: 40, width: 1060, height: 2207 };
+    for (const durationFrames of [68, 96, 120]) {
+      const payoff: PhoneBeat = {
+        ...baseBeat,
+        id: 'payoff-phone',
+        durationFrames,
+        device: { kind: 'webgl3d', finish: 'natural-titanium' },
+        entrance: { direction: 'none', startFrame: 0, durationFrames: 0, easing: 'easeOutQuint' },
+        punchIn: { mode: 'zoom', startFrame: 0, durationFrames, scale: 1.045, focusX: 0.5, focusY: 0.35, easing: 'easeOutCubic' },
+      };
+      const poseAt = (f: number) =>
+        computePhone3DPose({ beat: payoff, frame: f, fps: 24, bounds, format: FORMATS['9x16'], restRect: payoffRect });
+      for (let f = 0; f < durationFrames - 1; f++) {
+        const a = poseAt(f);
+        const b = poseAt(f + 1);
+        expect(a.yawRad).toBe(0);
+        expect(a.pitchRad).toBe(0);
+        expect(a.rollRad).toBe(0);
+        expect(b.punchScale).toBeGreaterThan(a.punchScale);
+      }
+      const pStart48 = poseAt(durationFrames - 48);
+      const pEnd = poseAt(durationFrames - 1);
+      const pPrev = poseAt(durationFrames - 2);
+      expect((pEnd.punchScale / pStart48.punchScale - 1) * 100).toBeGreaterThan(1.2);
+      expect(pEnd.punchScale - pPrev.punchScale).toBeGreaterThan(1e-4);
+    }
+
+    // Post-cut hold (mode: 'cut' with holdFloatDeg) also glides monotonically across the final 48 frames
+    const cutHold: PhoneBeat = {
+      ...baseBeat,
+      durationFrames: 120,
+      device: {
+        kind: 'webgl3d',
+        finish: 'black-titanium',
+        turn: { yawStartDeg: -42, yawEndDeg: -12, pitchStartDeg: 20, pitchEndDeg: 8, rollStartDeg: -10, rollEndDeg: -3, holdFloatDeg: 1.5 },
+      },
+      punchIn: { startFrame: 30, durationFrames: 0, scale: 1.7, focusY: 0.9, yawDeg: 12, pitchDeg: 4, rollDeg: -1, mode: 'cut' },
+    };
+    const cutYaw = (f: number) => computePhone3DPose({ beat: cutHold, frame: f, fps: 24, bounds, format: FORMATS['9x16'], restRect: reqRect }).yawRad;
+    for (let f = 30; f < 119; f++) {
+      expect(cutYaw(f + 1)).toBeGreaterThan(cutYaw(f));
+    }
+    expect((cutYaw(119) - cutYaw(71)) / DEG).toBeGreaterThan(0.8);
+  });
+});

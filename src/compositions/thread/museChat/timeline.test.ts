@@ -1,0 +1,239 @@
+import { describe, expect, it } from 'vitest';
+import {
+  caretBlink,
+  chatMotionSpans,
+  chatTimeline,
+  graphemes,
+  keyboardProgress,
+  keyPress,
+  rowFrames,
+  typedCount,
+  typedText,
+  typingPlan,
+  type ChatLine,
+  type TypingPlan,
+} from './timeline';
+
+const user = (inFrame: number): ChatLine => ({ inFrame, typing: false, kind: 'user' });
+const agent = (inFrame: number, typing = false): ChatLine => ({ inFrame, typing, kind: 'agent' });
+
+describe('chatTimeline', () => {
+  it('types an opening user line from its inFrame for 2.8 s, pauses, sends it, then lands replies at their inFrame', () => {
+    const tl = chatTimeline([user(0), agent(90)], 24);
+    expect(tl.intro).toEqual({ typeStart: 0, typeEnd: 67, send: 73 });
+    expect(tl.rows).toEqual([
+      { kind: 'user', appear: 73, start: 73 },
+      { kind: 'agent', appear: 90, start: 90 },
+    ]);
+  });
+
+  it('honours custom typing and send-pause times', () => {
+    expect(chatTimeline([user(10)], 24, { typeSeconds: 2.5 }).intro).toEqual({ typeStart: 10, typeEnd: 70, send: 76 });
+    expect(chatTimeline([user(10)], 24, { sendPauseSeconds: 0.5 }).intro).toEqual({ typeStart: 10, typeEnd: 77, send: 89 });
+    expect(chatTimeline([user(10)], 24, { sendPauseSeconds: 0 }).intro).toEqual({ typeStart: 10, typeEnd: 77, send: 77 });
+  });
+
+  it('sends the opening at its inFrame, untyped and without a pause, when typeSeconds is 0', () => {
+    const tl = chatTimeline([user(5), agent(30)], 24, { typeSeconds: 0, sendPauseSeconds: 2 });
+    expect(tl.intro).toEqual({ typeStart: 5, typeEnd: 5, send: 5 });
+    expect(tl.rows.map((r) => r.appear)).toEqual([5, 30]);
+  });
+
+  it('never lands a reply before the message above it, and starts typing bubbles after it', () => {
+    const tl = chatTimeline([user(0), agent(10, true)], 24);
+    expect(tl.rows[1]).toEqual({ kind: 'agent', appear: 73, start: 73 });
+    const later = chatTimeline([user(0), agent(90, true)], 24);
+    expect(later.rows[1]).toEqual({ kind: 'agent', appear: 90, start: 74 });
+  });
+
+  it('has no typed opening or keyboard when the Muse speaks first', () => {
+    const tl = chatTimeline([agent(5), user(30)], 24);
+    expect(tl.intro).toBeNull();
+    expect(tl.rows.map((r) => r.appear)).toEqual([5, 30]);
+    expect(keyboardProgress(0, tl.intro, 24)).toBe(1);
+  });
+
+  it('scales its timing with fps', () => {
+    expect(chatTimeline([user(0)], 60).intro).toEqual({ typeStart: 0, typeEnd: 168, send: 183 });
+  });
+});
+
+describe('typing', () => {
+  it('reveals graphemes from the typing start to its end, monotonically', () => {
+    const plan = typingPlan('Check who can cover', 'en-US', 10, 22);
+    expect(plan.graphemes).toHaveLength(19);
+    expect(plan.appear[0]).toBe(10);
+    expect(plan.appear.at(-1)).toBeCloseTo(32, 9);
+    plan.appear.forEach((t, i) => i > 0 && expect(t).toBeGreaterThan(plan.appear[i - 1]!));
+    expect(typedText(plan, 9.99)).toBe('');
+    expect(typedText(plan, 10)).toBe('C');
+    expect(typedText(plan, 32)).toBe('Check who can cover');
+  });
+
+  it('is deterministic and continuous in fractional frames', () => {
+    const a = typingPlan('Check who can cover Thursday', 'en-US', 0, 22);
+    const b = typingPlan('Check who can cover Thursday', 'en-US', 0, 22);
+    expect(a).toEqual(b);
+    let last = 0;
+    for (let f = 0; f <= 22; f += 0.25) {
+      const n = typedCount(a, f);
+      expect(n).toBeGreaterThanOrEqual(last);
+      last = n;
+    }
+  });
+
+  const FULL = "Check who can cover Thursday's early school pickup and update our family hub.";
+  const gaps = (plan: TypingPlan) => plan.appear.slice(1).map((t, i) => t - plan.appear[i]!);
+  // Most graphemes that land between one whole frame and the next.
+  const mostPerFrame = (plan: TypingPlan) => {
+    let most = 0;
+    for (let f = Math.floor(plan.appear[0]!); f <= Math.ceil(plan.appear.at(-1)!); f++) {
+      most = Math.max(most, typedCount(plan, f) - typedCount(plan, f - 1));
+    }
+    return most;
+  };
+
+  it('types at a dead-even pace with no variation', () => {
+    const plan = typingPlan(FULL, 'en-US', 7, 68, { variation: 0 });
+    expect(plan.graphemes).toHaveLength(77);
+    gaps(plan).forEach((g) => expect(g).toBeCloseTo(68 / 76, 9));
+  });
+
+  it('types character by character with a human rhythm that grows with the variation', () => {
+    expect(typingPlan(FULL, 'en-US', 7, 68)).toEqual(typingPlan(FULL, 'en-US', 7, 68, { variation: 0.55, seed: 0 }));
+    for (const variation of [0.55, 1]) {
+      const plan = typingPlan(FULL, 'en-US', 7, 68, { variation });
+      expect(plan.appear[0]).toBe(7);
+      expect(plan.appear.at(-1)).toBe(7 + 68);
+      const gap = gaps(plan);
+      gap.forEach((g) => expect(g).toBeGreaterThan(0));
+      expect(Math.max(...gap) / Math.min(...gap)).toBeGreaterThan(variation === 1 ? 3 : 2);
+      // gap[k - 1] is the time before grapheme k.
+      const before = (at: string) => gap[FULL.indexOf(at) - 1]!;
+      const letters = plan.graphemes.flatMap((g, k) => (k > 0 && /\p{Ll}/u.test(g) && /\p{Ll}/u.test(plan.graphemes[k - 1]!) ? [gap[k - 1]!] : []));
+      const spaces = plan.graphemes.flatMap((g, k) => (g === ' ' ? [gap[k - 1]!] : []));
+      // Letters ripple quicker than the space bar's breath; the "oo" in "school" is the quickest tap of all.
+      expect(Math.max(...letters)).toBeLessThanOrEqual(Math.min(...spaces));
+      expect(before('ol pickup')).toBe(Math.min(...gap));
+      // Shift, the apostrophe and the full stop take a beat.
+      for (const at of ['Thursday', "'s", '.']) expect(before(at)).toBeGreaterThan(Math.max(...letters));
+      // Two short clause pauses, before "Thursday's" and "and", are the longest gaps, and nothing stalls.
+      const longest = [...gap].sort((a, b) => b - a).slice(0, 2);
+      expect(longest.sort((a, b) => a - b)).toEqual([before('Thursday'), before('and ')].sort((a, b) => a - b));
+      expect(Math.max(...gap) / (68 / 76)).toBeLessThan(3);
+    }
+  });
+
+  it('never lands a whole word at once: at most two characters a frame at the default rhythm, three when it swings most', () => {
+    for (const duration of [68, 59]) {
+      for (let seed = 0; seed < 10; seed++) {
+        expect(mostPerFrame(typingPlan(FULL, 'en-US', 0, duration, { seed }))).toBeLessThanOrEqual(2);
+        expect(mostPerFrame(typingPlan(FULL, 'en-US', 0, duration, { variation: 1, seed }))).toBeLessThanOrEqual(3);
+      }
+    }
+  });
+
+  it('picks a different rhythm for each seed, still ending on time', () => {
+    const a = typingPlan(FULL, 'en-US', 0, 68, { seed: 1 });
+    const b = typingPlan(FULL, 'en-US', 0, 68, { seed: 2 });
+    expect(a.appear).not.toEqual(b.appear);
+    expect(typingPlan(FULL, 'en-US', 0, 68, { seed: 1 })).toEqual(a);
+    expect([a.appear.at(-1), b.appear.at(-1)]).toEqual([68, 68]);
+  });
+
+  it('types German and Japanese with the same human pacing, ending exactly on time', () => {
+    for (const [locale, text] of [
+      ['de-DE', 'Finde heraus, wer am Donnerstag die frühe Abholung übernehmen kann, und aktualisiere unseren Familien-Hub.'],
+      ['ja-JP', '木曜の早めのお迎え、誰が行けるか確認して、ファミリーハブも更新しておいて。'],
+    ] as const) {
+      const plan = typingPlan(text, locale, 0, 48);
+      const gap = plan.appear.slice(1).map((t, i) => t - plan.appear[i]!);
+      gap.forEach((g) => expect(g).toBeGreaterThan(0));
+      expect(Math.max(...gap) / Math.min(...gap)).toBeGreaterThan(2);
+      expect(plan.appear.at(-1)).toBe(48);
+      expect(plan.graphemes.join('')).toBe(text);
+    }
+  });
+
+  it('types whole graphemes for Japanese and emoji', () => {
+    expect(graphemes('了解！👍🏽', 'ja-JP')).toEqual(['了', '解', '！', '👍🏽']);
+    const plan = typingPlan('了解！👍🏽', 'ja-JP', 0, 9);
+    expect(typedText(plan, 9)).toBe('了解！👍🏽');
+  });
+
+  it('lights the newest key and lets it fade', () => {
+    const plan = typingPlan('ab', 'en-US', 0, 10);
+    expect(keyPress(plan, 0, 24)).toEqual({ grapheme: 'a', strength: 1 });
+    expect(keyPress(plan, 10, 24)?.grapheme).toBe('b');
+    expect(keyPress(plan, 14, 24)).toBeNull();
+  });
+
+  it('blinks the idle caret and holds it on at the anchor', () => {
+    expect(caretBlink(30, 30, 24)).toBe(1);
+    expect(caretBlink(30 - 24, 30, 24)).toBe(1);
+    expect(caretBlink(30 - 18, 30, 24)).toBe(1);
+    expect(caretBlink(30 - 12, 30, 24)).toBe(0);
+    expect(caretBlink(30 - 6, 30, 24)).toBe(0);
+    for (let f = -24; f < 0; f += 0.5) expect(caretBlink(f, 0, 24)).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe('keyboard and rows', () => {
+  it('slides the keyboard away after the send, easing out', () => {
+    const { intro } = chatTimeline([user(0)], 24);
+    expect(keyboardProgress(71, intro, 24)).toBe(0);
+    expect(keyboardProgress(74, intro, 24)).toBeGreaterThan(0.3);
+    expect(keyboardProgress(83, intro, 24)).toBe(1);
+  });
+
+  it('pushes earlier rows up by the new row height plus the gap', () => {
+    const tl = chatTimeline([user(0), agent(90)], 24);
+    const heights = [90, 44];
+    const before = rowFrames(tl, heights, 44, 12, 89, 24);
+    expect(before[0]).toMatchObject({ visible: true, offset: 0, opacity: 1, scale: 1 });
+    expect(before[1]!.visible).toBe(false);
+    const settled = rowFrames(tl, heights, 44, 12, 110, 24);
+    expect(settled[0]!.offset).toBe(44 + 12);
+    expect(settled[1]).toMatchObject({ visible: true, offset: 0, riseY: 0 });
+    const mid = rowFrames(tl, heights, 44, 12, 92.5, 24)[0]!.offset;
+    expect(mid).toBeGreaterThan(0);
+    expect(mid).toBeLessThan(56);
+  });
+
+  it('grows a typing bubble into the reply text', () => {
+    const tl = chatTimeline([user(0), agent(100, true)], 24);
+    const typing = rowFrames(tl, [90, 66], 44, 12, 90, 24)[1]!;
+    expect(typing).toMatchObject({ visible: true, typing: true, height: 44 });
+    expect(rowFrames(tl, [90, 66], 44, 12, 120, 24)[1]).toMatchObject({ typing: false, height: 66 });
+  });
+
+  it('sends the opening bubble up from further below than replies settle', () => {
+    const tl = chatTimeline([user(0), agent(90)], 24);
+    const sent = rowFrames(tl, [90, 44], 44, 12, 73, 24)[0]!.riseY;
+    const reply = rowFrames(tl, [90, 44], 44, 12, 90, 24)[1]!.riseY;
+    expect(sent / reply).toBeCloseTo(2.4, 9);
+  });
+
+  it('reports the typing and message windows for motion blur, following the timing and keyboard options', () => {
+    expect(chatMotionSpans([user(0), agent(90)], 24)).toEqual([
+      [0, 67, 'muse chat typing'],
+      [73, 81, 'muse chat message'],
+      [90, 98, 'muse chat message'],
+    ]);
+    expect(chatMotionSpans([user(0), agent(90)], 24, { keyboard: true })).toEqual([
+      [0, 70, 'muse chat typing'],
+      [73, 83, 'muse chat keyboard'],
+      [73, 81, 'muse chat message'],
+      [90, 98, 'muse chat message'],
+    ]);
+    expect(chatMotionSpans([user(0), agent(90)], 24, { typeSeconds: 2.5, sendPauseSeconds: 0.5 })).toEqual([
+      [0, 60, 'muse chat typing'],
+      [72, 80, 'muse chat message'],
+      [90, 98, 'muse chat message'],
+    ]);
+    expect(chatMotionSpans([user(0), agent(70)], 24, { typeSeconds: 0 })).toEqual([
+      [0, 8, 'muse chat message'],
+      [70, 78, 'muse chat message'],
+    ]);
+  });
+});
