@@ -84,6 +84,27 @@ describe('frame planning', () => {
     expect(combined.empty).toEqual([]);
   });
 
+  it('captures frames where a DeviceOverlay is active on the phone overlay layer', () => {
+    const withOverlay = structuredClone(p);
+    withOverlay.deviceOverlays = [
+      {
+        id: 'ov1',
+        enabled: true,
+        startFrame: 16,
+        durationFrames: 4,
+        device: { kind: 'webgl3d' },
+        entrance: { direction: 'bottom', startFrame: 0, durationFrames: 2, easing: 'easeOutQuint' },
+        layout: {},
+        screen: [],
+        screenStartFrame: 2,
+      },
+    ];
+    const tl = buildTimeline(withOverlay);
+    const phone = planLayerFrames(tl, 'phone', [0, 20], outputs());
+    expect(phone.capture).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 16, 17, 18, 19]);
+    expect(phone.empty).toEqual([10, 11, 12, 13, 14, 15]);
+  });
+
   it('captures only stills when no sequence is requested', () => {
     const plan = planLayerFrames(timeline, 'combined', [0, 20], outputs({ mp4: false, stills: [3, 12, 40] }));
     expect(plan.sequence).toBe(false);

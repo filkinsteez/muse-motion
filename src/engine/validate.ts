@@ -4,8 +4,20 @@ import { getFormat, safeRect, type FormatSpec } from './formats.js';
 import { normToRect, phoneRestRect, plateRect } from './geometry.js';
 import { isCJKLocale } from './locale.js';
 import { minReadFrames, scriptStats } from './readingTime.js';
-import type { Beat, CardBeat, Conversation, Frame, Locale, Participant, PhoneBeat, Project, ReadingSpeed, Rect, SceneBeat, ScreenState } from './schema.js';
-import { buildTimeline, getAsset, localizedString, resolveLines, resolveScenePlate, type ResolvedBeat, type ResolvedLine, type Timeline } from './timeline.js';
+import type { Beat, CardBeat, CardPhoneOverlay, Conversation, Frame, Locale, Participant, PhoneBeat, Project, ReadingSpeed, Rect, SceneBeat, ScreenState } from './schema.js';
+import {
+  buildTimeline,
+  deviceOverlayAsPhoneBeat,
+  getAsset,
+  localizedString,
+  resolveCardPlate,
+  resolveLines,
+  resolveScenePlate,
+  type ResolvedBeat,
+  type ResolvedDeviceOverlay,
+  type ResolvedLine,
+  type Timeline,
+} from './timeline.js';
 import { spaceBuildEndFrame } from '../compositions/space/animation.js';
 import { DEFAULT_SPACE, spaceStandInReason } from '../compositions/space/spaces.js';
 import { FONT_FAMILIES } from '../styles/text.js';
@@ -55,6 +67,7 @@ export function validate(input: ValidationInput): Warning[] {
 
   guard(() => checkReferences(ctx));
   for (const resolved of ctx.timeline.beats) guard(() => checkBeat(ctx, resolved));
+  for (const ro of ctx.timeline.deviceOverlays) guard(() => checkDeviceOverlay(ctx, ro));
   const { bubbleBoxes, fonts } = input;
   if (bubbleBoxes) guard(() => checkBubbles(ctx, bubbleBoxes));
   if (fonts) guard(() => checkFonts(ctx, fonts));
@@ -110,10 +123,44 @@ export function phoneHoldEndFrame(beat: PhoneBeat): Frame {
   return Math.max(0, Math.min(exitStart, beat.durationFrames));
 }
 
+function cardPhoneAsPhoneBeat(beat: CardBeat, phone: CardPhoneOverlay): PhoneBeat {
+  return {
+    id: beat.id,
+    label: beat.label,
+    durationFrames: beat.durationFrames,
+    enabled: beat.enabled,
+    type: 'phone',
+    device: phone.device,
+    entrance: phone.entrance,
+    exit: phone.exit,
+    punchIn: phone.punchIn,
+    layout: phone.layout,
+    screen: phone.screen,
+    screenStartFrame: phone.screenStartFrame,
+    background: { kind: 'transparent' },
+    contactShadow: phone.contactShadow,
+  };
+}
+
 function checkPhone(ctx: Ctx, resolved: ResolvedBeat, beat: PhoneBeat): void {
+  checkPhoneSurface(ctx, resolved, beat, { allowBottomOverflow: false });
+}
+
+function checkDeviceOverlay(ctx: Ctx, ro: ResolvedDeviceOverlay): void {
+  const phoneBeat = deviceOverlayAsPhoneBeat(ro.overlay);
+  const resolved: ResolvedBeat = { beat: phoneBeat, index: ro.index, start: ro.start, end: ro.end };
+  checkPhoneSurface(ctx, resolved, phoneBeat, { allowBottomOverflow: true });
+}
+
+function checkPhoneSurface(
+  ctx: Ctx,
+  resolved: ResolvedBeat,
+  beat: PhoneBeat,
+  opts: { allowBottomOverflow: boolean },
+): void {
   const { project, format } = ctx;
   const { start } = resolved;
-  const name = beatName(beat);
+  const name = beatName(resolved.beat);
   const settle = phoneSettleFrame(beat);
   const holdEnd = phoneHoldEndFrame(beat);
   const exits = holdEnd < beat.durationFrames;
@@ -224,8 +271,26 @@ function checkPhone(ctx: Ctx, resolved: ResolvedBeat, beat: PhoneBeat): void {
     });
   }
 
-  const rest = phoneRestRect(getPhoneRest(beat, format), deviceAspect(project, beat));
-  const off = overflow(rest, frameRect(format));
+  if (beat.owner && !project.participants.some((p) => p.id === beat.owner)) {
+    add(ctx, {
+      id: `missing-asset:${beat.id}:owner`,
+      severity: 'error',
+      code: 'missing-asset',
+      beatId: beat.id,
+      frame: start,
+      message: `${name} sets phone owner “${beat.owner}”, who isn't a participant.`,
+    });
+  }
+
+  const aspect = deviceAspect(project, beat);
+  const rest = phoneRestRect(getPhoneRest(beat, format), aspect);
+  const rawOff = overflow(rest, frameRect(format));
+  const completelyBelow = opts.allowBottomOverflow && rest.y >= format.height - EDGE_TOLERANCE_PX;
+  const off = rawOff
+    ? opts.allowBottomOverflow && !completelyBelow
+      ? filterOverflow({ ...rawOff, bottom: 0 })
+      : rawOff
+    : undefined;
   if (off) {
     add(ctx, {
       id: `phone-offframe:${beat.id}:${format.id}`,
@@ -236,6 +301,30 @@ function checkPhone(ctx: Ctx, resolved: ResolvedBeat, beat: PhoneBeat): void {
       frame: start + Math.min(settle, Math.max(0, beat.durationFrames - 1)),
       message: `The phone in ${name} extends past the ${describeOverflow(off, 'edge')} at rest (${format.id}).`,
     });
+  }
+
+  for (const pose of beat.poses ?? []) {
+    const poseLayout = pose.layout?.[format.id];
+    if (!poseLayout) continue;
+    const poseRect = phoneRestRect(poseLayout, aspect);
+    const poseRawOff = overflow(poseRect, frameRect(format));
+    const poseCompletelyBelow = opts.allowBottomOverflow && poseRect.y >= format.height - EDGE_TOLERANCE_PX;
+    const poseOff = poseRawOff
+      ? opts.allowBottomOverflow && !poseCompletelyBelow
+        ? filterOverflow({ ...poseRawOff, bottom: 0 })
+        : poseRawOff
+      : undefined;
+    if (poseOff) {
+      add(ctx, {
+        id: `phone-offframe:${beat.id}:pose:${pose.id}:${format.id}`,
+        severity: 'error',
+        code: 'phone-offframe',
+        beatId: beat.id,
+        format: format.id,
+        frame: start + Math.min(pose.startFrame + pose.durationFrames, Math.max(0, beat.durationFrames - 1)),
+        message: `Pose “${pose.id}” in ${name} extends past the ${describeOverflow(poseOff, 'edge')} (${format.id}).`,
+      });
+    }
   }
 
   beat.screen.forEach((state, index) => {
@@ -259,6 +348,9 @@ function checkPhone(ctx: Ctx, resolved: ResolvedBeat, beat: PhoneBeat): void {
 }
 
 function checkCard(ctx: Ctx, resolved: ResolvedBeat, beat: CardBeat): void {
+  if (beat.phone) {
+    checkPhoneSurface(ctx, resolved, cardPhoneAsPhoneBeat(beat, beat.phone), { allowBottomOverflow: true });
+  }
   const rawText = localizedString(ctx.project, ctx.locale, `card:${beat.id}`, beat.text);
   const text = rawText.replace(/\{\{plate\}\}/g, '').replace(/\s+/g, ' ').trim();
   if (!text) return;
@@ -410,6 +502,28 @@ function checkReferences(ctx: Ctx): void {
   }
 }
 
+function collectPhoneOverlayAssetRefs(
+  project: Project,
+  beat: Beat,
+  start: Frame,
+  overlay: Pick<PhoneBeat, 'device' | 'screen'>,
+  refs: AssetRef[],
+): void {
+  if (overlay.device.kind === 'asset') refs.push({ beat, frame: start, assetId: overlay.device.asset, role: 'device' });
+  if (overlay.device.kind === 'webgl3d' && overlay.device.modelAsset) {
+    refs.push({ beat, frame: start, assetId: overlay.device.modelAsset, role: '3D device model' });
+  }
+  overlay.screen.forEach((state, index) => {
+    const frame = start + state.atFrame;
+    if (state.kind === 'image' || state.kind === 'video') refs.push({ beat, frame, assetId: state.asset, role: `screen ${index + 1}` });
+    if (state.kind === 'thread') {
+      for (const participant of conversationParticipants(project, state.conversation)) {
+        if (participant.avatar) refs.push({ beat, frame, assetId: participant.avatar, role: `the avatar for ${participant.displayName}` });
+      }
+    }
+  });
+}
+
 function collectAssetRefs(ctx: Ctx): AssetRef[] {
   const refs: AssetRef[] = [];
   for (const { beat, start } of ctx.timeline.beats) {
@@ -420,31 +534,26 @@ function collectAssetRefs(ctx: Ctx): AssetRef[] {
         break;
       }
       case 'phone':
-        if (beat.device.kind === 'asset') refs.push({ beat, frame: start, assetId: beat.device.asset, role: 'device' });
-        if (beat.device.kind === 'webgl3d' && beat.device.modelAsset) {
-          refs.push({ beat, frame: start, assetId: beat.device.modelAsset, role: '3D device model' });
-        }
         if ((beat.background.kind === 'image' || beat.background.kind === 'video') && beat.background.asset) {
           refs.push({ beat, frame: start, assetId: beat.background.asset, role: 'background' });
         }
-        beat.screen.forEach((state, index) => {
-          const frame = start + state.atFrame;
-          if (state.kind === 'image' || state.kind === 'video') refs.push({ beat, frame, assetId: state.asset, role: `screen ${index + 1}` });
-          if (state.kind === 'thread') {
-            for (const participant of conversationParticipants(ctx.project, state.conversation)) {
-              if (participant.avatar) refs.push({ beat, frame, assetId: participant.avatar, role: `the avatar for ${participant.displayName}` });
-            }
-          }
-        });
+        collectPhoneOverlayAssetRefs(ctx.project, beat, start, beat, refs);
         break;
-      case 'card':
-        if (beat.plate) refs.push({ beat, frame: start, assetId: beat.plate, role: 'plate' });
+      case 'card': {
+        const { assetId } = resolveCardPlate(beat, ctx.locale);
+        if (assetId) refs.push({ beat, frame: start, assetId, role: beat.localePlates?.[ctx.locale] ? `${ctx.locale} plate` : 'plate' });
+        if (beat.phone) collectPhoneOverlayAssetRefs(ctx.project, beat, start, beat.phone, refs);
         break;
+      }
       default: {
         const unhandled: never = beat;
         throw new Error(`Unknown beat type: ${String((unhandled as Beat).type)}`);
       }
     }
+  }
+  for (const ro of ctx.timeline.deviceOverlays) {
+    const asBeat = deviceOverlayAsPhoneBeat(ro.overlay);
+    collectPhoneOverlayAssetRefs(ctx.project, asBeat, ro.start, ro.overlay, refs);
   }
   return refs;
 }
@@ -460,6 +569,17 @@ function conversationRefs(ctx: Ctx): ConversationRef[] {
         if (state.kind === 'thread') refs.push({ beat, conversationId: state.conversation, where: `screen:${index}`, frame: start + state.atFrame });
       });
     }
+    if (beat.type === 'card' && beat.phone) {
+      beat.phone.screen.forEach((state, index) => {
+        if (state.kind === 'thread') refs.push({ beat, conversationId: state.conversation, where: `screen:${index}`, frame: start + state.atFrame });
+      });
+    }
+  }
+  for (const ro of ctx.timeline.deviceOverlays) {
+    const asBeat = deviceOverlayAsPhoneBeat(ro.overlay);
+    ro.overlay.screen.forEach((state, index) => {
+      if (state.kind === 'thread') refs.push({ beat: asBeat, conversationId: state.conversation, where: `screen:${index}`, frame: ro.start + state.atFrame });
+    });
   }
   return refs;
 }
@@ -696,6 +816,10 @@ function overlaps(a: Rect, b: Rect): boolean {
   return width > OVERLAP_TOLERANCE_PX && height > OVERLAP_TOLERANCE_PX;
 }
 
+function filterOverflow(sides: Overflow): Overflow | undefined {
+  return SIDES.some((side) => sides[side] > EDGE_TOLERANCE_PX) ? sides : undefined;
+}
+
 function overflow(inner: Rect, outer: Rect): Overflow | undefined {
   const sides: Overflow = {
     top: outer.y - inner.y,
@@ -703,7 +827,7 @@ function overflow(inner: Rect, outer: Rect): Overflow | undefined {
     bottom: inner.y + inner.height - (outer.y + outer.height),
     left: outer.x - inner.x,
   };
-  return SIDES.some((side) => sides[side] > EDGE_TOLERANCE_PX) ? sides : undefined;
+  return filterOverflow(sides);
 }
 
 function describeOverflow(sides: Overflow, noun: string): string {

@@ -7,7 +7,7 @@ import { deviceAspect, getCardPlateFit, getPhoneRest, getPlateFit } from '../../
 import { getFormat, type FormatSpec } from '../../src/engine/formats';
 import { phoneRestRect, plateRect } from '../../src/engine/geometry';
 import type { Asset, CardBeat, Frame, Locale, PhoneBeat, Project, SceneBeat } from '../../src/engine/schema';
-import { buildTimeline, getAsset, resolveScenePlate, type ResolvedBeat } from '../../src/engine/timeline';
+import { buildTimeline, deviceOverlayAsPhoneBeat, getAsset, resolveCardPlate, resolveScenePlate, type ResolvedBeat } from '../../src/engine/timeline';
 import { probeMedia, runFfmpeg, runFfprobeJson } from './ffmpeg';
 
 export const MAX_FRAME_WIDTH = 1920;
@@ -143,6 +143,17 @@ function scenePlates(beat: SceneBeat, locales: Locale[] | undefined): { assetId:
   return [...plates.values()];
 }
 
+/** Distinct plate + trim pairs a card shows in `locales` (undefined: the base plate and every locale override). */
+function cardPlates(beat: CardBeat, locales: Locale[] | undefined): { assetId: string | undefined; trimInFrame: Frame }[] {
+  const keys = locales?.length ? locales : ['', ...Object.keys(beat.localePlates ?? {}), ...Object.keys(beat.localePlateTrims ?? {})];
+  const plates = new Map<string, { assetId: string | undefined; trimInFrame: Frame }>();
+  for (const locale of keys) {
+    const plate = resolveCardPlate(beat, locale);
+    plates.set(`${plate.assetId}@${plate.trimInFrame}`, plate);
+  }
+  return [...plates.values()];
+}
+
 /** Video assets the rendered frames draw, with the exact source frames each one needs. */
 function collectNeeds(project: Project, formats: FormatSpec[], opts: EnsureFrameSourcesOptions): Map<string, Need> {
   const layers = opts.layers ?? ['phone', 'bubbles', 'combined'];
@@ -190,19 +201,37 @@ function collectNeeds(project: Project, formats: FormatSpec[], opts: EnsureFrame
         break;
       }
       case 'card': {
-        if (!drawsBackground || !beat.plate) break;
-        const need = addNeed(needs, project, beat.plate, 'plate');
-        if (!need) break;
-        const trimInFrame = beat.plateTrimInFrame ?? 0;
-        for (const f of frames) need.frames.add(trimInFrame + f);
-        if (!need.slots.some((s) => s.usage === 'card-plate' && s.beat === beat)) {
-          for (const format of formats) need.slots.push({ usage: 'card-plate', beat, format });
+        if (!drawsBackground) break;
+        for (const { assetId, trimInFrame } of cardPlates(beat, opts.locales)) {
+          const need = addNeed(needs, project, assetId, 'plate');
+          if (!need) continue;
+          for (const f of frames) need.frames.add(trimInFrame + f);
+          if (!need.slots.some((s) => s.usage === 'card-plate' && s.beat === beat)) {
+            for (const format of formats) need.slots.push({ usage: 'card-plate', beat, format });
+          }
         }
         break;
       }
       default: {
         const unhandled: never = beat;
         throw new Error(`Unknown beat type: ${JSON.stringify(unhandled)}`);
+      }
+    }
+  }
+  if (drawsPhone) {
+    for (const ro of timeline.deviceOverlays ?? []) {
+      const asBeat = deviceOverlayAsPhoneBeat(ro.overlay);
+      const frames = beatFrames({ beat: asBeat, index: ro.index, start: ro.start, end: ro.end }, opts);
+      if (!frames.length) continue;
+      for (const f of frames) {
+        const state = asBeat.screen[activeScreenIndex(asBeat.screen, f)];
+        if (state?.kind !== 'video') continue;
+        const need = addNeed(needs, project, state.asset, 'screen');
+        if (!need) continue;
+        need.frames.add(videoSourceFrame(state, screenClock(asBeat, f)));
+        if (!need.slots.some((s) => s.usage === 'screen' && s.beat === asBeat)) {
+          for (const format of formats) need.slots.push({ usage: 'screen', beat: asBeat, format });
+        }
       }
     }
   }

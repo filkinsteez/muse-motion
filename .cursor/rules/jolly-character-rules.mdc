@@ -1,0 +1,22 @@
+---
+description: Strict non-verbal, closed-mouth acting and anatomy rules for Jolly (fuzzy plush characters) across all video/image generations
+alwaysApply: true
+---
+
+# Jolly Character Rules (Non-Verbal & Anatomy)
+
+1. **Strictly non-verbal — Jolly NEVER talks.**
+   - Fuzzy plush creatures (Jollys) must **never** speak, talk, open their mouths, move their lips, or lip-sync on any frame (`0.0s` to end).
+   - Every mouth stays a tiny, **100% closed, static stitched curved smile** throughout the clip.
+   - Express all communication strictly through **silent physical acknowledgements**: head turns, curious/thoughtful tilts, double nods, happy chair bounces, gentle closed-mitten waves/pointing/typing/notepad-tapping, and chest-level fist bumps.
+   - **Prompting guardrail:** Never use verbs like *"asks"*, *"answers"*, *"says"*, *"chats"*, or *"talks"* in video prompts (they trigger lip-sync in Seedance). Always describe silent physical body language explicitly and specify `Sound: quiet soft room tone / faint keyboard taps / pen scratches only — strictly ZERO voices, ZERO speech, ZERO vocal sounds`.
+
+2. **Strict plush anatomy & studio look.**
+   - **Never use the internal codename `"Jolly"` in image/video model prompts:** external models do not know what a "Jolly" is. Always wire the `Docs/` Jolly Hero Model Sheet + Prop Style Sheet as image inputs and refer to the plush creature and props visually by image number (e.g. `"image 2 is the turnaround model sheet of the neckless cream shaggy plush creature..."`).
+   - Bright, wide-open glossy round black bead eyes (`• ◡ •`, occasional brief blink only — never squinted closed for the whole clip).
+   - **Plain smooth furry cream mittens ONLY — strictly ZERO paw pads, ZERO toe beans, ZERO palm markings or texture.** Per the canonical `Docs/` Hero Model Sheet close-up, every hand is a short stubby rounded thumb-mitten (~1/3 body width) covered in completely uniform plain shaggy cream fur on both front and back — NO fingers, NO claws, NO bear paw pads, NO toe beans, NO pink/brown/dark palm patches or leather texture, and NEVER splaying an open palm flat toward the camera.
+   - **Mitten prompting guardrail:** Avoid using the word `"paw"` in image/video prompts (it triggers animal bear-paw pads and toe beans in Seedance). Always write **`"plain smooth cream-furred rounded mitten hand with uniform fluffy cream fur on both front and back — strictly zero paw pads, zero toe beans, zero markings"`** (and keep arms cleanly attached to their own sleeves — never elongating behind a partner or sprouting extra/floating hands on outer shoulders).
+   - Strictly tailless smooth rounded backs (zero tails or nubs), locked-off static camera, seamless pure `#FFFFFF` background to every edge, zero logos or text.
+
+3. **QC gate before importing.**
+   - Visually inspect frame-numbered contact sheets AND zoomed close-up strips of faces and raised mitten hands of every generated video, and reject/redo any take where a Jolly opens its mouth, lip-syncs, shows paw pads/toe beans/palm markings, or breaks anatomy.

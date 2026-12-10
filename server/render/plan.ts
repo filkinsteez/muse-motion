@@ -1,7 +1,7 @@
 import type { Beat, FormatId, Frame, Locale, Project } from '../../src/engine/schema';
 import type { LayerId, RenderJobSpec } from '../../src/engine/contracts';
 import { FORMAT_IDS } from '../../src/engine/formats';
-import type { ResolvedBeat, Timeline } from '../../src/engine/timeline';
+import { deviceOverlaysAt, type ResolvedBeat, type Timeline } from '../../src/engine/timeline';
 import { PLATFORM_IDS, isPlatformId, type PlatformId } from '../../src/overlays/platform/platforms';
 import { resolveMotionBlur, type MotionBlurSettings } from './motionBlur';
 
@@ -35,7 +35,7 @@ export function isOverlayLayer(layer: LayerId): boolean {
 export function layerCanShow(layer: LayerId, beat: Beat): boolean {
   switch (layer) {
     case 'phone':
-      return beat.type === 'phone';
+      return beat.type === 'phone' || (beat.type === 'card' && Boolean(beat.phone));
     case 'bubbles':
       return beat.type === 'scene';
     case 'combined':
@@ -207,7 +207,8 @@ export function planLayerFrames(timeline: Timeline, layer: LayerId, range: [Fram
   const empty: Frame[] = [];
   for (const frame of frames) {
     const active = beatAtFrame(timeline, frame);
-    if (active && layerCanShow(layer, active.beat)) capture.push(frame);
+    const hasDeviceOverlay = layer === 'phone' && deviceOverlaysAt(timeline, frame).length > 0;
+    if (hasDeviceOverlay || (active && layerCanShow(layer, active.beat))) capture.push(frame);
     else if (overlay) empty.push(frame);
     else capture.push(frame);
   }

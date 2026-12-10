@@ -8,6 +8,8 @@ import { parseProject, type PhoneBeat, type Project } from '../../engine/schema'
 import { buildTimeline } from '../../engine/timeline';
 import { validate } from '../../engine/validate';
 import { PhoneBeatView } from '../beats/PhoneBeat';
+import { Sequence } from '../Sequence';
+import { FINISH_PRESETS } from './specs';
 
 function make3DProject(beatOverrides: Partial<PhoneBeat> = {}): Project {
   const base = createEmptyProject('phone-3d-test');
@@ -110,5 +112,110 @@ describe('Phone3D SSR/validation integration', () => {
     });
     const missingWarnings = validate({ project: missingGlb, format: '9x16', locale: 'en-US' });
     expect(missingWarnings.some((w) => w.code === 'missing-asset' && w.message.includes('missing-glb-id'))).toBe(true);
+  });
+
+  it('supports all 6 studio anodized finishes with distinct palettes and renders dual-phone depth sorting + opacity without CSS blur', () => {
+    const anodized = ['obsidian', 'cobalt', 'terracotta', 'alpine-sage', 'deep-plum', 'starlight-cream'] as const;
+    for (const finish of anodized) {
+      expect(FINISH_PRESETS[finish]).toBeDefined();
+      const proj = make3DProject({ device: { kind: 'webgl3d', finish } });
+      expect(renderBeat(proj, 24)).toContain(`data-device-finish="${finish}"`);
+    }
+
+    const base = createEmptyProject('dual-seq-test');
+    const dualProject = parseProject({
+      ...base,
+      formats: ['16x9'],
+      beats: [{ id: 'bg', type: 'card', durationFrames: 120, text: 'Dual', background: '#FFFFFF', color: '#111112' }],
+      deviceOverlays: [
+        {
+          id: 'phone-a',
+          label: 'Phone A',
+          startFrame: 0,
+          durationFrames: 120,
+          lane: 0,
+          zOrder: 0,
+          device: { kind: 'webgl3d', finish: 'cobalt' },
+          entrance: { direction: 'none', startFrame: 0, durationFrames: 0, easing: 'linear' },
+          layout: { '16x9': { cx: 960, cy: 540, height: 880 } },
+          poses: [
+            {
+              id: 'swap-a',
+              startFrame: 40,
+              durationFrames: 24,
+              easing: 'easeInOutCubic',
+              layout: { '16x9': { cx: 630, cy: 560, height: 670 } },
+              depth: -1,
+              arcX: -0.55,
+              opacity: 0.55,
+            },
+          ],
+          screen: [],
+          screenStartFrame: 0,
+        },
+        {
+          id: 'phone-b',
+          label: 'Phone B',
+          startFrame: 0,
+          durationFrames: 120,
+          lane: 1,
+          zOrder: 1,
+          device: { kind: 'webgl3d', finish: 'terracotta' },
+          entrance: { direction: 'none', startFrame: 0, durationFrames: 0, easing: 'linear' },
+          layout: { '16x9': { cx: 1290, cy: 560, height: 670 } },
+          poses: [
+            { id: 'init-b', startFrame: 0, durationFrames: 0, easing: 'easeInOutCubic', depth: -1, opacity: 0.55 },
+            {
+              id: 'swap-b',
+              startFrame: 40,
+              durationFrames: 24,
+              easing: 'easeInOutCubic',
+              layout: { '16x9': { cx: 960, cy: 540, height: 880 } },
+              depth: 0,
+              arcX: 0.55,
+              opacity: 1,
+            },
+          ],
+          screen: [],
+          screenStartFrame: 0,
+        },
+      ],
+    });
+
+    const renderSeqAt = (frame: number) => {
+      const timeline = buildTimeline(dualProject);
+      const ctx: FrameContextValue = {
+        project: dualProject,
+        timeline,
+        frame,
+        fps: dualProject.fps,
+        format: FORMATS['16x9'],
+        locale: dualProject.defaultLocale,
+        mode: 'preview',
+        playing: false,
+        layers: layerVisibility('combined'),
+        assetUrl: (p) => '/' + encodeURI(p),
+        showPlaceholderLabels: false,
+      };
+      return renderToStaticMarkup(
+        <FrameContext.Provider value={ctx}>
+          <Sequence />
+        </FrameContext.Provider>,
+      );
+    };
+
+    const pre = renderSeqAt(20);
+    expect(pre).toContain('data-device-overlay="phone-b" data-device-zindex="20"');
+    expect(pre).toContain('data-device-overlay="phone-a" data-device-zindex="21"');
+    expect(pre).toContain('opacity:0.55');
+    expect(pre).toContain('data-depth-shadow="true"');
+    expect(pre).not.toContain('blur(');
+
+    const post = renderSeqAt(70);
+    expect(post).toContain('data-device-overlay="phone-a" data-device-zindex="20"');
+    expect(post).toContain('data-device-overlay="phone-b" data-device-zindex="21"');
+    expect(post).toContain('opacity:0.55');
+    expect(post).toContain('data-depth-shadow="true"');
+    expect(post).not.toContain('blur(');
   });
 });

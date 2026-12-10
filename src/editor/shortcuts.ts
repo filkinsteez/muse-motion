@@ -1,4 +1,19 @@
-import { beginPointerGesture, commitBoundary, endPointerGesture, getTimeline, jumpToBeatEdge, lastFrame, redo, seek, stepFrames, togglePlay, undo } from './actions';
+import {
+  beginPointerGesture,
+  canNudgeSelectedBubbles,
+  commitBoundary,
+  endPointerGesture,
+  getTimeline,
+  jumpToBeatEdge,
+  lastFrame,
+  nudgeSelectedBubbles,
+  redo,
+  seek,
+  select,
+  stepFrames,
+  togglePlay,
+  undo,
+} from './actions';
 import { toggleAssets } from './layout';
 import { saveNow } from './persistence';
 import { getState, setState } from './store';
@@ -74,7 +89,14 @@ function editPoints(): number[] {
   const s = getState();
   if (!s.project) return [0];
   const tl = getTimeline(s.project);
-  return [...new Set([0, ...tl.beats.map((b) => b.start), tl.durationFrames - 1])].sort((a, b) => a - b);
+  return [
+    ...new Set([
+      0,
+      ...tl.beats.map((b) => b.start),
+      ...tl.deviceOverlays.map((o) => o.start),
+      tl.durationFrames - 1,
+    ]),
+  ].sort((a, b) => a - b);
 }
 
 /** Installs keyboard shortcuts plus the focus/pointer tracking that groups edits into undo steps. */
@@ -155,26 +177,41 @@ export function installShortcuts(): () => void {
     if (isTypingTarget(e.target)) return;
     if (mod || e.altKey) return;
 
+    const target = e.target as HTMLElement | null;
+    const inInteractiveWidget = !!target?.closest(
+      '[role="slider"], [role="listbox"], [role="menu"], [role="menuitem"], [role="option"], [role="tablist"], [role="radiogroup"]',
+    );
+    const nudgeBubbles = !inInteractiveWidget && canNudgeSelectedBubbles(s);
+
     switch (e.key) {
       case ' ': {
         // Let open dropdowns/menus still accept Space on their items, but never let focused inspector
         // buttons / Spectrum 2 accordion headers hijack Space away from play/pause.
-        const target = e.target as HTMLElement | null;
         if (target?.closest('[role="listbox"], [role="menu"], [role="menuitem"], [role="option"]')) return;
         e.preventDefault();
         e.stopPropagation();
         if (e.repeat) return;
-        if (target && target !== document.body) target.blur();
+        if (target && target !== document.body && typeof target.blur === 'function') target.blur();
         togglePlay();
+        break;
+      }
+      case 'Escape': {
+        if (inInteractiveWidget) return;
+        if (s.selectedLineIds.length > 0 || s.selection.lineId) {
+          e.preventDefault();
+          select({ beatId: s.selection.beatId, lineId: undefined, punchIn: undefined, entrance: undefined });
+        }
         break;
       }
       case 'ArrowLeft':
         e.preventDefault();
-        stepFrames(e.shiftKey ? -10 : -1);
+        if (nudgeBubbles) nudgeSelectedBubbles(e.shiftKey ? -10 : -1, 0);
+        else stepFrames(e.shiftKey ? -10 : -1);
         break;
       case 'ArrowRight':
         e.preventDefault();
-        stepFrames(e.shiftKey ? 10 : 1);
+        if (nudgeBubbles) nudgeSelectedBubbles(e.shiftKey ? 10 : 1, 0);
+        else stepFrames(e.shiftKey ? 10 : 1);
         break;
       case 'Home':
         e.preventDefault();
@@ -188,6 +225,10 @@ export function installShortcuts(): () => void {
         break;
       case 'ArrowUp': {
         e.preventDefault();
+        if (nudgeBubbles) {
+          nudgeSelectedBubbles(0, e.shiftKey ? -10 : -1);
+          break;
+        }
         const prev = [...editPoints()].reverse().find((f) => f < s.frame);
         setState({ playing: false });
         seek(prev ?? 0);
@@ -195,6 +236,10 @@ export function installShortcuts(): () => void {
       }
       case 'ArrowDown': {
         e.preventDefault();
+        if (nudgeBubbles) {
+          nudgeSelectedBubbles(0, e.shiftKey ? 10 : 1);
+          break;
+        }
         const next = editPoints().find((f) => f > s.frame);
         setState({ playing: false });
         seek(next ?? lastFrame(s.project));

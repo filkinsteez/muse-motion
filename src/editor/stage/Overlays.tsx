@@ -2,20 +2,23 @@ import { useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEve
 import { bubbleMetrics } from '../../compositions/bubbles/metrics';
 import { deviceLayout, phoneScreenRect } from '../../compositions/device/geometry';
 import { phonePunchIn } from '../../compositions/device/motion';
+import { evaluateAndSortDeviceOverlays } from '../../compositions/device3d/motion3d';
 import { PHONE_3D_ASPECT } from '../../compositions/device3d/specs';
 import { defaultCardTextPos, getCardPlateFit, getPhoneRest, getPlateFit } from '../../engine/defaults';
 import { safeRect, type FormatSpec } from '../../engine/formats';
 import { normToRect, phoneRestRect, plateRect } from '../../engine/geometry';
 import type { CardBeat, PhoneBeat, Project, Rect, SceneBeat } from '../../engine/schema';
-import { getAsset, localizedString, resolveLines, resolveParticipant } from '../../engine/timeline';
+import { activeDeviceOverlays, getAsset, localizedString, resolveLines, resolveParticipant } from '../../engine/timeline';
 import { FONT_STACK, langAttr } from '../../styles/text';
-import { currentResolvedBeat, select, update } from '../actions';
-import { findLine, isBaseLocale, setStringOverride, setText, stringKeys } from '../model/edit';
+import { currentResolvedBeat, select, setSelectedLines, toggleLineSelection, update } from '../actions';
+import { findLine, isBaseLocale, moveLines, setStringOverride, setText, stringKeys } from '../model/edit';
 import { setState, useEditor, useProject } from '../store';
 import { C } from '../theme';
-import { trackPointerDrag } from '../ui/pointerDrag';
+import { deviceOverlayName } from '../timeline/deviceOverlayOps';
+import { trackPointerDrag, type DragEnd } from '../ui/pointerDrag';
 import { getView, setView, useView } from '../view';
 import { InlineTextEditor } from './InlineTextEditor';
+import { computeBoundingRect, computeGroupMoveUpdates, resolvedBubbleRect, resolveSelectedBubbleStarts } from './multiSelect';
 
 let gestureSeq = 0;
 
@@ -68,9 +71,10 @@ export function StageOverlays({ scale, format, hideSafeArea }: { scale: number; 
   const overlays = useEditor((s) => s.overlays);
   const boxes = useEditor((s) => s.bubbleBoxes);
   const selection = useEditor((s) => s.selection);
+  const selectedLineIds = useEditor((s) => s.selectedLineIds);
   const locale = useEditor((s) => s.locale);
   const stageDrag = useView((s) => s.stageDrag);
-  const [dragRect, setDragRect] = useState<{ lineId: string; rect: Rect } | null>(null);
+  const [dragRects, setDragRects] = useState<Record<string, Rect> | null>(null);
   const [cardRect, setCardRect] = useState<Rect | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -111,7 +115,12 @@ export function StageOverlays({ scale, format, hideSafeArea }: { scale: number; 
    * Pointer drag in frame px. With `snap`, the dragged thing's center snaps to the frame's center lines and, when it
    * passes its box, its edges snap to the safe area, whichever is nearest; ⌥ places freely and ⇧ locks to one axis.
    */
-  const beginDrag = (e: ReactPointerEvent<SVGElement>, snap: Snap | null, onMove: (dx: number, dy: number) => void, onEnd?: () => void) => {
+  const beginDrag = (
+    e: ReactPointerEvent<SVGElement>,
+    snap: Snap | null,
+    onMove: (dx: number, dy: number) => void,
+    onEnd?: (info: { moved: boolean; how: DragEnd }) => void,
+  ) => {
     if (e.button !== 0 || e.detail > 1) return;
     e.stopPropagation();
     e.preventDefault();
@@ -168,10 +177,10 @@ export function StageOverlays({ scale, format, hideSafeArea }: { scale: number; 
         showEdges(next.x === null && next.y === null ? null : next);
         onMove(Math.round(dx), Math.round(dy));
       },
-      onEnd: () => {
+      onEnd: (how) => {
         setView({ stageDrag: null });
         showEdges(null);
-        onEnd?.();
+        onEnd?.({ moved, how });
       },
     });
   };
@@ -211,14 +220,22 @@ export function StageOverlays({ scale, format, hideSafeArea }: { scale: number; 
           style={{ pointerEvents: 'all', cursor: 'grab' }}
           onPointerDown={(e) => {
             const key = `plate:${beat.id}:${++gestureSeq}`;
-            beginDrag(e, { cx: pr.x + pr.width / 2, cy: pr.y + pr.height / 2 }, (dx, dy) =>
-              update(
-                (d) => {
-                  const b = d.beats.find((x): x is SceneBeat => x.id === beat.id && x.type === 'scene');
-                  if (b) b.plateLayout[format.id] = { ...fit, offsetX: Math.round(fit.offsetX + dx), offsetY: Math.round(fit.offsetY + dy) };
-                },
-                { key, select: { beatId: beat.id } },
-              ),
+            beginDrag(
+              e,
+              { cx: pr.x + pr.width / 2, cy: pr.y + pr.height / 2 },
+              (dx, dy) =>
+                update(
+                  (d) => {
+                    const b = d.beats.find((x): x is SceneBeat => x.id === beat.id && x.type === 'scene');
+                    if (b) b.plateLayout[format.id] = { ...fit, offsetX: Math.round(fit.offsetX + dx), offsetY: Math.round(fit.offsetY + dy) };
+                  },
+                  { key, select: { beatId: beat.id } },
+                ),
+              ({ moved, how }) => {
+                if (!moved && how === 'up' && !e.shiftKey && selectedLineIds.length > 0) {
+                  select({ beatId: beat.id, conversationId: beat.conversation, lineId: undefined, punchIn: undefined, entrance: undefined });
+                }
+              },
             );
           }}
         />,
@@ -409,55 +426,228 @@ export function StageOverlays({ scale, format, hideSafeArea }: { scale: number; 
   if (beat?.type === 'scene') {
     const conversationId = beat.conversation;
     const beatBoxes = boxes.filter((b) => b.beatId === beat.id);
-    const selectedLine = selection.conversationId === conversationId ? selection.lineId : undefined;
+    const activeSelectedIds =
+      selection.conversationId === conversationId
+        ? selectedLineIds.length > 0
+          ? selectedLineIds
+          : selection.lineId
+            ? [selection.lineId]
+            : []
+        : [];
+    const selectedSet = new Set(activeSelectedIds);
+    const isMulti = activeSelectedIds.length > 1;
+    const selectedVisualRects: Rect[] = [];
+
     for (const box of beatBoxes) {
       const live = frame >= box.visibleFrom && frame < box.visibleTo;
-      const isSelected = box.lineId === selectedLine;
+      const isSelected = selectedSet.has(box.lineId);
       if ((!live && !isSelected) || (editing?.kind === 'line' && editing.lineId === box.lineId)) continue;
-      const r = dragRect?.lineId === box.lineId ? dragRect.rect : box.rect;
-      if (isSelected || dragRect?.lineId === box.lineId) {
-        const pinned = !!findLine(project, conversationId, box.lineId)?.positions?.[format.id];
+      const line = findLine(project, conversationId, box.lineId);
+      const baseRect = resolvedBubbleRect(line, format.id, box.rect);
+      const r = dragRects?.[box.lineId] ?? baseRect;
+      if (isSelected) selectedVisualRects.push(r);
+      if (!isMulti && (isSelected || dragRects?.[box.lineId])) {
+        const pinned = !!line?.positions?.[format.id];
         chip = { rect: r, text: `${resolveParticipant(project, box.speaker, locale).displayName}${pinned ? ' · pinned' : ''}` };
       }
       items.push(
         <rect
           key={`bubble-${box.lineId}`}
           data-testid={`overlay-bubble-${box.lineId}`}
+          data-selected={isSelected ? 'true' : undefined}
           x={r.x}
           y={r.y}
           width={r.width}
           height={r.height}
           rx={4 * px}
-          fill="transparent"
+          fill={isSelected && isMulti ? 'rgba(122,162,255,0.08)' : 'transparent'}
           stroke={isSelected ? C.accent : 'none'}
           strokeWidth={stroke * 1.4}
           strokeDasharray={live ? undefined : dash}
-          aria-label={`Bubble: drag to pin in ${format.id.replace('x', ':')}, double-click to edit`}
+          aria-label={`Bubble: drag to pin in ${format.id.replace('x', ':')}, Shift-click to multi-select, double-click to edit`}
           style={{ pointerEvents: live ? 'all' : 'none', cursor: 'move' }}
           onPointerDown={(e) => {
-            const key = `pos:${box.lineId}:${++gestureSeq}`;
-            const start = box.rect;
-            select({ beatId: beat.id, conversationId, lineId: box.lineId });
+            if (e.button !== 0) return;
+            if (e.shiftKey) {
+              e.stopPropagation();
+              e.preventDefault();
+              setState({ playing: false });
+              toggleLineSelection(beat.id, box.lineId, conversationId);
+              return;
+            }
+            if (e.detail > 1) return;
+
+            const keepGroup = isSelected && activeSelectedIds.length > 1;
+            const dragIds = keepGroup ? activeSelectedIds : [box.lineId];
+            if (!keepGroup) {
+              select({ beatId: beat.id, conversationId, lineId: box.lineId, punchIn: undefined, entrance: undefined });
+            } else if (selection.beatId !== beat.id) {
+              setSelectedLines(beat.id, dragIds, conversationId);
+            }
+
+            const starts = resolveSelectedBubbleStarts(project, beat.id, conversationId, format.id, dragIds, beatBoxes);
+            const snapRect =
+              computeBoundingRect(starts.map((s) => s.rect).filter((rect): rect is Rect => rect !== undefined)) ?? baseRect;
+            const key = `pos:${dragIds.join(',')}:${++gestureSeq}`;
+
             beginDrag(
               e,
-              { cx: start.x + start.width / 2, cy: start.y + start.height / 2, rect: start },
+              { cx: snapRect.x + snapRect.width / 2, cy: snapRect.y + snapRect.height / 2, rect: snapRect },
               (dx, dy) => {
-                const next = { ...start, x: start.x + dx, y: start.y + dy };
-                setDragRect({ lineId: box.lineId, rect: next });
-                update(
-                  (d) => {
-                    const line = findLine(d, conversationId, box.lineId);
-                    if (line) line.positions = { ...(line.positions ?? {}), [format.id]: { x: next.x, y: next.y } };
-                  },
-                  { key },
-                );
+                const nextRects: Record<string, Rect> = {};
+                for (const s of starts) {
+                  if (s.rect) nextRects[s.lineId] = { ...s.rect, x: Math.round(s.x + dx), y: Math.round(s.y + dy) };
+                }
+                setDragRects(nextRects);
+                const updates = computeGroupMoveUpdates(starts, dx, dy);
+                update((d) => moveLines(d, conversationId, format.id, updates), { key });
               },
-              () => setDragRect(null),
+              ({ moved, how }) => {
+                setDragRects(null);
+                if (keepGroup && !moved && how === 'up') {
+                  select({ beatId: beat.id, conversationId, lineId: box.lineId, punchIn: undefined, entrance: undefined });
+                }
+              },
             );
           }}
           onDoubleClick={() => {
-            select({ beatId: beat.id, conversationId, lineId: box.lineId });
+            select({ beatId: beat.id, conversationId, lineId: box.lineId, punchIn: undefined, entrance: undefined });
             setEditing({ kind: 'line', beatId: beat.id, conversationId, lineId: box.lineId });
+          }}
+        />,
+      );
+    }
+
+    if (isMulti && selectedVisualRects.length > 0) {
+      const bounds = computeBoundingRect(selectedVisualRects);
+      if (bounds) {
+        const pad = 6 * px;
+        items.push(
+          <rect
+            key="group-bounds"
+            data-testid="overlay-group-bounds"
+            x={bounds.x - pad}
+            y={bounds.y - pad}
+            width={bounds.width + pad * 2}
+            height={bounds.height + pad * 2}
+            rx={6 * px}
+            fill="none"
+            stroke={C.accent}
+            strokeOpacity={0.55}
+            strokeWidth={stroke}
+            strokeDasharray={dash}
+            style={{ pointerEvents: 'none' }}
+          />,
+        );
+        chip = { rect: { ...bounds, x: bounds.x - pad, y: bounds.y - pad }, text: `${activeSelectedIds.length} bubbles` };
+      }
+    }
+  }
+
+  // ---------- device overlays: depth-sorted by instantaneous zIndex so clicks always grab the front phone ----------
+  if (!editing) {
+    const activeOverlays = activeDeviceOverlays(project, frame);
+    const sortedOverlays = evaluateAndSortDeviceOverlays({
+      overlays: activeOverlays.map((overlay, index) => ({ overlay, index })),
+      frame,
+      fps: project.fps,
+      format,
+      baseZIndex: 20,
+    });
+    for (const item of sortedOverlays) {
+      const { overlay, phoneBeat, pose, zIndex } = item;
+      const is3d = phoneBeat.device.kind === 'webgl3d';
+      const aspect = is3d
+        ? PHONE_3D_ASPECT
+        : (() => {
+            const body = deviceLayout(project, phoneBeat, format).body;
+            return body.width / Math.max(1, body.height);
+          })();
+      const effectiveRest = {
+        cx: pose.cx + pose.punchOffsetX,
+        cy: pose.cy + pose.punchOffsetY,
+        height: pose.height * pose.punchScale,
+      };
+      const baseRect = phoneRestRect(effectiveRest, aspect);
+      const r: Rect = {
+        x: baseRect.x + pose.txPx,
+        y: baseRect.y + pose.tyPx,
+        width: baseRect.width,
+        height: baseRect.height,
+      };
+      const center = { cx: effectiveRest.cx + pose.txPx, cy: effectiveRest.cy + pose.tyPx };
+      // Skip hit box while completely off-screen during entrance/exit so underlying card/scene stays interactive.
+      if (r.x + r.width <= 0 || r.x >= W || r.y + r.height <= 0 || r.y >= H) continue;
+      const isSelected = selection.deviceOverlayId === overlay.id;
+      items.push(
+        <rect
+          key={`device-overlay-${overlay.id}`}
+          data-testid={`overlay-device-${overlay.id}`}
+          data-z-index={zIndex}
+          x={r.x}
+          y={r.y}
+          width={r.width}
+          height={r.height}
+          fill="transparent"
+          stroke={isSelected && stageDrag ? C.accent : 'none'}
+          strokeWidth={stroke}
+          aria-label={`${deviceOverlayName(overlay)}: drag to move in ${format.id.replace('x', ':')}`}
+          style={{ pointerEvents: 'all', cursor: 'move' }}
+          onPointerDown={(e) => {
+            const key = `device-overlay:${overlay.id}:${++gestureSeq}`;
+            const activePoseId = pose.activePoseId;
+            const targetPose = activePoseId ? overlay.poses?.find((p) => p.id === activePoseId) : undefined;
+            const keepPoseSelection = targetPose && selection.deviceOverlayId === overlay.id && selection.poseId === targetPose.id;
+            select({
+              deviceOverlayId: overlay.id,
+              lineId: undefined,
+              punchIn: undefined,
+              entrance: undefined,
+              poseId: keepPoseSelection ? targetPose.id : undefined,
+            });
+
+            if (targetPose) {
+              const startPoseRest = targetPose.layout?.[format.id] ?? {
+                cx: Math.round(pose.cx),
+                cy: Math.round(pose.cy),
+                height: Math.round(pose.height),
+              };
+              beginDrag(e, center, (dx, dy) =>
+                update(
+                  (d) => {
+                    const o = d.deviceOverlays?.find((x) => x.id === overlay.id);
+                    const p = o?.poses?.find((x) => x.id === targetPose.id);
+                    if (!p) return;
+                    p.layout = {
+                      ...(p.layout ?? {}),
+                      [format.id]: {
+                        cx: Math.round(startPoseRest.cx + dx),
+                        cy: Math.round(startPoseRest.cy + dy),
+                        height: startPoseRest.height,
+                      },
+                    };
+                  },
+                  {
+                    key,
+                    select: {
+                      deviceOverlayId: overlay.id,
+                      ...(keepPoseSelection ? { poseId: targetPose.id } : {}),
+                    },
+                  },
+                ),
+              );
+            } else {
+              const rest = getPhoneRest(phoneBeat, format);
+              beginDrag(e, center, (dx, dy) =>
+                update(
+                  (d) => {
+                    const o = d.deviceOverlays?.find((x) => x.id === overlay.id);
+                    if (o) o.layout[format.id] = { cx: Math.round(rest.cx + dx), cy: Math.round(rest.cy + dy), height: rest.height };
+                  },
+                  { key, select: { deviceOverlayId: overlay.id } },
+                ),
+              );
+            }
           }}
         />,
       );
@@ -516,8 +706,9 @@ export function StageOverlays({ scale, format, hideSafeArea }: { scale: number; 
       )}
       {chip && !editing && (
         <div
-          className="pointer-events-none absolute rounded-sm bg-selection px-1.5 py-px text-[10px] font-medium whitespace-nowrap text-background"
-          style={{ left: chip.rect.x * scale, top: chip.rect.y * scale - 18 }}
+          data-testid="overlay-selection-chip"
+          className="pointer-events-none absolute rounded-sm bg-selection px-1.5 py-px text-[10px] font-medium whitespace-nowrap text-background tabular-nums"
+          style={{ left: Math.max(4, chip.rect.x * scale), top: Math.max(4, chip.rect.y * scale - 18) }}
         >
           {chip.text}
         </div>

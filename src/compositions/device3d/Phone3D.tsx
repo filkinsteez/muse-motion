@@ -57,7 +57,22 @@ const DOM_CLIP_POLYGON = contourToCssPolygon(
   PHONE_DIMS.screenHeight + DOM_BLEED_PT * 2 * PHONE_DIMS.ptToWorld,
 );
 
-const POSE_KEYS = ['txPx', 'tyPx', 'tzWorld', 'yawRad', 'pitchRad', 'rollRad', 'punchScale', 'punchOffsetX', 'punchOffsetY'] as const;
+const POSE_KEYS = [
+  'txPx',
+  'tyPx',
+  'tzWorld',
+  'yawRad',
+  'pitchRad',
+  'rollRad',
+  'punchScale',
+  'punchOffsetX',
+  'punchOffsetY',
+  'cx',
+  'cy',
+  'height',
+  'depth',
+  'opacity',
+] as const;
 
 function posesDiffer(a: Phone3DPose, b: Phone3DPose): boolean {
   return POSE_KEYS.some((key) => Math.abs(a[key] - b[key]) > 1e-7);
@@ -182,7 +197,17 @@ function configureScreenTexture(tex: THREE.Texture, maxAnisotropy: number): THRE
  * titanium geometry (with optional `.glb` drop-in replacement), physical Fresnel cover glass,
  * and sub-pixel locked screen mapping for image, video, and live Figma DOM thread screens.
  */
-export function Phone3D({ beat, device, frame }: { beat: PhoneBeat; device: WebGL3DDevice; frame: Frame }) {
+export function Phone3D({
+  beat,
+  device,
+  frame,
+  depthShadowStrength = 0,
+}: {
+  beat: PhoneBeat;
+  device: WebGL3DDevice;
+  frame: Frame;
+  depthShadowStrength?: number;
+}) {
   const { project, format, fps, mode, playing, assetUrl, frameSources, showPlaceholderLabels } = useFrameContext();
   const hostRef = useRef<HTMLDivElement>(null);
   const slotRef = useRef<RendererSlot | null>(null);
@@ -205,9 +230,9 @@ export function Phone3D({ beat, device, frame }: { beat: PhoneBeat; device: WebG
   const pose = computePhone3DPose({ beat, frame, fps, bounds, format, restRect });
   const moving = [frame - 1, frame + 1].some((f) => posesDiffer(pose, computePhone3DPose({ beat, frame: f, fps, bounds, format, restRect })));
   const effectiveRest = {
-    cx: rest.cx + pose.punchOffsetX,
-    cy: rest.cy + pose.punchOffsetY,
-    height: rest.height * pose.punchScale,
+    cx: pose.cx + pose.punchOffsetX,
+    cy: pose.cy + pose.punchOffsetY,
+    height: pose.height * pose.punchScale,
   };
   const effectiveRestRect = phoneRestRect(effectiveRest, PHONE_3D_ASPECT);
 
@@ -512,11 +537,25 @@ export function Phone3D({ beat, device, frame }: { beat: PhoneBeat; device: WebG
   const shadowOpacity = beat.contactShadow
     ? clamp(pose.arrival * (1 - pose.departure), 0, 1) ** 2
     : 0;
+  // Soft elevation drop shadow on the front hero phone whenever another phone is active behind it
+  const elevationShadowOpacity = clamp(depthShadowStrength, 0, 1) * clamp(pose.arrival * (1 - pose.departure), 0, 1);
 
   return (
     <div style={frameBox} data-device-kind="webgl3d" data-device-finish={finish}>
       {beat.contactShadow && shadowOpacity > 0.002 && (
         <StudioShadow restRect={effectiveRestRect} opacity={shadowOpacity} />
+      )}
+      {elevationShadowOpacity > 0.002 && (
+        <DepthSeparationShadow
+          restRect={{
+            x: effectiveRestRect.x + pose.txPx,
+            y: effectiveRestRect.y + pose.tyPx,
+            width: effectiveRestRect.width,
+            height: effectiveRestRect.height,
+          }}
+          rollRad={pose.rollRad}
+          opacity={elevationShadowOpacity}
+        />
       )}
 
       {/* Layer 2: Live DOM screen locked sub-pixel-tight behind the WebGL depth-holdout aperture */}
@@ -640,6 +679,43 @@ function StudioShadow({
           borderRadius: '50%',
           background:
             'radial-gradient(closest-side, rgba(8, 10, 14, 0.28), rgba(8, 10, 14, 0.11) 55%, rgba(8, 10, 14, 0) 100%)',
+        }}
+      />
+    </div>
+  );
+}
+
+/** Soft studio depth-separation drop shadow rendered behind the front phone when another phone sits recessed behind it. */
+function DepthSeparationShadow({
+  restRect,
+  rollRad,
+  opacity,
+}: {
+  restRect: { x: number; y: number; width: number; height: number };
+  rollRad: number;
+  opacity: number;
+}) {
+  const inset = Math.max(6, Math.round(restRect.width * 0.04));
+  const width = Math.max(20, restRect.width - inset * 2);
+  const height = Math.max(40, restRect.height - inset * 2);
+  const radius = Math.round(width * 0.15);
+
+  return (
+    <div
+      data-depth-shadow="true"
+      aria-hidden
+      style={{ position: 'absolute', inset: 0, pointerEvents: 'none', opacity }}
+    >
+      <div
+        style={{
+          position: 'absolute',
+          left: restRect.x + inset,
+          top: restRect.y + inset,
+          width,
+          height,
+          borderRadius: radius,
+          transform: Math.abs(rollRad) > 1e-4 ? `rotate(${(-rollRad * 180) / Math.PI}deg)` : undefined,
+          boxShadow: '0 24px 56px rgba(10, 14, 24, 0.22), 0 8px 20px rgba(10, 14, 24, 0.11)',
         }}
       />
     </div>

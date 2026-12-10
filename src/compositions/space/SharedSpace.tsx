@@ -4,6 +4,8 @@ import { FONT_STACK, langAttr } from '../../styles/text';
 import { buildSchedule } from './animation';
 import { FamilyHubSpace } from './familyHub/FamilyHubSpace';
 import { InvoicesSpace } from './invoices/InvoicesSpace';
+import { MuseNetworkSpace } from './museNetwork/MuseNetworkSpace';
+import { SkiLiftTicketsSpace } from './skiLiftTickets/SkiLiftTicketsSpace';
 import { SkiWeekendSpace } from './skiWeekend/SkiWeekendSpace';
 import { SpaceContent } from './SpaceContent';
 import { SpaceNavBar } from './SpaceNavBar';
@@ -30,53 +32,39 @@ export interface SharedSpaceProps {
 // Every space renders at SPACE_SCREEN (393x852) logical px with its chrome present from the first frame.
 // 'field-notebook' is Figma 8:702 (captured content regions build in BUILD_ORDER); 'family-hub' is the
 // Before → After → Reaction payoff from Figma 39:2320 / 39:2346 / 39:2372; 'invoices' is 39:2476 → 39:2501;
-// 'ski-weekend' is Before → Booked → Packing from 39:2398 / 39:2424 / 39:2450.
+// 'ski-weekend' is Before → Booked → Packing from 39:2398 / 39:2424 / 39:2450; 'ski-lift-tickets' is the
+// two-phase Confirm lift tickets → Ski weekend Space scroll payoff.
 export function SharedSpace(props: SharedSpaceProps): JSX.Element {
   const standIn = spaceStandInReason(props);
-  if (props.space === 'ski-weekend') {
-    return (
-      <SkiWeekendSpace
-        frame={props.frame}
-        fps={props.fps}
-        locale={props.locale}
-        project={props.project}
-        assetUrl={props.assetUrl}
-        showPlaceholderLabel={props.showPlaceholderLabel}
-        beatId={props.beatId}
-        animate={props.build !== false}
-        placeholderReason={standIn ?? undefined}
-      />
-    );
-  }
-  if (props.space === 'invoices') {
-    return (
-      <InvoicesSpace
-        frame={props.frame}
-        fps={props.fps}
-        locale={props.locale}
-        project={props.project}
-        assetUrl={props.assetUrl}
-        showPlaceholderLabel={props.showPlaceholderLabel}
-        beatId={props.beatId}
-        animate={props.build !== false}
-        placeholderReason={standIn ?? undefined}
-      />
-    );
-  }
-  if ((props.space ?? DEFAULT_SPACE) === 'family-hub') {
-    return (
-      <FamilyHubSpace
-        frame={props.frame}
-        fps={props.fps}
-        locale={props.locale}
-        project={props.project}
-        assetUrl={props.assetUrl}
-        showPlaceholderLabel={props.showPlaceholderLabel}
-        beatId={props.beatId}
-        animate={props.build !== false}
-        placeholderReason={standIn ?? undefined}
-      />
-    );
+  const space = props.space ?? DEFAULT_SPACE;
+  const commonProps = {
+    frame: props.frame,
+    fps: props.fps,
+    locale: props.locale,
+    project: props.project,
+    assetUrl: props.assetUrl,
+    showPlaceholderLabel: props.showPlaceholderLabel,
+    beatId: props.beatId,
+    animate: props.build !== false,
+    placeholderReason: standIn ?? undefined,
+  };
+  switch (space) {
+    case 'muse-network':
+      return <MuseNetworkSpace {...commonProps} />;
+    case 'ski-lift-tickets':
+      return <SkiLiftTicketsSpace {...commonProps} />;
+    case 'ski-weekend':
+      return <SkiWeekendSpace {...commonProps} />;
+    case 'invoices':
+      return <InvoicesSpace {...commonProps} />;
+    case 'family-hub':
+      return <FamilyHubSpace {...commonProps} />;
+    case 'field-notebook':
+      break;
+    default: {
+      const unhandled: never = space;
+      throw new Error(`Unhandled SpaceId: ${String(unhandled)}`);
+    }
   }
   const { project, locale, beatId } = props;
   const text = (key: Parameters<typeof spaceString>[3]) => spaceString(project, locale, beatId, key);

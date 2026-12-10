@@ -41,3 +41,6 @@ assets/videos/*
 # Exclude large Figma pixel-diff reference dumps (not needed at runtime)
 assets/figma/reference/
 assets/figma/muse-chat/reference/
+
+# Local Weave character reference sheets
+assets/jolly-library/

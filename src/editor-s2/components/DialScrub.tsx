@@ -10,13 +10,15 @@ import {
 import { parseSeconds } from '../../editor/ui/fields';
 import { trackPointerDrag } from '../../editor/ui/pointerDrag';
 
-export type DialUnit = 'px' | '%' | 's' | '°';
+export type DialUnit = 'px' | '%' | 's' | 'f' | '°' | '×';
 
 const UNIT_CLASS: Record<DialUnit, string> = {
   px: 's2-dial-unit-px',
   '%': 's2-dial-unit-pct',
   s: 's2-dial-unit-s',
+  f: 's2-dial-unit-f',
   '°': 's2-dial-unit-deg',
+  '×': 's2-dial-unit-x',
 };
 
 /** Container that activates DialKit's dark theme tokens docked cleanly inside an inspector section. */

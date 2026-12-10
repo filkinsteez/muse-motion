@@ -34,6 +34,10 @@ export function App() {
 
   useEffect(() => {
     const cleanups = [installAutosave(), installDiskSync(), installPlaybackClock(), installShortcuts(), installPasteImport(), installDropGuard()];
+    return () => cleanups.forEach((fn) => fn());
+  }, [installAutosave, installDiskSync, installPlaybackClock, installShortcuts, installPasteImport, installDropGuard]);
+
+  useEffect(() => {
     void loadSession().then((info) => {
       if (info?.mode === 'cloud' && info.authRequired && !info.user) return;
       if (!booted) {
@@ -42,7 +46,6 @@ export function App() {
         if (id) void openProject(id);
       }
     });
-    return () => cleanups.forEach((fn) => fn());
   }, []);
 
   useEffect(() => {

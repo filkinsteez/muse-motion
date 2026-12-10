@@ -1,4 +1,4 @@
-import type { Asset, Conversation, Line, Locale, LocaleOverrides, Participant, Project } from '../../engine/schema';
+import type { Asset, Conversation, FormatId, Line, Locale, LocaleOverrides, Participant, Project } from '../../engine/schema';
 
 export interface Timing {
   inFrame: number;
@@ -82,6 +82,51 @@ export function setText(project: Project, locale: Locale, conversationId: string
   const overrides = ensureLocale(project, locale);
   if (text === '') delete overrides.text[lineId];
   else overrides.text[lineId] = text;
+}
+
+// ---------- bubble positions ----------
+
+export interface LinePositionUpdate {
+  lineId: string;
+  x: number;
+  y: number;
+}
+
+/**
+ * Batch-updates manual `(x, y)` bubble positions for one or more lines in a format.
+ * Coordinates are rounded to integer frame px; intended to run inside a single `update()` call
+ * so group drags and nudges commit as one undo step.
+ */
+export function moveLines(
+  project: Project,
+  conversationId: string,
+  formatId: FormatId,
+  updates: readonly LinePositionUpdate[],
+): void {
+  const conv = findConversation(project, conversationId);
+  if (!conv) return;
+  for (const { lineId, x, y } of updates) {
+    const line = conv.lines.find((l) => l.id === lineId);
+    if (!line) continue;
+    line.positions = { ...(line.positions ?? {}), [formatId]: { x: Math.round(x), y: Math.round(y) } };
+  }
+}
+
+/** Clears manual `(x, y)` bubble overrides for one or more lines in a format (back to auto-layout). */
+export function resetLinePositions(
+  project: Project,
+  conversationId: string,
+  formatId: FormatId,
+  lineIds: readonly string[],
+): void {
+  const conv = findConversation(project, conversationId);
+  if (!conv) return;
+  for (const lineId of lineIds) {
+    const line = conv.lines.find((l) => l.id === lineId);
+    if (!line?.positions || !(formatId in line.positions)) continue;
+    delete line.positions[formatId];
+    if (Object.keys(line.positions).length === 0) delete line.positions;
+  }
 }
 
 export function clearLineOverrides(project: Project, locale: Locale, lineId: string, what: 'text' | 'timing' | 'both' = 'both'): void {
@@ -178,15 +223,16 @@ export function copyScreenStrings(project: Project, fromBeatId: string, toBeatId
   }
 }
 
-/** Keeps a phone beat's screens in cut order; localized screen strings follow their state. */
-export function sortScreenStates(project: Project, beatId: string): void {
-  const b = project.beats.find((x) => x.id === beatId);
-  if (b?.type !== 'phone') return;
-  const order = b.screen.map((s, i) => ({ s, i })).sort((a, z) => a.s.atFrame - z.s.atFrame || a.i - z.i);
+/** Keeps a phone beat's or device overlay's screens in cut order; localized screen strings follow their state. */
+export function sortScreenStates(project: Project, targetId: string): void {
+  const beat = project.beats.find((x) => x.id === targetId);
+  const target = beat?.type === 'phone' ? beat : (project.deviceOverlays ?? []).find((x) => x.id === targetId);
+  if (!target) return;
+  const order = target.screen.map((s, i) => ({ s, i })).sort((a, z) => a.s.atFrame - z.s.atFrame || a.i - z.i);
   if (order.every((o, i) => o.i === i)) return;
   const newIndex = new Map(order.map((o, i) => [o.i, i]));
-  b.screen = order.map((o) => o.s);
-  remapScreenStrings(project, beatId, (old) => newIndex.get(old) ?? old);
+  target.screen = order.map((o) => o.s);
+  remapScreenStrings(project, targetId, (old) => newIndex.get(old) ?? old);
 }
 
 /** Copy (or drop, when `toBeatId` is null) every localized string that belongs to a beat. */
@@ -235,6 +281,14 @@ export function assetUsages(project: Project, assetId: string): string[] {
       });
     }
   }
+  for (const o of project.deviceOverlays ?? []) {
+    const name = o.label || o.id;
+    if (o.device.kind === 'asset' && o.device.asset === assetId) uses.push(`${name} device`);
+    if (o.device.kind === 'webgl3d' && o.device.modelAsset === assetId) uses.push(`${name} 3D model`);
+    o.screen.forEach((s, i) => {
+      if ((s.kind === 'image' || s.kind === 'video') && s.asset === assetId) uses.push(`${name} screen ${i + 1}`);
+    });
+  }
   for (const p of project.participants) if (p.avatar === assetId) uses.push(`${p.displayName} avatar`);
   return uses;
 }
@@ -255,6 +309,11 @@ export function remapAssetReferences(project: Project, fromId: string, toId: str
       if (b.background.asset === fromId) b.background.asset = toId;
       for (const s of b.screen) if ((s.kind === 'image' || s.kind === 'video') && s.asset === fromId) s.asset = toId;
     }
+  }
+  for (const o of project.deviceOverlays ?? []) {
+    if (o.device.kind === 'asset' && o.device.asset === fromId) o.device.asset = toId;
+    if (o.device.kind === 'webgl3d' && o.device.modelAsset === fromId) o.device.modelAsset = toId;
+    for (const s of o.screen) if ((s.kind === 'image' || s.kind === 'video') && s.asset === fromId) s.asset = toId;
   }
   for (const p of project.participants) if (p.avatar === fromId) p.avatar = toId;
 }

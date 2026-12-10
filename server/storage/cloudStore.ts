@@ -479,11 +479,29 @@ function makeCloudAssetStore(sql: SqlRunner, blob: BlobClient): AssetStore {
     },
     async upsert(record) {
       const cleanPath = record.logicalPath.replace(/^\/+/, '');
+      const existingBySha = await this.findBySha256(record.sha256);
+      if (existingBySha && existingBySha.logicalPath !== cleanPath) {
+        const rows = await sql.query<AssetRow>(
+          `UPDATE assets
+           SET proxy_blob_pathname = COALESCE($1, proxy_blob_pathname),
+               metadata = metadata || $2::jsonb
+           WHERE id = $3
+           RETURNING *`,
+          [record.proxyBlobPathname ?? null, JSON.stringify(record.metadata ?? {}), existingBySha.id],
+        );
+        return mapAssetRow(rows[0]!);
+      }
+
       const rows = await sql.query<AssetRow>(
         `INSERT INTO assets (id, sha256, kind, logical_path, blob_pathname, proxy_blob_pathname, content_type, size_bytes, metadata, created_by)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10)
-         ON CONFLICT (sha256) DO UPDATE
-         SET proxy_blob_pathname = COALESCE(EXCLUDED.proxy_blob_pathname, assets.proxy_blob_pathname),
+         ON CONFLICT (logical_path) DO UPDATE
+         SET sha256 = EXCLUDED.sha256,
+             kind = EXCLUDED.kind,
+             blob_pathname = EXCLUDED.blob_pathname,
+             proxy_blob_pathname = COALESCE(EXCLUDED.proxy_blob_pathname, assets.proxy_blob_pathname),
+             content_type = EXCLUDED.content_type,
+             size_bytes = EXCLUDED.size_bytes,
              metadata = assets.metadata || EXCLUDED.metadata
          RETURNING *`,
         [

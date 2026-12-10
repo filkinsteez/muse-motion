@@ -12,8 +12,10 @@ export interface ChatLine {
   kind: 'user' | 'agent';
 }
 
-// The opening user line is typed into the composer from its inFrame, then sent.
+// The typed user line (either the opening user line at index 0, or a proactive reply with `typing: true`)
+// is typed into the composer from its inFrame, then sent.
 export interface ChatIntro {
+  lineIndex: number;
   typeStart: number;
   typeEnd: number;
   send: number;
@@ -50,12 +52,22 @@ export function chatTimeline(lines: readonly ChatLine[], fps: number, timing: Ch
     const typeFrames = Math.max(0, Math.round((timing.typeSeconds ?? MOTION.typeSeconds) * fps));
     const pauseFrames = typeFrames > 0 ? Math.max(0, Math.round((timing.sendPauseSeconds ?? MOTION.sendPauseSeconds) * fps)) : 0;
     const typeEnd = first.inFrame + typeFrames;
-    intro = { typeStart: first.inFrame, typeEnd, send: typeEnd + pauseFrames };
+    intro = { lineIndex: 0, typeStart: first.inFrame, typeEnd, send: typeEnd + pauseFrames };
+  } else {
+    const u = lines.findIndex((line, i) => i > 0 && line.kind === 'user' && line.typing);
+    if (u > 0) {
+      const line = lines[u]!;
+      const typeFrames = Math.max(0, Math.round((timing.typeSeconds ?? MOTION.typeSeconds) * fps));
+      const pauseFrames = typeFrames > 0 ? Math.max(0, Math.round((timing.sendPauseSeconds ?? MOTION.sendPauseSeconds) * fps)) : 0;
+      const typeStart = line.inFrame;
+      const typeEnd = typeStart + typeFrames;
+      intro = { lineIndex: u, typeStart, typeEnd, send: typeEnd + pauseFrames };
+    }
   }
   let previous = -Infinity;
   const rows = lines.map((line, i): ChatRowTiming => {
     // A message never lands before the one above it.
-    const appear = Math.max(i === 0 && intro ? intro.send : line.inFrame, previous);
+    const appear = Math.max(i === intro?.lineIndex ? intro.send : line.inFrame, previous);
     const start = line.kind === 'agent' && line.typing ? Math.max(appear - TYPING_LEAD_FRAMES, previous) : appear;
     previous = appear;
     return { kind: line.kind, appear, start };
@@ -271,8 +283,8 @@ export function rowFrames(
     const grow = ease(revealT(frame, row.start, duration));
     const typing = row.start < row.appear && frame < row.appear;
     const height = row.start < row.appear ? typingHeight + (full - typingHeight) * ease(revealT(frame, row.appear, duration)) : full;
-    // The sent opening rises out from behind the composer; replies only settle into place.
-    const rise = i === 0 && timeline.intro ? MOTION.sendRisePx : MOTION.rowRisePx;
+    // The sent typed message rises out from behind the composer; other lines only settle into place.
+    const rise = i === timeline.intro?.lineIndex ? MOTION.sendRisePx : MOTION.rowRisePx;
     frames[i] = {
       visible: grow > 0,
       opacity: ease(revealT(frame, row.start, Math.max(1, Math.round(duration * 0.6)))),

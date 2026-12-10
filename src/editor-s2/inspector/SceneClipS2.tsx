@@ -38,6 +38,7 @@ import { MediaSlot } from '../../editor/inspector/MediaSlot';
 import { setState, toast, useEditor, useProject } from '../../editor/store';
 import { setView } from '../../editor/view';
 import { DialGroup, DialScrub, DialSecondsScrub } from '../components/DialScrub';
+import { hasActiveBeatTransition, TransitionControlsS2, useTransitionSectionFocus } from './TransitionControlsS2';
 
 const PARTS: { value: ZonePart | 'any'; label: string }[] = [
   { value: 'any', label: 'Whole' },
@@ -54,8 +55,13 @@ export function SceneClipS2({ beat }: { beat: SceneBeat }) {
   const edit = (fn: (b: SceneBeat) => void, key?: string) => editBeat<SceneBeat>(beat.id, fn, key);
   const plate = getAsset(project, beat.plate);
 
-  // Plate & Transform expanded by default; Zones collapsed by default.
-  const [expandedKeys, setExpandedKeys] = useState<Set<Key>>(() => new Set(['plate', 'transform']));
+  // Plate & Transform expanded by default (plus Transitions if active); Zones collapsed by default.
+  const [expandedKeys, setExpandedKeys] = useState<Set<Key>>(() => {
+    const keys: Key[] = ['plate', 'transform'];
+    if (hasActiveBeatTransition(beat)) keys.push('transitions');
+    return new Set(keys);
+  });
+  useTransitionSectionFocus(beat.id, setExpandedKeys);
 
   const speakers = project.conversations.find((c) => c.id === beat.conversation)?.participants ?? project.participants.map((p) => p.id);
   const editZone = (i: number, patch: Partial<CharacterZone>) =>
@@ -138,7 +144,10 @@ export function SceneClipS2({ beat }: { beat: SceneBeat }) {
         </AccordionItem>
       )}
 
-      {/* 3. Zones (collapsed by default) */}
+      {/* 3. Transitions */}
+      <TransitionControlsS2 beat={beat} />
+
+      {/* 4. Zones (collapsed by default) */}
       <AccordionItem id="zones" UNSAFE_className="s2-accordion-item" data-testid="section-zones">
         <AccordionItemHeader>
           <AccordionItemTitle>

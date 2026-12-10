@@ -1,5 +1,5 @@
 import { toast as sonner } from 'sonner';
-import { create } from 'zustand';
+import { create, type StoreApi, type UseBoundStore } from 'zustand';
 import type { BubbleBox } from '../engine/contracts';
 import type { FormatId, Locale, Project } from '../engine/schema';
 import type { HistoryStep } from './history';
@@ -8,13 +8,19 @@ export type SaveStatus = 'saved' | 'dirty' | 'saving' | 'error';
 
 export interface Selection {
   beatId?: string;
+  /** Selected clip id on the separate Device overlay track (mutually exclusive with beatId). */
+  deviceOverlayId?: string;
   conversationId?: string;
   lineId?: string;
+  /** Selected line ids within `conversationId` (includes `lineId` when non-empty). */
+  selectedLineIds?: string[];
   participantId?: string;
-  /** True when the beat's Cut / Match / Zoom punch-in marker on the timeline is selected. */
+  /** True when the beat's or device overlay's Cut / Match / Zoom punch-in marker on the timeline is selected. */
   punchIn?: boolean;
-  /** True when the phone beat's In (entrance) pill on the timeline is selected. */
+  /** True when the phone beat's or device overlay's In (entrance) pill on the timeline is selected. */
   entrance?: boolean;
+  /** Selected keyframe pose id within the selected device overlay (or phone beat). */
+  poseId?: string;
 }
 
 export interface Overlays {
@@ -44,6 +50,8 @@ export interface EditorState {
   future: HistoryStep[];
 
   selection: Selection;
+  /** Active multi-selected line ids (always synced with `selection.selectedLineIds`). */
+  selectedLineIds: string[];
 
   frame: number;
   playing: boolean;
@@ -77,37 +85,71 @@ function storedFormat(): FormatId {
   }
 }
 
-export const useEditor = create<EditorState>()(() => ({
-  project: null,
-  projectKey: null,
-  projectPath: null,
-  loading: false,
-  loadError: null,
+function createInitialState(): EditorState {
+  return {
+    project: null,
+    projectKey: null,
+    projectPath: null,
+    loading: false,
+    loadError: null,
 
-  editVersion: 0,
-  savedVersion: 0,
-  saveStatus: 'saved',
-  saveError: null,
-  lastSavedAt: null,
+    editVersion: 0,
+    savedVersion: 0,
+    saveStatus: 'saved',
+    saveError: null,
+    lastSavedAt: null,
 
-  past: [],
-  future: [],
+    past: [],
+    future: [],
 
-  selection: {},
+    selection: {},
+    selectedLineIds: [],
 
-  frame: 0,
-  playing: false,
-  loopBeat: false,
+    frame: 0,
+    playing: false,
+    loopBeat: false,
 
-  format: storedFormat(),
-  locale: 'en-US',
-  overlays: storedOverlays(),
-  timelineZoom: 1,
+    format: storedFormat(),
+    locale: 'en-US',
+    overlays: storedOverlays(),
+    timelineZoom: 1,
 
-  bubbleBoxes: [],
+    bubbleBoxes: [],
 
-  modal: null,
-}));
+    modal: null,
+  };
+}
+
+type EditorStore = UseBoundStore<StoreApi<EditorState>>;
+
+interface HotStoreSlot {
+  store: EditorStore;
+  unsubPersist?: () => void;
+}
+
+const HMR_STORE_KEY = Symbol.for('muse.editor.store');
+
+function hotSlot(): HotStoreSlot | undefined {
+  return (globalThis as Record<symbol, HotStoreSlot | undefined>)[HMR_STORE_KEY];
+}
+
+function initEditorStore(): EditorStore {
+  if (import.meta.hot) {
+    const existing = hotSlot()?.store;
+    if (existing) {
+      // Backfill any newly added fields when store.ts hot-reloads while keeping open project/clock/history intact.
+      const defaults = createInitialState();
+      existing.setState((cur) => ({ ...defaults, ...cur }));
+      return existing;
+    }
+    const store = create<EditorState>()(() => createInitialState());
+    (globalThis as Record<symbol, HotStoreSlot>)[HMR_STORE_KEY] = { store };
+    return store;
+  }
+  return create<EditorState>()(() => createInitialState());
+}
+
+export const useEditor: EditorStore = initEditorStore();
 
 export const getState = useEditor.getState;
 export const setState = useEditor.setState;
@@ -119,11 +161,23 @@ export function useProject(): Project {
   return p;
 }
 
-useEditor.subscribe((s, prev) => {
+if (import.meta.hot) {
+  hotSlot()?.unsubPersist?.();
+}
+
+const unsubPersist = useEditor.subscribe((s, prev) => {
   if (typeof localStorage === 'undefined') return;
   if (s.overlays !== prev.overlays) localStorage.setItem('muse.overlays', JSON.stringify(s.overlays));
   if (s.format !== prev.format) localStorage.setItem('muse.format', s.format);
 });
+
+if (import.meta.hot) {
+  const slot = hotSlot();
+  if (slot) slot.unsubPersist = unsubPersist;
+  import.meta.hot.dispose(() => {
+    unsubPersist();
+  });
+}
 
 export function toast(message: string, tone: 'info' | 'success' | 'error' = 'info', ms = 3200): void {
   const options = { duration: tone === 'error' ? Math.max(ms, 6000) : ms };

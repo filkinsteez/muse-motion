@@ -2,6 +2,8 @@ import { EASINGS } from '../../engine/easing.js';
 import { revealT } from '../thread/animation.js';
 import { familyHubEndFrame } from './familyHub/timeline.js';
 import { invoicesEndFrame } from './invoices/timeline.js';
+import { museNetworkEndFrame } from './museNetwork/timeline.js';
+import { skiLiftTicketsEndFrame } from './skiLiftTickets/timeline.js';
 import { skiWeekendEndFrame } from './skiWeekend/timeline.js';
 import type { SpaceId } from './spaces.js';
 import { BUILD, BUILD_ORDER } from './tokens.js';
@@ -32,10 +34,24 @@ export function buildEndFrame(fps: number, order: readonly string[] = BUILD_ORDE
 
 // Space-clock frame at which a space's payoff animation has fully landed.
 export function spaceBuildEndFrame(space: SpaceId, fps: number): number {
-  if (space === 'family-hub') return familyHubEndFrame(fps);
-  if (space === 'invoices') return invoicesEndFrame(fps);
-  if (space === 'ski-weekend') return skiWeekendEndFrame(fps);
-  return buildEndFrame(fps);
+  switch (space) {
+    case 'muse-network':
+      return museNetworkEndFrame(fps);
+    case 'family-hub':
+      return familyHubEndFrame(fps);
+    case 'invoices':
+      return invoicesEndFrame(fps);
+    case 'ski-weekend':
+      return skiWeekendEndFrame(fps);
+    case 'ski-lift-tickets':
+      return skiLiftTicketsEndFrame(fps);
+    case 'field-notebook':
+      return buildEndFrame(fps);
+    default: {
+      const unhandled: never = space;
+      throw new Error(`Unhandled SpaceId: ${String(unhandled)}`);
+    }
+  }
 }
 
 export interface RegionReveal {

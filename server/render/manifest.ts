@@ -3,7 +3,7 @@ import type { Asset, Frame, Locale, PhoneBeat, Project, ScreenState } from '../.
 import type { FontStatus, LayerId, Warning } from '../../src/engine/contracts';
 import type { FormatSpec } from '../../src/engine/formats';
 import type { PlatformId, SafeInsets } from '../../src/overlays/platform/platforms';
-import { getAsset, resolveLines, resolveScenePlate, type ResolvedBeat, type Timeline } from '../../src/engine/timeline';
+import { deviceOverlayAsPhoneBeat, getAsset, resolveCardPlate, resolveLines, resolveScenePlate, type ResolvedBeat, type Timeline } from '../../src/engine/timeline';
 import { DEFAULT_SPACE, SPACES, spaceStandInReason } from '../../src/compositions/space/spaces';
 import { MP4_SETTINGS, PRORES_SETTINGS } from './encode';
 import { resolveRepoPath, smpteTimecode } from './paths';
@@ -70,13 +70,25 @@ export function collectAssetUses(project: Project, timeline: Timeline): AssetUse
         for (const state of beat.screen) uses.push(...screenAssetUses(project, beat, state));
         break;
       case 'card':
-        if (beat.plate) uses.push({ assetId: beat.plate, beatId: beat.id, role: 'plate', layers: BACKGROUND_LAYERS });
+        for (const assetId of new Set([beat.plate, ...Object.values(beat.localePlates ?? {})])) {
+          if (assetId) uses.push({ assetId, beatId: beat.id, role: 'plate', layers: BACKGROUND_LAYERS });
+        }
+        if (beat.phone) {
+          if (beat.phone.device.kind === 'asset') uses.push({ assetId: beat.phone.device.asset, beatId: beat.id, role: 'device', layers: PHONE_LAYERS });
+          const asPhone: PhoneBeat = { ...beat, type: 'phone', ...beat.phone, background: { kind: 'transparent' } };
+          for (const state of beat.phone.screen) uses.push(...screenAssetUses(project, asPhone, state));
+        }
         break;
       default: {
         const unreachable: never = beat;
         throw new Error(`Unknown beat type: ${JSON.stringify(unreachable)}`);
       }
     }
+  }
+  for (const { overlay } of timeline.deviceOverlays ?? []) {
+    const asPhone = deviceOverlayAsPhoneBeat(overlay);
+    if (overlay.device.kind === 'asset') uses.push({ assetId: overlay.device.asset, beatId: overlay.id, role: 'device', layers: PHONE_LAYERS });
+    for (const state of overlay.screen) uses.push(...screenAssetUses(project, asPhone, state));
   }
   return uses;
 }
@@ -131,13 +143,15 @@ export interface PlaceholderReport {
   scenesWithoutPlate: { beatId: string }[];
 }
 
-/** Uses drawn in `layer`; with a locale, scene plates other than the one that locale shows are dropped. */
+/** Uses drawn in `layer`; with a locale, scene and card plates other than the one that locale shows are dropped. */
 function visibleUses(project: Project, uses: AssetUse[], layer: LayerId, locale: Locale | undefined): AssetUse[] {
   return uses.filter((u) => {
     if (!u.layers.includes(layer)) return false;
     if (u.role !== 'plate' || locale === undefined) return true;
     const beat = project.beats.find((b) => b.id === u.beatId);
-    return beat?.type !== 'scene' || resolveScenePlate(beat, locale).assetId === u.assetId;
+    if (beat?.type === 'scene') return resolveScenePlate(beat, locale).assetId === u.assetId;
+    if (beat?.type === 'card') return resolveCardPlate(beat, locale).assetId === u.assetId;
+    return true;
   });
 }
 
@@ -215,6 +229,32 @@ export function placeholderReport(
     }
     if (beat.type === 'scene' && showsBackground && !(locale === undefined ? beat.plate : resolveScenePlate(beat, locale).assetId)) {
       report.scenesWithoutPlate.push({ beatId: beat.id });
+    }
+  }
+
+  if (showsPhone) {
+    for (const { overlay } of timeline.deviceOverlays ?? []) {
+      if (overlay.device.kind === 'placeholder') {
+        report.devices.push({ beatId: overlay.id, detail: 'Placeholder device: no approved photoreal device asset' });
+      }
+      overlay.screen.forEach((state, screenIndex) => {
+        if (state.kind === 'placeholder') {
+          report.screens.push({ beatId: overlay.id, screenIndex, title: state.title, body: state.body });
+        } else if (state.kind === 'space') {
+          const standIn = spaceStandInReason(state);
+          if (standIn) report.screens.push({ beatId: overlay.id, screenIndex, title: `PLACEHOLDER — ${standIn}` });
+        } else if (state.kind === 'thread') {
+          const conversation = project.conversations.find((c) => c.id === state.conversation);
+          if (conversation?.variant === 'agent-user' && state.template === 'conversationHistory') {
+            report.agentUserThreads.push({
+              beatId: overlay.id,
+              screenIndex,
+              conversation: state.conversation,
+              detail: 'In-phone agent-user thread: no approved user-chat design yet, shown under a PLACEHOLDER label',
+            });
+          }
+        }
+      });
     }
   }
 
@@ -358,12 +398,14 @@ export function manifestBeats(project: Project, timeline: Timeline, layer: Layer
           return screen;
         });
         break;
-      case 'card':
-        if (beat.plate) {
-          entry.plate = beat.plate;
-          entry.plateTrimInFrame = beat.plateTrimInFrame ?? 0;
+      case 'card': {
+        const plate = resolveCardPlate(beat, locale);
+        if (plate.assetId) {
+          entry.plate = plate.assetId;
+          entry.plateTrimInFrame = plate.trimInFrame;
         }
         break;
+      }
       default: {
         const unreachable: never = beat;
         throw new Error(`Unknown beat type: ${JSON.stringify(unreachable)}`);

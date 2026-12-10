@@ -27,6 +27,7 @@ import { assetName } from '../../editor/panels/AssetsPanel';
 import { useEditor, useProject } from '../../editor/store';
 import { AutoTextArea, DialGroup, DialScrub, DialSecondsScrub } from '../components/DialScrub';
 import { ColorSwatchInput } from './PhoneClipS2';
+import { hasActiveBeatTransition, TransitionControlsS2, useTransitionSectionFocus } from './TransitionControlsS2';
 
 type MarkMode = 'none' | 'muses' | 'single';
 
@@ -65,7 +66,12 @@ export function CardClipS2({ beat }: { beat: CardBeat }) {
   const fps = project.fps;
   const edit = (fn: (b: CardBeat) => void, key?: string) => editBeat<CardBeat>(beat.id, fn, key);
 
-  const [expandedKeys, setExpandedKeys] = useState<Set<Key>>(() => new Set(['content', 'plate', 'transform']));
+  const [expandedKeys, setExpandedKeys] = useState<Set<Key>>(() => {
+    const keys: Key[] = ['content', 'plate', 'transform'];
+    if (hasActiveBeatTransition(beat)) keys.push('transitions');
+    return new Set(keys);
+  });
+  useTransitionSectionFocus(beat.id, setExpandedKeys);
 
   const baseLocale = isBaseLocale(project, locale);
   const strKey = stringKeys.card(beat.id);
@@ -701,6 +707,9 @@ export function CardClipS2({ beat }: { beat: CardBeat }) {
           </div>
         </AccordionItemPanel>
       </AccordionItem>
+
+      {/* 4. Transitions */}
+      <TransitionControlsS2 beat={beat} />
     </Accordion>
   );
 }

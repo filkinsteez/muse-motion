@@ -1,4 +1,4 @@
-export const SPACE_IDS = ['field-notebook', 'family-hub', 'invoices', 'ski-weekend'] as const;
+export const SPACE_IDS = ['field-notebook', 'family-hub', 'invoices', 'ski-weekend', 'ski-lift-tickets', 'muse-network'] as const;
 export type SpaceId = (typeof SPACE_IDS)[number];
 
 // The original stand-in stays the default so existing `kind: 'space'` screen states render unchanged.
@@ -16,6 +16,18 @@ export const SPACES: Record<SpaceId, SpaceInfo> = {
   'family-hub': { label: 'Family hub', story: 'parents / school pickup', figmaNodes: ['39:2320', '39:2346', '39:2372'], approved: true },
   invoices: { label: 'December invoices', story: 'work partners (SMB)', figmaNodes: ['39:2476', '39:2501'], approved: true },
   'ski-weekend': { label: 'Ski weekend', story: 'close friends (ski trip)', figmaNodes: ['39:2398', '39:2424', '39:2450'], approved: true },
+  'ski-lift-tickets': {
+    label: 'Ski weekend · Lift tickets',
+    story: 'close friends (ski lift tickets)',
+    figmaNodes: ['39:2398', '39:2424', '39:2450'],
+    approved: true,
+  },
+  'muse-network': {
+    label: 'Muse Network',
+    story: 'end card / Muse Network home',
+    figmaNodes: ['41:840'],
+    approved: true,
+  },
 };
 
 // Why a shared space screen counts as placeholder content (its explicit reason, else the stand-in's label), or

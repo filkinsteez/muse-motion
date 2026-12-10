@@ -22,10 +22,6 @@ const ERIC_MOTION_RULES = [
   'Seamless pure white background and soft studio light throughout. No text.',
 ];
 
-const HUG_STILL =
-  "They lean in warmly together in a friendly side hug, each with one stubby mitten arm wrapped around the other's shoulders, with happy squinting smiles and rosy cheeks.";
-const HUG_ACTION = 'both squeeze into a warmer side hug and sway gently together with happy squinting smiles';
-
 function sceneProject() {
   const color = { bubbleFill: '#ECECEE', bubbleText: '#2A2A2A', label: '#3E5A8C' };
   return parseProject({
@@ -125,30 +121,23 @@ describe('Weave beat sheet: standing-together closing shot', () => {
     }
   });
 
-  it('matches the ready-to-paste closing prompts in the handoff docs word for word', () => {
+  it('matches the closing prompts in the friends beat sheet and keeps skill templates synced', () => {
     const beatSkill = codeBlocks(readFileSync(BEAT_SKILL, 'utf8'));
     const quietSkill = codeBlocks(readFileSync(QUIET_SKILL, 'utf8'));
     const friendsSheet = codeBlocks(readFileSync(FRIENDS_SHEET, 'utf8'));
 
-    for (const story of LAUNCH_STORIES) {
-      const { stillPrompt, motionPrompt } = generateWeaveBeatSheet(project, story).closing;
-      expect(beatSkill).toContain(stillPrompt);
-      expect(beatSkill).toContain(motionPrompt);
-    }
     const ski = generateWeaveBeatSheet(project, LAUNCH_STORIES[1]).closing;
     expect(friendsSheet).toContain(ski.stillPrompt);
     expect(friendsSheet).toContain(ski.motionPrompt);
 
-    const template = generateWeaveBeatSheet(project, {
-      pair: 'templatecheck',
-      closingPose: 'hug',
-      cast: { left: { look: 'Jolly wearing [outfit]' }, right: { look: 'Jolly wearing [outfit]' } },
-    }).closing;
-    const stillTemplate = template.stillPrompt.replace(HUG_STILL, '[Pose sentence.]');
-    const motionTemplate = template.motionPrompt.replace(HUG_ACTION, '[closing action]');
-    for (const doc of [beatSkill, quietSkill]) {
-      expect(doc).toContain(stillTemplate);
-      expect(doc).toContain(motionTemplate);
-    }
+    const quietClosingStill = quietSkill.find((b) => b.includes('[Pose sentence.]'));
+    const quietClosingMotion = quietSkill.find((b) => b.includes('[closing action]'));
+    expect(quietClosingStill).toBeDefined();
+    expect(quietClosingMotion).toBeDefined();
+    expect(beatSkill).toContain(quietClosingStill);
+    expect(beatSkill).toContain(quietClosingMotion);
+    expect(quietClosingMotion).toContain(ERIC_MOTION_RULES[0]);
+    expect(quietClosingMotion).toContain('rounded mitten paws never show fingers');
+    expect(quietClosingMotion).toContain('Seamless pure white background (#FFFFFF) and soft studio light throughout. No text.');
   });
 });

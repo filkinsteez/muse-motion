@@ -416,12 +416,15 @@ export function createPhoneMaterials(maxAnisotropy = 8): PhoneMaterialSet {
     button.color.setHex(p.buttonColor);
     button.metalness = p.metalness;
     button.roughness = p.buttonRoughness;
-    button.clearcoat = p.clearcoat + 0.06;
+    button.clearcoat = Math.min(1, p.clearcoat + 0.06);
+    button.clearcoatRoughness = Math.max(0.12, p.clearcoatRoughness - 0.02);
     button.envMapIntensity = p.envMapIntensity * 1.06;
 
     antenna.color.setHex(p.antennaColor);
     backGlass.color.setHex(p.backGlassColor);
     backGlass.roughness = p.backGlassRoughness;
+    backGlass.clearcoat = Math.max(0.08, p.clearcoat * 0.55);
+    backGlass.clearcoatRoughness = Math.max(0.28, p.clearcoatRoughness + 0.14);
     recess.color.setHex(p.recessColor);
   };
 

@@ -40,8 +40,12 @@ export interface MuseChatProps {
   locale: Locale;
   project: Project;
   assetUrl: (path: string) => string;
-  // Header label; defaults to "Muse".
+  // Header label; defaults to paired Muse displayName when `owner` is set, else "Muse".
   name?: string;
+  // Optional participant id representing the owner of this phone (for multi-phone dual perspectives).
+  owner?: string;
+  // Optional participant ids from the displayed conversation so `ownMuse` can resolve even before an agent speaks.
+  conversationParticipants?: readonly string[];
   // Seconds to type the opening user line (default MOTION.typeSeconds; 0 sends it at its inFrame untyped) and the
   // pause before it is sent (default MOTION.sendPauseSeconds).
   typeSeconds?: number;
@@ -68,34 +72,107 @@ function avatarFor(project: Project, participant: Participant | undefined, asset
   return { src: assetUrl(path), crop: AVATAR_CROPS[path] };
 }
 
-// The user's own Muse: the first agent who speaks, else the project's own-Muse participant.
-function ownMuse(project: Project, lines: readonly ResolvedLine[]): Participant | undefined {
-  return lines.find((l) => l.speaker.kind === 'agent')?.speaker ?? project.participants.find((p) => p.isOwnMuse);
+/**
+ * Resolves the Muse (agent) shown in the chat header for this phone's perspective.
+ * When `owner` is set, prefers the agent paired in this conversation with `owner` so Phone A shows
+ * Sara's Muse and Phone B shows Ed's / Dan's Muse cleanly.
+ */
+function ownMuse(
+  project: Project,
+  lines: readonly ResolvedLine[],
+  owner?: string,
+  ownerParticipant?: Participant,
+  conversationParticipants?: readonly string[],
+): Participant | undefined {
+  if (!owner) {
+    return lines.find((l) => l.speaker.kind === 'agent')?.speaker ?? project.participants.find((p) => p.isOwnMuse);
+  }
+  const hasUserLine = lines.some((l) => l.speaker.kind === 'user');
+  if (ownerParticipant?.kind === 'agent' && hasUserLine) {
+    return ownerParticipant;
+  }
+  const agentFromLines = lines.find((l) => l.speaker.id !== owner && l.speaker.kind === 'agent')?.speaker;
+  if (agentFromLines) return agentFromLines;
+
+  if (conversationParticipants && conversationParticipants.length > 0) {
+    const agentFromConv = conversationParticipants
+      .filter((id) => id !== owner)
+      .map((id) => project.participants.find((p) => p.id === id))
+      .find((p): p is Participant => p?.kind === 'agent');
+    if (agentFromConv) return agentFromConv;
+  }
+
+  for (const conv of project.conversations) {
+    if (conv.variant !== 'agent-user') continue;
+    const ids = new Set([...conv.participants, ...conv.lines.map((l) => l.speaker)]);
+    if (!ids.has(owner)) continue;
+    for (const id of ids) {
+      if (id === owner) continue;
+      const p = project.participants.find((part) => part.id === id);
+      if (p?.kind === 'agent') return p;
+    }
+  }
+
+  const ownerName = ownerParticipant?.displayName.trim().toLowerCase();
+  if (ownerName) {
+    const byOwnerLabel = project.participants.find(
+      (p) => p.kind === 'agent' && p.ownerLabel.toLowerCase().includes(ownerName),
+    );
+    if (byOwnerLabel) return byOwnerLabel;
+  }
+
+  return (
+    lines.find((l) => l.speaker.id !== owner)?.speaker ??
+    project.participants.find((p) => p.isOwnMuse)
+  );
+}
+
+function perspectiveKind(
+  line: ResolvedLine,
+  owner: string | undefined,
+  ownerParticipant: Participant | undefined,
+  hasUserLine: boolean,
+): 'user' | 'agent' {
+  if (!owner) return line.speaker.kind;
+  if (ownerParticipant?.kind === 'agent' && hasUserLine) {
+    return line.speaker.kind;
+  }
+  return line.speaker.id === owner ? 'user' : 'agent';
 }
 
 // Figma Page 1 user-to-Muse chat (56:927 typing → 54:3475 sent → 56:1599 reply) at SCREEN (393x852) logical px.
 // An opening user line is typed into the composer from its inFrame and sent up into a bubble; every later line
 // lands at its inFrame and pushes the history up.
 export function MuseChat(props: MuseChatProps): JSX.Element {
-  const { lines, frame, fps, locale, project, assetUrl } = props;
+  const { lines, frame, fps, locale, project, assetUrl, owner, conversationParticipants } = props;
   const holdsReadiness = useHoldsReadiness();
   const listRef = useRef<HTMLDivElement>(null);
   const layout = useThreadLayout(listRef, holdsReadiness, lines.map((l) => l.id).join('\n'));
+
+  const ownerParticipant = useMemo(
+    () => (owner ? project.participants.find((p) => p.id === owner) : undefined),
+    [project.participants, owner],
+  );
+  const hasUserLine = useMemo(() => lines.some((l) => l.speaker.kind === 'user'), [lines]);
+  const lineKinds = useMemo(
+    () => lines.map((l) => perspectiveKind(l, owner, ownerParticipant, hasUserLine)),
+    [lines, owner, ownerParticipant, hasUserLine],
+  );
 
   const { typeSeconds, sendPauseSeconds, typeVariation, typeSeed } = props;
   const timeline = useMemo(
     () =>
       chatTimeline(
-        lines.map((l) => ({ inFrame: l.inFrame, typing: l.typing, kind: l.speaker.kind })),
+        lines.map((l, i) => ({ inFrame: l.inFrame, typing: l.typing, kind: lineKinds[i]! })),
         fps,
         { typeSeconds, sendPauseSeconds },
       ),
-    [lines, fps, typeSeconds, sendPauseSeconds],
+    [lines, lineKinds, fps, typeSeconds, sendPauseSeconds],
   );
   const { intro } = timeline;
   // With no typing time the opening is simply sent at its inFrame; the composer never takes focus.
   const typed = intro !== null && intro.typeEnd > intro.typeStart;
-  const opening = lines[0]?.text ?? '';
+  const opening = intro ? (lines[intro.lineIndex]?.text ?? '') : '';
   const plan = useMemo(
     () =>
       intro && typed
@@ -112,7 +189,10 @@ export function MuseChat(props: MuseChatProps): JSX.Element {
   // center frame so 180° motion-blur sub-frames never ghost half-typed letters, double carets, or
   // double-expose the full typed message over the "Message" placeholder on the send frame.
   const discreteFrame = Math.round(frame);
-  const focused = typed && discreteFrame < intro.send;
+  const focused =
+    typed &&
+    intro !== null &&
+    (intro.lineIndex === 0 ? discreteFrame < intro.send : discreteFrame >= intro.typeStart && discreteFrame < intro.send);
   const text = focused && plan ? typedText(plan, discreteFrame) : '';
   const caretOpacity = !focused || !intro ? 0 : discreteFrame < intro.typeStart ? caretBlink(frame, intro.typeStart, fps) : 1;
   const press = showKeyboard && focused && plan && props.keyPress !== false ? keyPress(plan, frame, fps) : null;
@@ -122,13 +202,16 @@ export function MuseChat(props: MuseChatProps): JSX.Element {
   const heights = layout ? layout.rows.map((r) => r.height) : [];
   const rows = rowFrames(timeline, heights, TYPING_ROW_HEIGHT, SLOT.gap, frame, fps);
 
-  const muse = avatarFor(project, ownMuse(project, lines), assetUrl);
+  const pairedMuse = ownMuse(project, lines, owner, ownerParticipant, conversationParticipants);
+  const muse = avatarFor(project, pairedMuse, assetUrl);
+  const headerName = props.name ?? (owner && pairedMuse ? pairedMuse.displayName : DEFAULT_HEADER_NAME);
   const placeholder = COMPOSER_PLACEHOLDER[primaryLanguage(locale)] ?? COMPOSER_PLACEHOLDER.en!;
 
   return (
     <div
       lang={langAttr(locale)}
       data-thread-screen="museChat"
+      data-phone-owner={owner}
       style={{
         position: 'relative',
         width: SCREEN.width,
@@ -162,7 +245,7 @@ export function MuseChat(props: MuseChatProps): JSX.Element {
           {lines.map((line, i) => {
             const anim = rows[i]!;
             const y = listBottom - anim.offset - anim.height - SLOT.top;
-            if (line.speaker.kind === 'user') {
+            if (lineKinds[i] === 'user') {
               return <UserRow key={line.id} text={line.text} anim={anim} y={y} locale={locale} />;
             }
             const avatar = avatarFor(project, line.speaker, assetUrl);
@@ -192,7 +275,7 @@ export function MuseChat(props: MuseChatProps): JSX.Element {
         assetUrl={assetUrl}
       />
       {showKeyboard ? <Keyboard top={keyboardTop} press={press} assetUrl={assetUrl} /> : null}
-      <Header name={props.name ?? DEFAULT_HEADER_NAME} avatarSrc={muse.src} avatarCrop={muse.crop} assetUrl={assetUrl} />
+      <Header name={headerName} avatarSrc={muse.src} avatarCrop={muse.crop} assetUrl={assetUrl} />
       <StatusBar assetUrl={assetUrl} />
       <HomeIndicator />
     </div>

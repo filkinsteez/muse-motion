@@ -32,6 +32,39 @@ export const DEFAULT_PHONE_RESTS: Record<FormatId, PhoneRest> = {
   '4x5': { cx: 540, cy: 675, height: 1120 },
 };
 
+/** Calibrated dual-phone Side-by-Side layouts across all supported formats. */
+export const DUAL_SIDE_BY_SIDE_LAYOUTS: Record<'left' | 'right', Record<FormatId, PhoneRest>> = {
+  left: {
+    '16x9': { cx: 650, cy: 540, height: 840 },
+    '9x16': { cx: 300, cy: 960, height: 980 },
+    '4x5': { cx: 305, cy: 675, height: 900 },
+  },
+  right: {
+    '16x9': { cx: 1270, cy: 540, height: 840 },
+    '9x16': { cx: 780, cy: 960, height: 980 },
+    '4x5': { cx: 775, cy: 675, height: 900 },
+  },
+};
+
+/** Calibrated dual-phone Focus Swap (A → B) layouts: front hero + scaled-down recessed back positions. */
+export const DUAL_FOCUS_SWAP_LAYOUTS: Record<'front' | 'backRight' | 'backLeft', Record<FormatId, PhoneRest>> = {
+  front: {
+    '16x9': { cx: 960, cy: 540, height: 880 },
+    '9x16': { cx: 540, cy: 960, height: 1140 },
+    '4x5': { cx: 540, cy: 675, height: 960 },
+  },
+  backRight: {
+    '16x9': { cx: 1290, cy: 560, height: 670 },
+    '9x16': { cx: 740, cy: 985, height: 860 },
+    '4x5': { cx: 735, cy: 695, height: 730 },
+  },
+  backLeft: {
+    '16x9': { cx: 630, cy: 560, height: 670 },
+    '9x16': { cx: 340, cy: 985, height: 860 },
+    '4x5': { cx: 345, cy: 695, height: 730 },
+  },
+};
+
 export const DEFAULT_PLATE_FITS: Record<FormatId, PlateFit> = {
   '9x16': { mode: 'contain', scale: 1.6, offsetX: 0, offsetY: 0 },
   '16x9': { mode: 'cover', scale: 1, offsetX: 0, offsetY: 0 },
@@ -139,6 +172,7 @@ export function createEmptyProject(name: string): Project {
     assets: [],
     conversations: [],
     beats: [],
+    deviceOverlays: [],
   };
 }
 

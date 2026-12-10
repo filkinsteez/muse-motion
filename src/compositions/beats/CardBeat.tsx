@@ -1,6 +1,17 @@
-import { Fragment, type CSSProperties } from 'react';
+import { Fragment, useMemo, type CSSProperties } from 'react';
 import { AVATAR_CROPS } from '../thread/museChat/tokens';
-import type { Asset, CardBeat, CardPlateCrop, CardPlateStyle, FormatId, Locale } from '../../engine/schema';
+import type {
+  Asset,
+  CardBeat,
+  CardPhoneOverlay,
+  CardPlateCrop,
+  CardPlateStyle,
+  FormatId,
+  Frame,
+  Locale,
+  PhoneBeat,
+  Point,
+} from '../../engine/schema';
 import { useBeat, useFrameContext } from '../../engine/FrameContext';
 import { defaultCardTextPos, getCardPlateCrop, getCardPlateFit } from '../../engine/defaults';
 import { clamp, progress } from '../../engine/easing';
@@ -8,13 +19,21 @@ import { safeRect } from '../../engine/formats';
 import { plateRect } from '../../engine/geometry';
 import { ImageAsset } from '../../engine/media/ImageAsset';
 import { VideoFrame } from '../../engine/media/VideoFrame';
-import { getAsset, localizedString } from '../../engine/timeline';
+import { getAsset, localizedString, resolveCardPlate } from '../../engine/timeline';
 import { FONT_STACK, langAttr, localeTextStyle } from '../../styles/text';
+import { PhoneOverlayRenderer } from '../device/PhoneOverlayRenderer';
 
 export const CARD_BASE_FONT_PX = 88;
 export const CARD_DEFAULT_MARK_SIZE = 88;
 export const CARD_DEFAULT_REVEAL_SEC = 0.75; // 18 frames at 24 fps
 export const CARD_INLINE_PLATE_TOKEN = '{{plate}}';
+
+/** Default frame-centered headline position when a CardBeat carries a rising phone overlay (which passes over the text). */
+export const CARD_PHONE_DEFAULT_TEXT_POS: Record<FormatId, Point> = {
+  '9x16': { x: 540, y: 960 },
+  '16x9': { x: 960, y: 540 },
+  '4x5': { x: 540, y: 675 },
+};
 
 /** Optical default dimensions (px) of the compact avatar bubble perched above the headline, per format. */
 export const CARD_BUBBLE_BASE_SIZE: Record<FormatId, { width: number; height: number }> = {
@@ -328,11 +347,45 @@ function CardPlatePill({
   );
 }
 
-/** End card: solid or gradient fill with optional closing plate (full-bleed, compact bubble above, or inline inside headline), Muse mark lockup, and crisp word-masked (or fade / instant) headline. Background layer only. */
+/** Rising 3D/2D phone overlay mounted above the card text layer of a composite CardBeat. */
+function CardPhoneOverlayView({ beat, phone, frame }: { beat: CardBeat; phone: CardPhoneOverlay; frame: Frame }) {
+  const phoneBeat = useMemo<PhoneBeat>(
+    () => ({
+      id: beat.id,
+      label: beat.label,
+      durationFrames: beat.durationFrames,
+      enabled: beat.enabled,
+      type: 'phone',
+      device: phone.device,
+      entrance: phone.entrance,
+      exit: phone.exit,
+      punchIn: phone.punchIn,
+      layout: phone.layout,
+      screen: phone.screen,
+      screenStartFrame: phone.screenStartFrame,
+      background: { kind: 'transparent' },
+      contactShadow: phone.contactShadow,
+    }),
+    [beat.id, beat.label, beat.durationFrames, beat.enabled, phone],
+  );
+
+  return (
+    <PhoneOverlayRenderer
+      phoneBeat={phoneBeat}
+      frame={frame}
+      zIndex={2}
+      dataAttr={{ 'data-muse-card-phone': beat.id }}
+    />
+  );
+}
+
+/** End card: solid or gradient fill with optional closing plate (full-bleed, compact bubble above, or inline inside headline), Muse mark lockup, word-masked (or fade / instant) headline, and optional rising 3D/2D phone overlay. */
 export function CardBeatView({ beat }: { beat: CardBeat }) {
   const { project, locale, format, fps, layers, frameSources, showPlaceholderLabels } = useFrameContext();
   const { frame } = useBeat();
-  if (!layers.background) return <></>;
+  const showBackground = layers.background;
+  const showPhone = layers.phone && Boolean(beat.phone);
+  if (!showBackground && !showPhone) return <></>;
 
   const plateStyle: CardPlateStyle = beat.plateStyle ?? 'full';
   const baseText = beat.headlinesByFormat?.[format.id] ?? beat.text;
@@ -353,21 +406,24 @@ export function CardBeatView({ beat }: { beat: CardBeat }) {
   // Inline display lockups need comfortable symmetric breathing room in 9:16 so an inline pill line doesn't force-wrap awkwardly.
   const contentHalfSpan = plateStyle === 'inline' ? Math.max(halfSpan, Math.round(format.width * 0.425)) : halfSpan;
 
+  // Optional closing video or image plate (resolved per locale)
+  const { assetId: plateId, trimInFrame: plateTrimInFrame } = resolveCardPlate(beat, locale);
+  const plateAsset = plateId ? getAsset(project, plateId) : undefined;
+  const drawablePlate = plateAsset && (plateAsset.kind === 'video' || plateAsset.kind === 'image') ? plateAsset : undefined;
+  const plateFit = plateId && plateStyle === 'full' ? getCardPlateFit(beat, format) : undefined;
+  const bg = plateStyle === 'full' ? (plateFit?.fill ?? beat.background) : beat.background;
+
   // A moved card keeps the same text box (so it doesn't rewrap), centered on its position.
-  const defaultPos = defaultCardTextPos(beat, format);
+  const defaultPos = beat.phone
+    ? CARD_PHONE_DEFAULT_TEXT_POS[format.id]
+    : defaultCardTextPos(plateId ? { ...beat, plate: plateId } : beat, format);
   const moved = beat.positions?.[format.id];
   const boxX = moved ? moved.x : defaultPos.x;
   const boxY = moved ? moved.y : defaultPos.y;
 
-  // Optional closing video or image plate
-  const plateAsset = beat.plate ? getAsset(project, beat.plate) : undefined;
-  const drawablePlate = plateAsset && (plateAsset.kind === 'video' || plateAsset.kind === 'image') ? plateAsset : undefined;
-  const plateFit = beat.plate && plateStyle === 'full' ? getCardPlateFit(beat, format) : undefined;
-  const bg = plateStyle === 'full' ? (plateFit?.fill ?? beat.background) : beat.background;
-
   let platePlaceholder: string | null = null;
-  if (beat.plate) {
-    if (!plateAsset) platePlaceholder = `plate asset "${beat.plate}" is missing`;
+  if (plateId) {
+    if (!plateAsset) platePlaceholder = `plate asset "${plateId}" is missing`;
     else if (!drawablePlate) platePlaceholder = `plate asset "${plateAsset.id}" is not a video or image`;
     else if (plateAsset.placeholder) platePlaceholder = plateAsset.label ?? 'plate is not approved';
   }
@@ -375,7 +431,7 @@ export function CardBeatView({ beat }: { beat: CardBeat }) {
   let plateSourceFrame = 0;
   if (drawablePlate?.kind === 'video') {
     const count = plateFrameCount(drawablePlate, fps, frameSources?.[drawablePlate.id]?.frameCount);
-    const wanted = Math.max(0, frame + (beat.plateTrimInFrame ?? 0));
+    const wanted = Math.max(0, frame + plateTrimInFrame);
     plateSourceFrame = count ? Math.min(wanted, count - 1) : wanted;
   }
 
@@ -500,12 +556,12 @@ export function CardBeatView({ beat }: { beat: CardBeat }) {
         top: 0,
         width: format.width,
         height: format.height,
-        background: bg,
+        background: showBackground ? bg : undefined,
         overflow: 'hidden',
       }}
     >
-      {fullPlateNode}
-      {platePlaceholder && showPlaceholderLabels ? (
+      {showBackground && fullPlateNode}
+      {showBackground && platePlaceholder && showPlaceholderLabels ? (
         <div
           style={{
             position: 'absolute',
@@ -526,154 +582,159 @@ export function CardBeatView({ beat }: { beat: CardBeat }) {
           {`PLACEHOLDER — ${platePlaceholder}`}
         </div>
       ) : null}
-      <div
-        style={{
-          position: 'absolute',
-          left: boxX - contentHalfSpan,
-          top: boxY - halfSpanY,
-          width: 2 * contentHalfSpan,
-          height: 2 * halfSpanY,
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          gap: hasBubblePlate ? bubbleGap : hasMark ? markGap : 0,
-        }}
-      >
-        {hasBubblePlate && drawablePlate && (
-          <CardPlatePill
-            beatId={beat.id}
-            asset={drawablePlate}
-            sourceFrame={plateSourceFrame}
-            width={bubbleW}
-            height={bubbleH}
-            crop={bubbleCrop}
-            variant="bubble"
-            opacity={bubbleOpacity}
-            scale={bubbleScale}
-            risePx={bubbleRisePx}
-          />
-        )}
-
-        {hasMark && (
-          <CardMarkLockup
-            assets={markAssets}
-            size={markSize}
-            background={beat.background}
-            opacity={markOpacity}
-            scale={markScale}
-            risePx={markRisePx}
-          />
-        )}
-
-        <p
-          data-muse-card-text={beat.id}
-          lang={langAttr(locale)}
+      {showBackground && (
+        <div
+          data-muse-card-content={beat.id}
           style={{
-            margin: 0,
-            maxWidth: 2 * contentHalfSpan,
-            fontFamily: FONT_STACK,
-            fontSize,
-            lineHeight,
-            fontWeight: 600,
-            letterSpacing: '-0.025em',
-            textAlign: 'center',
-            color: beat.color,
-            opacity: revealMode === 'fade' ? fadeOpacity : 1,
-            transform: fadeRisePx > 0 ? `translateY(${fadeRisePx}px)` : undefined,
-            whiteSpace: hasExplicitBreaks ? 'pre-line' : undefined,
-            textWrap: hasInlinePlate || hasExplicitBreaks ? undefined : 'balance',
-            ...localeTextStyle(locale),
+            position: 'absolute',
+            left: boxX - contentHalfSpan,
+            top: boxY - halfSpanY,
+            width: 2 * contentHalfSpan,
+            height: 2 * halfSpanY,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: hasBubblePlate ? bubbleGap : hasMark ? markGap : 0,
+            zIndex: 1,
           }}
         >
-          {segmented
-            ? segmented.parts.map((part, idx) => {
-                if (part.kind === 'br') return <br key={idx} />;
-                if (part.kind === 'space') return <Fragment key={idx}>{part.text}</Fragment>;
-                if (part.kind === 'plate') {
-                  if (!drawablePlate) return null;
-                  let pillOpacity = 1;
-                  let pillScale = 1;
-                  if (isWordRevealing) {
-                    const start = wordLead + part.wordIndex * wordStagger;
-                    const rawT = clamp((frame - start) / Math.max(1, wordDur), 0, 1);
-                    pillOpacity = progress(frame, start, Math.max(0.5, wordDur * 0.45), 'easeOutCubic');
-                    pillScale = Math.round((0.72 + 0.28 * easeOutBack(rawT, 1.35)) * 10000) / 10000;
+          {hasBubblePlate && drawablePlate && (
+            <CardPlatePill
+              beatId={beat.id}
+              asset={drawablePlate}
+              sourceFrame={plateSourceFrame}
+              width={bubbleW}
+              height={bubbleH}
+              crop={bubbleCrop}
+              variant="bubble"
+              opacity={bubbleOpacity}
+              scale={bubbleScale}
+              risePx={bubbleRisePx}
+            />
+          )}
+
+          {hasMark && (
+            <CardMarkLockup
+              assets={markAssets}
+              size={markSize}
+              background={beat.background}
+              opacity={markOpacity}
+              scale={markScale}
+              risePx={markRisePx}
+            />
+          )}
+
+          <p
+            data-muse-card-text={beat.id}
+            lang={langAttr(locale)}
+            style={{
+              margin: 0,
+              maxWidth: 2 * contentHalfSpan,
+              fontFamily: FONT_STACK,
+              fontSize,
+              lineHeight,
+              fontWeight: 600,
+              letterSpacing: '-0.025em',
+              textAlign: 'center',
+              color: beat.color,
+              opacity: revealMode === 'fade' ? fadeOpacity : 1,
+              transform: fadeRisePx > 0 ? `translateY(${fadeRisePx}px)` : undefined,
+              whiteSpace: hasExplicitBreaks ? 'pre-line' : undefined,
+              textWrap: hasInlinePlate || hasExplicitBreaks ? undefined : 'balance',
+              ...localeTextStyle(locale),
+            }}
+          >
+            {segmented
+              ? segmented.parts.map((part, idx) => {
+                  if (part.kind === 'br') return <br key={idx} />;
+                  if (part.kind === 'space') return <Fragment key={idx}>{part.text}</Fragment>;
+                  if (part.kind === 'plate') {
+                    if (!drawablePlate) return null;
+                    let pillOpacity = 1;
+                    let pillScale = 1;
+                    if (isWordRevealing) {
+                      const start = wordLead + part.wordIndex * wordStagger;
+                      const rawT = clamp((frame - start) / Math.max(1, wordDur), 0, 1);
+                      pillOpacity = progress(frame, start, Math.max(0.5, wordDur * 0.45), 'easeOutCubic');
+                      pillScale = Math.round((0.72 + 0.28 * easeOutBack(rawT, 1.35)) * 10000) / 10000;
+                    }
+                    return (
+                      <span
+                        key={idx}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          width: inlinePillW,
+                          height: inlinePillH,
+                          verticalAlign: 'middle',
+                          transform: inlineOpticalOffsetPx !== 0 ? `translateY(${inlineOpticalOffsetPx}px)` : undefined,
+                          marginLeft: part.hasLeft ? inlineMarginPx : 0,
+                          marginRight: part.hasRight ? inlineMarginPx : 0,
+                        }}
+                      >
+                        <CardPlatePill
+                          beatId={beat.id}
+                          asset={drawablePlate}
+                          sourceFrame={plateSourceFrame}
+                          width={inlinePillW}
+                          height={inlinePillH}
+                          crop={inlineCrop}
+                          variant="inline"
+                          opacity={pillOpacity}
+                          scale={pillScale}
+                        />
+                      </span>
+                    );
                   }
+
+                  if (!isWordRevealing) {
+                    return <Fragment key={idx}>{part.text}</Fragment>;
+                  }
+
+                  const start = wordLead + part.wordIndex * wordStagger;
+                  const slideT = progress(frame, start, wordDur, 'easeOutQuint');
+                  const alpha = progress(frame, start, Math.max(0.5, wordDur * 0.45), 'easeOutCubic');
+                  const yPct = Math.round((1 - slideT) * 105 * 100) / 100;
+                  // In inline-pill mode, mask with clip-path instead of overflow:hidden so CSS aligns words on their
+                  // true typographic baseline next to the taller inline pill (zero vertical snap on settle).
+                  const maskStyle: CSSProperties = hasInlinePlate
+                    ? {
+                        display: 'inline-block',
+                        verticalAlign: 'baseline',
+                        clipPath: 'inset(-8% -4% 0% -4%)',
+                        paddingBottom: '0.16em',
+                        marginBottom: '-0.16em',
+                      }
+                    : {
+                        display: 'inline-block',
+                        overflow: 'hidden',
+                        verticalAlign: 'bottom',
+                        paddingBottom: '0.16em',
+                        marginBottom: '-0.16em',
+                        paddingTop: '0.04em',
+                        marginTop: '-0.04em',
+                      };
                   return (
-                    <span
-                      key={idx}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        width: inlinePillW,
-                        height: inlinePillH,
-                        verticalAlign: 'middle',
-                        transform: inlineOpticalOffsetPx !== 0 ? `translateY(${inlineOpticalOffsetPx}px)` : undefined,
-                        marginLeft: part.hasLeft ? inlineMarginPx : 0,
-                        marginRight: part.hasRight ? inlineMarginPx : 0,
-                      }}
-                    >
-                      <CardPlatePill
-                        beatId={beat.id}
-                        asset={drawablePlate}
-                        sourceFrame={plateSourceFrame}
-                        width={inlinePillW}
-                        height={inlinePillH}
-                        crop={inlineCrop}
-                        variant="inline"
-                        opacity={pillOpacity}
-                        scale={pillScale}
-                      />
+                    <span key={idx} style={maskStyle}>
+                      <span
+                        style={{
+                          display: 'inline-block',
+                          opacity: alpha,
+                          transform: yPct > 0 ? `translateY(${yPct}%)` : undefined,
+                        }}
+                      >
+                        {part.text}
+                      </span>
                     </span>
                   );
-                }
-
-                if (!isWordRevealing) {
-                  return <Fragment key={idx}>{part.text}</Fragment>;
-                }
-
-                const start = wordLead + part.wordIndex * wordStagger;
-                const slideT = progress(frame, start, wordDur, 'easeOutQuint');
-                const alpha = progress(frame, start, Math.max(0.5, wordDur * 0.45), 'easeOutCubic');
-                const yPct = Math.round((1 - slideT) * 105 * 100) / 100;
-                // In inline-pill mode, mask with clip-path instead of overflow:hidden so CSS aligns words on their
-                // true typographic baseline next to the taller inline pill (zero vertical snap on settle).
-                const maskStyle: CSSProperties = hasInlinePlate
-                  ? {
-                      display: 'inline-block',
-                      verticalAlign: 'baseline',
-                      clipPath: 'inset(-8% -4% 0% -4%)',
-                      paddingBottom: '0.16em',
-                      marginBottom: '-0.16em',
-                    }
-                  : {
-                      display: 'inline-block',
-                      overflow: 'hidden',
-                      verticalAlign: 'bottom',
-                      paddingBottom: '0.16em',
-                      marginBottom: '-0.16em',
-                      paddingTop: '0.04em',
-                      marginTop: '-0.04em',
-                    };
-                return (
-                  <span key={idx} style={maskStyle}>
-                    <span
-                      style={{
-                        display: 'inline-block',
-                        opacity: alpha,
-                        transform: yPct > 0 ? `translateY(${yPct}%)` : undefined,
-                      }}
-                    >
-                      {part.text}
-                    </span>
-                  </span>
-                );
-              })
-            : displayText}
-        </p>
-      </div>
+                })
+              : displayText}
+          </p>
+        </div>
+      )}
+      {showPhone && beat.phone && <CardPhoneOverlayView beat={beat} phone={beat.phone} frame={frame} />}
     </div>
   );
 }

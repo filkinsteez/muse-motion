@@ -129,7 +129,38 @@ export interface PhonePunchIn {
 export interface Background { kind: 'transparent' | 'color' | 'image' | 'video'; color?: string; asset?: string; fit?: 'cover' | 'contain' }
 export interface PlateFit { mode: 'cover' | 'contain'; scale: number; offsetX: number; offsetY: number; fill?: string } // scale multiplies the fit; offsets in px from centered
 
-export type Phone3DFinish = 'natural-titanium' | 'black-titanium' | 'silver' | 'desert-titanium';
+export const PHONE_3D_FINISHES = [
+  'natural-titanium',
+  'black-titanium',
+  'silver',
+  'desert-titanium',
+  'obsidian',
+  'cobalt',
+  'terracotta',
+  'alpine-sage',
+  'deep-plum',
+  'starlight-cream',
+] as const;
+export type Phone3DFinish = (typeof PHONE_3D_FINISHES)[number];
+
+export interface Phone3DKeyframePose {
+  id: string;
+  startFrame: Frame;
+  durationFrames: Frame;
+  easing: Easing;
+  layout?: Partial<Record<FormatId, PhoneRest>>;
+  yawDeg?: number;
+  pitchDeg?: number;
+  rollDeg?: number;
+  /** 0 = front hero, negative = recessed behind (e.g. -1). Drives tzWorld perspective recession & dynamic zIndex. */
+  depth?: number;
+  /** Lateral orbital bow multiplier via sin(π * e) so swapping phones arc cleanly around each other without colliding. */
+  arcX?: number;
+  /** Vertical orbital bow multiplier via sin(π * e). */
+  arcY?: number;
+  /** Container opacity 0..1 (e.g. 0.55 when recessed in back, 1.0 in front — no blur). */
+  opacity?: number;
+}
 
 export interface Phone3DTurn {
   yawStartDeg?: number;
@@ -149,18 +180,50 @@ export interface WebGL3DDevice {
   turn?: Phone3DTurn;
 }
 
-interface BeatBase { id: string; label?: string; durationFrames: Frame; enabled?: boolean } // enabled defaults to true; disabled beats are skipped
+export type TransitionKind = 'none' | 'velocity' | 'lens-warp';
+export const TRANSITION_KINDS = ['none', 'velocity', 'lens-warp'] as const satisfies readonly TransitionKind[];
+export type TransitionDirection = 'in' | 'out';
+export const TRANSITION_DIRECTIONS = ['in', 'out'] as const satisfies readonly TransitionDirection[];
+
+export interface BeatTransition {
+  kind: TransitionKind;
+  /** 'in' = dive forward into the phone/world; 'out' = pull back out (reversed). */
+  direction: TransitionDirection;
+  /** Frames of ramp (for outTransition at beat tail) or settle (for inTransition at beat head). */
+  durationFrames: Frame;
+  /** Peak zoom multiplier (e.g. 2.4 for dive-in exit / 0.72 for dive-in entry; inverse for pull-out). Default ~2.2 / 0.76. */
+  zoom?: number;
+  /** Radial lens-warp intensity 0..1 (0 = pure velocity match cut; 0.55-0.85 = dramatic Optics Compensation edge warp). */
+  warp?: number;
+  /** Normalized focus point 0..1 (default 0.5, 0.5). */
+  focusX?: number;
+  focusY?: number;
+}
+
+interface BeatBase {
+  id: string;
+  label?: string;
+  durationFrames: Frame;
+  enabled?: boolean;
+  inTransition?: BeatTransition;
+  outTransition?: BeatTransition;
+} // enabled defaults to true; disabled beats are skipped
+export type PhoneDevice = { kind: 'placeholder' } | { kind: 'asset'; asset: string } | WebGL3DDevice;
+
 export interface PhoneBeat extends BeatBase {
   type: 'phone';
-  device: { kind: 'placeholder' } | { kind: 'asset'; asset: string } | WebGL3DDevice;
+  device: PhoneDevice;
   entrance: PhoneMove; // off-screen (direction) → rest
   exit?: PhoneMove; // rest → off-screen
   punchIn?: PhonePunchIn; // optional camera punch-in / zoom onto a vertical focus region
+  poses?: Phone3DKeyframePose[]; // optional 3D choreography keyframe poses
   layout: Partial<Record<FormatId, PhoneRest>>;
   screen: ScreenState[];
   screenStartFrame: Frame; // beat-relative start of the screen clock; keep >= settle frame (negative on the back half of a split clip)
   background: Background; // drawn only when layers.background
   contactShadow?: boolean;
+  /** Optional participant id whose perspective this phone represents (drives MuseChat & ConversationHistory). */
+  owner?: string;
 }
 export interface SceneBeat extends BeatBase {
   type: 'scene';
@@ -195,6 +258,16 @@ export interface CardMark {
   /** Logical px at 1080w (default 88). */
   size?: number;
 }
+export interface CardPhoneOverlay {
+  device: PhoneDevice;
+  entrance: PhoneMove; // off-screen (direction) → rest
+  exit?: PhoneMove; // optional rest → off-screen
+  punchIn?: PhonePunchIn; // optional camera punch-in / zoom / 3D hero tilt
+  layout: Partial<Record<FormatId, PhoneRest>>;
+  screen: ScreenState[];
+  screenStartFrame: Frame; // beat-relative start of the screen clock
+  contactShadow?: boolean;
+}
 export interface CardBeat extends BeatBase {
   type: 'card';
   text: string;
@@ -222,11 +295,42 @@ export interface CardBeat extends BeatBase {
   plateSize?: number;
   /** Source frame offset at project fps when `plate` is a video (default 0). */
   plateTrimInFrame?: Frame;
+  /** Per-locale plate asset id override; other locales use `plate`. */
+  localePlates?: Record<Locale, string>;
+  /** Per-locale source frame trim offset; other locales use `plateTrimInFrame`. */
+  localePlateTrims?: Record<Locale, Frame>;
   /** Per-format framing override for `plate` in `'full'` mode (falls back to card plate defaults). */
   plateLayout?: Partial<Record<FormatId, PlateFit>>;
   positions?: Partial<Record<FormatId, Point>>; // text center per format, frame px; omitted → frame center (or above plate in 'full' mode)
+  /** Optional rising 3D/2D phone overlay layered with the card (e.g. top 1/3 Muse Network UI phone below the headline). */
+  phone?: CardPhoneOverlay;
 }
 export type Beat = PhoneBeat | SceneBeat | CardBeat;
+
+export interface DeviceOverlay {
+  id: string;
+  label?: string;
+  enabled?: boolean; // default true
+  startFrame: Frame; // timeline-absolute start frame (can overlap any beat — card, scene, or across beats)
+  durationFrames: Frame; // non-negative integer
+  device: PhoneDevice;
+  entrance: PhoneMove;
+  exit?: PhoneMove;
+  punchIn?: PhonePunchIn;
+  poses?: Phone3DKeyframePose[];
+  layout: Partial<Record<FormatId, PhoneRest>>;
+  screen: ScreenState[];
+  screenStartFrame: Frame; // overlay-local frame
+  contactShadow?: boolean;
+  /** Preferred visual lane index when multiple device overlays overlap on the timeline. */
+  lane?: number;
+  /** Explicit depth tie-breaker when two overlapping phones share instantaneous depth. */
+  zOrder?: number;
+  /** Shared identifier linking a choreographed dual-phone pair (e.g. Side-by-Side or Focus Swap). */
+  pairId?: string;
+  /** Participant id whose user perspective this phone renders (MuseChat / ConversationHistory). */
+  owner?: string;
+}
 
 export interface LocaleOverrides {
   text: Record<string, string>; // lineId → text
@@ -249,6 +353,7 @@ export interface Project {
   assets: Asset[];
   conversations: Conversation[];
   beats: Beat[];
+  deviceOverlays?: DeviceOverlay[];
 }
 
 // ---------- zod schemas ----------
@@ -420,15 +525,41 @@ const plateFitSchema = z.object({
   fill: z.string().optional(),
 });
 
+const beatTransitionSchema = z.object({
+  kind: z.enum(TRANSITION_KINDS),
+  direction: z.enum(TRANSITION_DIRECTIONS),
+  durationFrames: nonNegFrame,
+  zoom: z.number().min(0.1).max(10).optional(),
+  warp: z.number().min(0).max(1).optional(),
+  focusX: z.number().min(0).max(1).optional(),
+  focusY: z.number().min(0).max(1).optional(),
+});
+
 // Shared by the phone, scene, and card beat schemas.
 const beatBase = {
   id: z.string().min(1),
   label: z.string().optional(),
   durationFrames: nonNegFrame,
   enabled: z.boolean().default(true),
+  inTransition: beatTransitionSchema.optional(),
+  outTransition: beatTransitionSchema.optional(),
 };
 
-const phone3DFinishSchema = z.enum(['natural-titanium', 'black-titanium', 'silver', 'desert-titanium']);
+const phone3DFinishSchema = z.enum(PHONE_3D_FINISHES);
+const phone3DKeyframePoseSchema = z.object({
+  id: z.string().min(1),
+  startFrame: nonNegFrame,
+  durationFrames: nonNegFrame,
+  easing: easingSchema.default('easeInOutCubic'),
+  layout: perFormat(phoneRestSchema).optional(),
+  yawDeg: z.number().min(-180).max(180).optional(),
+  pitchDeg: z.number().min(-90).max(90).optional(),
+  rollDeg: z.number().min(-180).max(180).optional(),
+  depth: z.number().min(-5).max(5).optional(),
+  arcX: z.number().min(-3).max(3).optional(),
+  arcY: z.number().min(-3).max(3).optional(),
+  opacity: z.number().min(0).max(1).optional(),
+});
 const phone3DTurnSchema = z.object({
   yawStartDeg: z.number().optional(),
   yawEndDeg: z.number().optional(),
@@ -439,28 +570,32 @@ const phone3DTurnSchema = z.object({
   holdFloatDeg: z.number().optional(),
 });
 
+const phoneDeviceSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('placeholder') }),
+  z.object({ kind: z.literal('asset'), asset: z.string() }),
+  z.object({
+    kind: z.literal('webgl3d'),
+    finish: phone3DFinishSchema.optional(),
+    modelAsset: z.string().optional(),
+    screenMeshName: z.string().optional(),
+    turn: phone3DTurnSchema.optional(),
+  }),
+]);
+
 const phoneBeatSchema = z.object({
   ...beatBase,
   type: z.literal('phone'),
-  device: z.discriminatedUnion('kind', [
-    z.object({ kind: z.literal('placeholder') }),
-    z.object({ kind: z.literal('asset'), asset: z.string() }),
-    z.object({
-      kind: z.literal('webgl3d'),
-      finish: phone3DFinishSchema.optional(),
-      modelAsset: z.string().optional(),
-      screenMeshName: z.string().optional(),
-      turn: phone3DTurnSchema.optional(),
-    }),
-  ]).default({ kind: 'placeholder' }),
+  device: phoneDeviceSchema.default({ kind: 'placeholder' }),
   entrance: phoneMoveSchema,
   exit: phoneMoveSchema.optional(),
   punchIn: phonePunchInSchema.optional(),
+  poses: z.array(phone3DKeyframePoseSchema).optional(),
   layout: perFormat(phoneRestSchema).default({}),
   screen: z.array(screenStateSchema).default([]),
   screenStartFrame: frame.default(0),
   background: backgroundSchema.default({ kind: 'transparent' }),
   contactShadow: z.boolean().optional(),
+  owner: z.string().min(1).optional(),
 });
 
 const sceneBeatSchema = z.object({
@@ -488,6 +623,17 @@ const cardPlateCropSchema = z.object({
   y: z.number().min(0).max(1).optional(),
 });
 
+const cardPhoneSchema = z.object({
+  device: phoneDeviceSchema.default({ kind: 'webgl3d' }),
+  entrance: phoneMoveSchema,
+  exit: phoneMoveSchema.optional(),
+  punchIn: phonePunchInSchema.optional(),
+  layout: perFormat(phoneRestSchema).default({}),
+  screen: z.array(screenStateSchema).default([]),
+  screenStartFrame: frame.default(0),
+  contactShadow: z.boolean().optional(),
+});
+
 const cardBeatSchema = z.object({
   ...beatBase,
   type: z.literal('card'),
@@ -505,11 +651,35 @@ const cardBeatSchema = z.object({
   plateCrop: cardPlateCropSchema.optional(),
   plateSize: z.number().min(0.4).max(2.5).optional(),
   plateTrimInFrame: nonNegFrame.optional(),
+  localePlates: z.record(z.string(), z.string()).optional(),
+  localePlateTrims: z.record(z.string(), nonNegFrame).optional(),
   plateLayout: perFormat(plateFitSchema).optional(),
   positions: perFormat(pointSchema).optional(),
+  phone: cardPhoneSchema.optional(),
 });
 
 const beatSchema = z.discriminatedUnion('type', [phoneBeatSchema, sceneBeatSchema, cardBeatSchema]);
+
+const deviceOverlaySchema = z.object({
+  id: z.string().min(1),
+  label: z.string().optional(),
+  enabled: z.boolean().default(true),
+  startFrame: nonNegFrame,
+  durationFrames: nonNegFrame,
+  device: phoneDeviceSchema.default({ kind: 'webgl3d' }),
+  entrance: phoneMoveSchema,
+  exit: phoneMoveSchema.optional(),
+  punchIn: phonePunchInSchema.optional(),
+  poses: z.array(phone3DKeyframePoseSchema).optional(),
+  layout: perFormat(phoneRestSchema).default({}),
+  screen: z.array(screenStateSchema).default([]),
+  screenStartFrame: frame.default(0),
+  contactShadow: z.boolean().optional(),
+  lane: z.number().int().min(0).optional(),
+  zOrder: z.number().int().optional(),
+  pairId: z.string().min(1).optional(),
+  owner: z.string().min(1).optional(),
+});
 
 const localeOverridesSchema = z.object({
   text: z.record(z.string(), z.string()).default({}),
@@ -542,6 +712,7 @@ const projectObjectSchema = z.object({
   assets: z.array(assetSchema).default([]),
   conversations: z.array(conversationSchema).default([]),
   beats: z.array(beatSchema).default([]),
+  deviceOverlays: z.array(deviceOverlaySchema).default([]),
 });
 
 // Compile-time guard: whatever the schema outputs must satisfy the contract interfaces.

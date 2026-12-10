@@ -21,6 +21,12 @@ export interface EditLayout {
   width: number;
   ppf: number;
   pad: number;
+  /** End frame of the last enabled beat (before any trailing device-overlay tail). */
+  beatsEndFrame: number;
+  /** X coordinate where beats end (and any trailing device-overlay tail begins). */
+  beatsEndX: number;
+  /** Total timeline duration in frames (includes trailing device overlays). */
+  durationFrames: number;
 }
 
 export function fitPpf(project: Project, timeline: Timeline, viewWidth: number, pad: number, stubPx = STUB_PX): number {
@@ -39,28 +45,38 @@ export function buildEditLayout(project: Project, timeline: Timeline, opts: { pp
     x += width;
     return eb;
   });
-  return { beats, width: x + opts.pad, ppf: opts.ppf, pad: opts.pad };
+  const beatsEndFrame = timeline.beats.length > 0 ? timeline.beats[timeline.beats.length - 1]!.end : 0;
+  const beatsEndX = x;
+  const tailFrames = Math.max(0, timeline.durationFrames - beatsEndFrame);
+  x += tailFrames * opts.ppf;
+  return { beats, width: x + opts.pad, ppf: opts.ppf, pad: opts.pad, beatsEndFrame, beatsEndX, durationFrames: timeline.durationFrames };
 }
 
-/** Sequence frame → x (left edge of the frame). Past the end → end of the last enabled beat. */
+/** Sequence frame → x (left edge of the frame). Past the end → end of the last enabled beat (plus any trailing tail). */
 export function seqToX(layout: EditLayout, frame: number): number {
-  let lastEnd = layout.pad;
+  if (frame < 0) return layout.pad;
   for (const eb of layout.beats) {
     const rb = eb.resolved;
     if (!rb) continue;
     if (frame >= rb.start && frame < rb.end) return eb.left + (frame - rb.start) * layout.ppf;
-    lastEnd = eb.left + eb.width;
   }
-  return lastEnd;
+  const extra = Math.max(0, frame - layout.beatsEndFrame);
+  return layout.beatsEndX + extra * layout.ppf;
 }
 
 /** x → sequence frame. Inside a disabled stub snaps to the next enabled beat (else the previous one's last frame). */
 export function xToSeq(layout: EditLayout, x: number): number | null {
   const enabled = layout.beats.filter((b) => b.resolved);
+  if (enabled.length === 0 && layout.durationFrames <= 0) return null;
+  const minX = layout.beats[0]?.left ?? layout.pad;
+  const maxX = Math.max(minX, layout.width - layout.pad - 0.001);
+  const cx = Math.max(minX, Math.min(maxX, x));
+  if (cx >= layout.beatsEndX && layout.durationFrames > layout.beatsEndFrame) {
+    const f = layout.beatsEndFrame + Math.floor((cx - layout.beatsEndX) / layout.ppf);
+    return Math.min(layout.durationFrames - 1, f);
+  }
   if (enabled.length === 0) return null;
-  const first = layout.beats[0];
-  const last = layout.beats[layout.beats.length - 1];
-  const cx = Math.max(first.left, Math.min(last.left + last.width - 0.001, x));
+  const last = layout.beats[layout.beats.length - 1]!;
   const eb = layout.beats.find((b) => cx >= b.left && cx < b.left + b.width) ?? last;
   if (eb.resolved) {
     const f = eb.resolved.start + Math.floor((cx - eb.left) / layout.ppf);

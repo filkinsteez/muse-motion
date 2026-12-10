@@ -334,7 +334,7 @@ describe('muse-studio MCP server (real stdio JSON-RPC)', () => {
     expect(sheet.id).toBe('mn_parents_pickup_beats_v01');
     expect(sheet.fps).toBe(24);
     expect(sheet.handle).toEqual({ sec: 1, frames: 24 });
-    expect(sheet.sceneLength).toEqual({ sec: 7, frames: 168 });
+    expect(sheet.sceneLength).toEqual({ sec: 7.63, frames: 183 });
     expect(sheet.duration).toEqual({ sec: 10, frames: 240 });
     expect(sheet.cast.left.participant).toBe('muse-a');
     expect(sheet.cast.right.participant).toBe('muse-b');
@@ -342,19 +342,21 @@ describe('muse-studio MCP server (real stdio JSON-RPC)', () => {
     // Verify exact cue -> clip frame & second conversion matching Weave Beat By Beat Skill §6
     expect(sheet.beats.map((b) => [b.type, b.cueFrame, b.frame, b.sec, b.speaker])).toEqual([
       ['line', 5, 29, 1.21, 'left'],
-      ['line', 55, 79, 3.29, 'right'],
-      ['line', 103, 127, 5.29, 'left'],
-      ['gesture', 132, 156, 6.5, 'both'],
-      ['hold', 156, 180, 7.5, 'both'],
+      ['line', 51, 75, 3.13, 'right'],
+      ['line', 76, 100, 4.17, 'right'],
+      ['line', 105, 129, 5.38, 'left'],
+      ['gesture', 134, 158, 6.58, 'both'],
+      ['hold', 158, 182, 7.58, 'both'],
     ]);
 
     const markdown = exported.markdown as string;
     expect(markdown).toContain('**Beat sheet mn_parents_pickup_beats_v01**');
     expect(markdown).toContain('| 1.21 s | 29 | 5 | left |');
-    expect(markdown).toContain('| 3.29 s | 79 | 55 | right |');
-    expect(markdown).toContain('| 5.29 s | 127 | 103 | left |');
-    expect(markdown).toContain('| 6.50 s | 156 | 132 | both | fist bump |');
-    expect(markdown).toContain('| 7.50 s | 180 | 156 | both | hold |');
+    expect(markdown).toContain('| 3.13 s | 75 | 51 | right |');
+    expect(markdown).toContain('| 4.17 s | 100 | 76 | right |');
+    expect(markdown).toContain('| 5.38 s | 129 | 105 | left |');
+    expect(markdown).toContain('| 6.58 s | 158 | 134 | both | fist bump |');
+    expect(markdown).toContain('| 7.58 s | 182 | 158 | both | hold |');
     expect(markdown).toContain('```json');
 
     const prompt = exported.seedancePrompt as string;
@@ -362,14 +364,15 @@ describe('muse-studio MCP server (real stdio JSON-RPC)', () => {
     expect(prompt).toContain('The clip runs 10 seconds.');
     expect(prompt).toContain('For the first 1.0 second both hold the exact poses of the reference image');
     expect(prompt).toContain('At 1.2 seconds, the left character');
-    expect(prompt).toContain('At 3.3 seconds, the right character');
-    expect(prompt).toContain('At 5.3 seconds, the left character');
-    expect(prompt).toContain('At 6.5 seconds, both lean over the middle of the table and bump their rounded mitten paws together, touching at 7.0 seconds, then sit back.');
-    expect(prompt).toContain('From 7.5 seconds to the end, both settle back into their work and hold still.');
+    expect(prompt).toContain('At 3.1 seconds, the right character');
+    expect(prompt).toContain('At 4.2 seconds, the right character');
+    expect(prompt).toContain('At 5.4 seconds, the left character');
+    expect(prompt).toContain('At 6.6 seconds, both lean over the middle of the table and bump their rounded mitten paws together, touching at 7.1 seconds, then sit back.');
+    expect(prompt).toContain('From 7.6 seconds to the end, both settle back into their work and hold still.');
     expect(prompt).toContain('Sound: soft room tone, keyboard taps and pen scratches only, with no voices, speech or music.');
     // Section 7 rule 4: bubble text must never leak into the Seedance motion prompt
     expect(prompt).not.toContain('Can Dan cover');
-    expect(prompt).not.toContain('1:30');
+    expect(prompt).not.toContain('3PM');
 
     // Verify heart-react and none variants too
     const heartRes = await client.callTool({
@@ -396,7 +399,7 @@ describe('muse-studio MCP server (real stdio JSON-RPC)', () => {
     expect(noneRes.isError).toBeFalsy();
     const noneSheet = parseToolJson(noneRes).beatSheet as { beats: Array<{ type: string; cueFrame: number }> };
     expect(noneSheet.beats.some((b) => b.type === 'gesture')).toBe(false);
-    expect(noneSheet.beats[noneSheet.beats.length - 1]).toMatchObject({ type: 'hold', cueFrame: 132 });
+    expect(noneSheet.beats[noneSheet.beats.length - 1]).toMatchObject({ type: 'hold', cueFrame: 134 });
   });
 
   it('imports a local image asset with sha256 dedupe, handles missing FIGMA_TOKEN cleanly, and returns editor URL', async () => {

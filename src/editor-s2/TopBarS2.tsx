@@ -181,14 +181,6 @@ function followJob(jobId: string) {
   };
 }
 
-// ---------- URL helper for instant A/B switch to Classic UI ----------
-
-function classicUiUrl(): string {
-  const url = new URL(window.location.href);
-  url.searchParams.set('ui', 'classic');
-  return url.toString();
-}
-
 // ---------- Project name dialog ----------
 
 function ProjectNameDialog({ fromId, initial, onClose }: { fromId?: string; initial: string; onClose: () => void }) {
@@ -274,7 +266,6 @@ function ProjectMenuS2() {
     else if (id === '__save-version') void saveVersion();
     else if (id === '__versions') setState({ modal: 'versions' });
     else if (id === '__settings') setState({ modal: 'settings' });
-    else if (id === '__classic') window.location.assign(classicUiUrl());
     else if (id.startsWith('proj:')) {
       const target = id.slice(5);
       if (target !== currentKey) {
@@ -317,10 +308,6 @@ function ProjectMenuS2() {
             <MenuItem id="__save-version">Save version</MenuItem>
             <MenuItem id="__versions">Versions…</MenuItem>
             <MenuItem id="__settings">Project settings…</MenuItem>
-          </MenuSection>
-          <Divider />
-          <MenuSection>
-            <MenuItem id="__classic">Switch to Classic UI</MenuItem>
           </MenuSection>
         </Menu>
       </MenuTrigger>

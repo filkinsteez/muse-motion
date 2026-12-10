@@ -10,6 +10,8 @@ import { FamilyHubSpace } from '../familyHub/FamilyHubSpace';
 import type { FamilyHubState } from '../familyHub/timeline';
 import { InvoicesSpace } from '../invoices/InvoicesSpace';
 import { SharedSpace, SPACE_SCREEN } from '../SharedSpace';
+import { SkiLiftTicketsSpace } from '../skiLiftTickets/SkiLiftTicketsSpace';
+import { isSkiLiftState } from '../skiLiftTickets/timeline';
 import { SkiWeekendSpace } from '../skiWeekend/SkiWeekendSpace';
 import { isSkiState } from '../skiWeekend/timeline';
 import { DEFAULT_SPACE, isSpaceId } from '../spaces';
@@ -63,6 +65,8 @@ function Harness(props: { project: Project; initialFrame: number }): JSX.Element
           <InvoicesSpace {...common} animate={false} state={state} />
         ) : space === 'ski-weekend' && isSkiState(skiState) ? (
           <SkiWeekendSpace {...common} animate={false} state={skiState} />
+        ) : space === 'ski-lift-tickets' && isSkiLiftState(skiState) ? (
+          <SkiLiftTicketsSpace {...common} animate={false} state={skiState} />
         ) : (
           <SharedSpace {...common} space={space} build={params.get('build') !== '0'} />
         )}

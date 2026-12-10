@@ -1,33 +1,29 @@
 import { ActionButton, Picker, PickerItem, Switch } from '@react-spectrum/s2';
-import { ArrowLeftIcon, CopyIcon, ListIcon, RotateCcwIcon, ShuffleIcon, Trash2Icon, UsersIcon } from 'lucide-react';
+import { ArrowLeftIcon, CopyIcon, ListIcon, RotateCcwIcon, Trash2Icon, UsersIcon } from 'lucide-react';
 import { useState } from 'react';
-import { MOTION as MUSE_CHAT_MOTION } from '../../compositions/thread/museChat/tokens';
 import { getFormat } from '../../engine/formats';
 import { listLocales } from '../../engine/locale';
-import type { Beat, Conversation, Line, PhoneBeat, Project, ScreenState } from '../../engine/schema';
+import type { Beat, Conversation, Line, Project } from '../../engine/schema';
 import { select, update } from '../../editor/actions';
 import { deleteLine, duplicateLine } from '../../editor/dialogue/ops';
 import { SpeakersDialog } from '../../editor/inspector/SpeakersDialog';
 import { beatName } from '../../editor/model/beats';
 import { clearLineOverrides, effectiveTiming, isBaseLocale, overrideText, setText, setTiming } from '../../editor/model/edit';
 import { languageName } from '../../editor/model/language';
+import { findMuseChatThread, resolveMuseChatTiming } from '../../editor/model/museChatCue';
 import { useEditor, useProject } from '../../editor/store';
 import { SPEAKER_COLORS } from '../../editor/theme';
 import { AutoTextArea, DialGroup, DialScrub, DialSecondsScrub } from '../components/DialScrub';
+import { ensureTypingPreviewFrame, TypingControlsS2 } from './TypingControlsS2';
 
 function speakerColor(project: Project, id: string): string {
   return SPEAKER_COLORS[Math.max(0, project.participants.findIndex((p) => p.id === id)) % SPEAKER_COLORS.length];
 }
 
-function phoneBeat(d: Project, id: string): PhoneBeat | undefined {
-  const b = d.beats.find((x) => x.id === id);
-  return b?.type === 'phone' ? b : undefined;
-}
-
 /**
  * Focused inspector when a single dialogue cue/bubble is selected on the timeline or stage.
- * Shows ONLY properties relevant to this message: Speaker, Text, Timing (+ Typing/Send pause
- * for the opening typed user line in Muse chat), and Display (Typing dots or Bubble X/Y).
+ * Shows ONLY properties relevant to this message: Speaker, Text, Timing (+ Typing/Variation/Send pause
+ * for typed user lines in Muse chat), and Display (Typing dots or Bubble X/Y).
  */
 export function MessageInspectorS2({
   beat,
@@ -61,18 +57,20 @@ export function MessageInspectorS2({
   const order = [...conversation.participants, ...project.participants.map((p) => p.id).filter((id) => !conversation.participants.includes(id))];
   const speakerIds = order.includes(line.speaker) ? order : [...order, line.speaker];
 
-  // Detect whether this cue is the opening typed user line of a Muse chat phone beat
-  const threadEntry =
-    beat.type === 'phone'
-      ? beat.screen
-          .map((s, i) => ({ s, i }))
-          .find((x): x is { s: Extract<ScreenState, { kind: 'thread' }>; i: number } => x.s.kind === 'thread' && x.s.conversation === conversation.id)
-      : undefined;
-  const isOpeningTypedUserLine =
-    beat.type === 'phone' &&
-    threadEntry?.s.template === 'museChat' &&
-    lineIndex === 0 &&
-    speaker?.kind === 'user';
+  // Detect whether this cue belongs to a Muse chat phone thread and whether it is the typed user line
+  // (either an opening user line at index 0, or a proactive user reply with `typing: true`).
+  const museChatThread = findMuseChatThread(beat, conversation.id);
+  const isMuseChat = beat.type === 'phone' && !!museChatThread;
+  const museChat = isMuseChat && beat.type === 'phone' && museChatThread
+    ? resolveMuseChatTiming(project, beat, museChatThread.state, locale)
+    : null;
+  const isTypedIntro = museChat?.timeline.intro?.lineIndex === lineIndex;
+  const isTypedUserLine = isTypedIntro || (isMuseChat && speaker?.kind === 'user' && !!line.typing);
+  const firstSpeaker = conversation.lines[0]
+    ? project.participants.find((p) => p.id === conversation.lines[0]!.speaker)
+    : undefined;
+  const canToggleTypedReply =
+    isMuseChat && speaker?.kind === 'user' && lineIndex > 0 && firstSpeaker?.kind !== 'user';
 
   const isAgent = speaker?.kind === 'agent';
   const isScene = beat.type === 'scene';
@@ -106,18 +104,26 @@ export function MessageInspectorS2({
       { key: `time:${line.id}:${locale}` },
     );
 
-  const setThreadField = (fn: (s: Extract<ScreenState, { kind: 'thread' }>) => void, key: string) => {
-    if (!threadEntry) return;
-    update(
-      (d) => {
-        const s = phoneBeat(d, beat.id)?.screen[threadEntry.i];
-        if (s?.kind === 'thread') fn(s);
-      },
-      { key: `thread:${beat.id}:${threadEntry.i}:${key}` },
-    );
+  const toggleTypedReply = (on: boolean) => {
+    editLine((l, c) => {
+      if (on) {
+        for (let i = 1; i < c.lines.length; i++) {
+          const other = c.lines[i]!;
+          if (other.id !== l.id && project.participants.find((p) => p.id === other.speaker)?.kind === 'user') {
+            delete other.typing;
+          }
+        }
+        l.typing = true;
+      } else {
+        delete l.typing;
+      }
+    });
+    if (on && beat.type === 'phone' && museChatThread) {
+      ensureTypingPreviewFrame(beat, museChatThread.index, 'typeSeconds');
+    }
   };
 
-  const maxFrame = Math.max(beat.durationFrames, timing.inFrame + fps, timing.outFrame ?? 0);
+  const maxFrame = Math.max(beat.durationFrames, timing.inFrame + fps, isMuseChat ? 0 : (timing.outFrame ?? 0));
 
   return (
     <div className="s2-inspector" data-testid="message-inspector">
@@ -202,20 +208,21 @@ export function MessageInspectorS2({
           <div className="s2-subhead">
             <span className="s2-subhead-label">Timing</span>
             <div className="s2-subhead-actions">
-              {timing.outFrame !== undefined ? (
-                <ActionButton isQuiet size="XS" onPress={() => setTime({ outFrame: null })} data-testid="message-hold-end">
-                  Hold to end
-                </ActionButton>
-              ) : (
-                <ActionButton
-                  isQuiet
-                  size="XS"
-                  onPress={() => setTime({ outFrame: Math.min(beat.durationFrames, timing.inFrame + Math.round(fps * 2)) })}
-                  data-testid="message-set-out"
-                >
-                  Set out
-                </ActionButton>
-              )}
+              {!isMuseChat &&
+                (timing.outFrame !== undefined ? (
+                  <ActionButton isQuiet size="XS" onPress={() => setTime({ outFrame: null })} data-testid="message-hold-end">
+                    Hold to end
+                  </ActionButton>
+                ) : (
+                  <ActionButton
+                    isQuiet
+                    size="XS"
+                    onPress={() => setTime({ outFrame: Math.min(beat.durationFrames, timing.inFrame + Math.round(fps * 2)) })}
+                    data-testid="message-set-out"
+                  >
+                    Set out
+                  </ActionButton>
+                ))}
               {hasOverride && (
                 <ActionButton
                   isQuiet
@@ -228,6 +235,19 @@ export function MessageInspectorS2({
             </div>
           </div>
 
+          {canToggleTypedReply && base && (
+            <div className="s2-row">
+              <span className="s2-row-label">Type in composer</span>
+              <Switch
+                size="S"
+                aria-label="Type reply in composer"
+                isSelected={!!line.typing}
+                data-testid="message-typed-reply"
+                onChange={toggleTypedReply}
+              />
+            </div>
+          )}
+
           <DialGroup testId="message-timing-dials">
             <DialSecondsScrub
               label="In"
@@ -236,71 +256,41 @@ export function MessageInspectorS2({
               minFrames={0}
               maxFrames={maxFrame}
               testId="dial-message-in"
-              onChange={(inFrame) => setTime({ inFrame })}
+              onChange={(inFrame) => setTime(isMuseChat ? { inFrame, outFrame: null } : { inFrame })}
             />
 
-            {timing.outFrame !== undefined ? (
-              <DialSecondsScrub
-                label="Out"
-                frames={timing.outFrame}
-                fps={fps}
-                minFrames={timing.inFrame + 1}
-                maxFrames={maxFrame}
-                testId="dial-message-out"
-                onChange={(outFrame) => setTime({ outFrame })}
-              />
-            ) : (
-              <div className="s2-static-dial-row" data-testid="message-out-end">
-                <span>Out</span>
-                <span className="s2-static-dial-val">End of clip</span>
-              </div>
-            )}
-
-            {isOpeningTypedUserLine && threadEntry && (
-              <>
-                <DialScrub
-                  label="Typing"
-                  value={Number((threadEntry.s.typeSeconds ?? MUSE_CHAT_MOTION.typeSeconds).toFixed(2))}
-                  min={0}
-                  max={5}
-                  step={0.05}
-                  unit="s"
-                  testId="dial-message-typing"
-                  onChange={(v) => setThreadField((s) => (s.typeSeconds = Math.round(v * 100) / 100), 'typeSeconds')}
+            {!isMuseChat &&
+              (timing.outFrame !== undefined ? (
+                <DialSecondsScrub
+                  label="Out"
+                  frames={timing.outFrame}
+                  fps={fps}
+                  minFrames={timing.inFrame + 1}
+                  maxFrames={maxFrame}
+                  testId="dial-message-out"
+                  onChange={(outFrame) => setTime({ outFrame })}
                 />
-                <div className="s2-dial-with-action">
-                  <DialScrub
-                    label="Variation"
-                    value={Math.round((threadEntry.s.typeVariation ?? 0.55) * 100)}
-                    min={0}
-                    max={100}
-                    step={5}
-                    unit="%"
-                    testId="dial-message-variation"
-                    onChange={(pct) => setThreadField((s) => (s.typeVariation = Math.max(0, Math.min(1, Math.round(pct) / 100))), 'typeVariation')}
-                  />
-                  <button
-                    type="button"
-                    className="s2-dial-action-btn"
-                    aria-label="Shuffle typing rhythm"
-                    title="Try another typing rhythm"
-                    data-testid="shuffle-message-typing"
-                    onClick={() => setThreadField((s) => (s.typeSeed = (s.typeSeed ?? 0) + 1), 'typeSeed')}
-                  >
-                    <ShuffleIcon size={12} />
-                  </button>
+              ) : (
+                <div className="s2-static-dial-row" data-testid="message-out-end">
+                  <span>Out</span>
+                  <span className="s2-static-dial-val">End of clip</span>
                 </div>
-                <DialScrub
-                  label="Send pause"
-                  value={Number((threadEntry.s.sendPauseSeconds ?? MUSE_CHAT_MOTION.sendPauseSeconds).toFixed(2))}
-                  min={0}
-                  max={2}
-                  step={0.05}
-                  unit="s"
-                  testId="dial-message-pause"
-                  onChange={(v) => setThreadField((s) => (s.sendPauseSeconds = Math.round(v * 100) / 100), 'sendPauseSeconds')}
-                />
-              </>
+              ))}
+
+            {isTypedUserLine && beat.type === 'phone' && museChatThread && (
+              <TypingControlsS2
+                beat={beat}
+                screenIndex={museChatThread.index}
+                state={museChatThread.state}
+                showSendsAt={isTypedIntro}
+                testIds={{
+                  typing: 'dial-message-typing',
+                  variation: 'dial-message-variation',
+                  shuffle: 'shuffle-message-typing',
+                  pause: 'dial-message-pause',
+                  sendsAt: 'message-sends-at',
+                }}
+              />
             )}
           </DialGroup>
         </div>

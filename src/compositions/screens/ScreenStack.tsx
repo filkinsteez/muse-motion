@@ -9,12 +9,33 @@ import { ThreadScreen } from './ThreadScreen';
 import { VideoScreen } from './VideoScreen';
 
 /** Active screen state for a beat-relative frame, sized to the aperture. Hard cuts between states. */
-export function ScreenStack({ beat, frame, width, height }: { beat: PhoneBeat; frame: Frame; width: number; height: number }) {
+export function ScreenStack({
+  beat,
+  frame,
+  width,
+  height,
+  owner,
+}: {
+  beat: PhoneBeat;
+  frame: Frame;
+  width: number;
+  height: number;
+  owner?: string;
+}) {
   const index = activeScreenIndex(beat.screen, frame);
   const state = beat.screen[index];
   if (!state) return null;
   return (
-    <ScreenView key={index} beat={beat} index={index} state={state} clock={screenClock(beat, frame)} width={width} height={height} />
+    <ScreenView
+      key={index}
+      beat={beat}
+      index={index}
+      state={state}
+      clock={screenClock(beat, frame)}
+      width={width}
+      height={height}
+      owner={owner ?? beat.owner}
+    />
   );
 }
 
@@ -55,6 +76,7 @@ function ScreenView({
   clock,
   width,
   height,
+  owner,
 }: {
   beat: PhoneBeat;
   index: number;
@@ -62,6 +84,7 @@ function ScreenView({
   clock: Frame;
   width: number;
   height: number;
+  owner?: string;
 }) {
   switch (state.kind) {
     case 'image':
@@ -69,7 +92,7 @@ function ScreenView({
     case 'video':
       return <VideoScreen state={state} clock={clock} width={width} height={height} />;
     case 'thread':
-      return <ThreadScreen beat={beat} index={index} state={state} clock={clock} width={width} />;
+      return <ThreadScreen beat={beat} index={index} state={state} clock={clock} width={width} owner={owner} />;
     case 'space':
       return <SpaceScreen beat={beat} state={state} clock={clock} width={width} />;
     case 'placeholder':

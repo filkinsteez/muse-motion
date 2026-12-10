@@ -38,18 +38,61 @@ export interface ConversationHistoryProps {
   locale: Locale;
   variant: 'agent-agent' | 'agent-user';
   title?: string;
+  /** Optional participant id representing the owner of this phone (resolves StarBadge / own-Muse highlight). */
+  owner?: string;
   project: Project;
   assetUrl: (path: string) => string;
   showPlaceholderLabel: boolean;
 }
 
+/**
+ * Resolves which participant gets the own-Muse StarBadge when a phone `owner` is set.
+ * Returns `undefined` when `owner` is unset so `MessageRow` falls back to `speaker.isOwnMuse`.
+ */
+function resolveOwnMuseIdForOwner(project: Project, owner: string | undefined): string | undefined {
+  if (!owner) return undefined;
+  const ownerParticipant = project.participants.find((p) => p.id === owner);
+  if (!ownerParticipant) return owner;
+  if (ownerParticipant.kind === 'agent') return ownerParticipant.id;
+
+  // 1. Prefer an agent paired with this user in an agent-user conversation.
+  for (const conv of project.conversations) {
+    if (conv.variant !== 'agent-user') continue;
+    const ids = new Set([...conv.participants, ...conv.lines.map((l) => l.speaker)]);
+    if (!ids.has(owner)) continue;
+    for (const id of ids) {
+      if (id === owner) continue;
+      const p = project.participants.find((part) => part.id === id);
+      if (p?.kind === 'agent') return p.id;
+    }
+  }
+
+  // 2. Match an agent whose ownerLabel names this user (e.g. "Dan's Muse" for Dan).
+  const displayName = ownerParticipant.displayName.trim().toLowerCase();
+  if (displayName) {
+    const matched = project.participants.find(
+      (p) => p.kind === 'agent' && p.ownerLabel.toLowerCase().includes(displayName),
+    );
+    if (matched) return matched.id;
+  }
+
+  // 3. If this user is labeled "You", resolve to the project's default own-Muse agent.
+  if (ownerParticipant.ownerLabel.trim().toLowerCase() === 'you') {
+    const own = project.participants.find((p) => p.isOwnMuse);
+    if (own) return own.id;
+  }
+
+  return owner;
+}
+
 // Figma 0:106 "Conversation History" at THREAD_SCREEN (393x852) logical px. Rows enter at their inFrame,
 // stay on screen past outFrame (it is history), and the list follows the newest row.
 export function ConversationHistory(props: ConversationHistoryProps): JSX.Element {
-  const { lines, frame, fps, locale, variant, project, assetUrl } = props;
+  const { lines, frame, fps, locale, variant, owner, project, assetUrl } = props;
   const holdsReadiness = useHoldsReadiness();
   const listRef = useRef<HTMLDivElement>(null);
   const layout = useThreadLayout(listRef, holdsReadiness, lines.map((l) => l.id).join('\n'));
+  const ownMuseId = resolveOwnMuseIdForOwner(project, owner);
 
   // The footer copy speaks about an exchange "between your Muses", so it only belongs to agent-agent threads.
   const footerStart = variant === 'agent-agent' ? footerStartFrame(lines) : null;
@@ -108,6 +151,7 @@ export function ConversationHistory(props: ConversationHistoryProps): JSX.Elemen
         >
           {lines.map((line) => {
             const asset = getAsset(project, line.speaker.avatar);
+            const isOwn = ownMuseId !== undefined ? line.speaker.id === ownMuseId : Boolean(line.speaker.isOwnMuse);
             return (
               <MessageRow
                 key={line.id}
@@ -116,6 +160,7 @@ export function ConversationHistory(props: ConversationHistoryProps): JSX.Elemen
                 avatarSrc={asset ? assetUrl(asset.path) : undefined}
                 avatarFraming={(asset && AVATAR_FRAMING[asset.path]) || DEFAULT_AVATAR_FRAMING}
                 starSrc={starSrc}
+                isOwn={isOwn}
                 fps={fps}
                 locale={locale}
               />

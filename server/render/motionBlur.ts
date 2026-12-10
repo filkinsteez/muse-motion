@@ -1,16 +1,19 @@
-import { layerVisibility, type LayerId } from '../../src/engine/contracts';
+import { layerVisibility, type LayerId, type LayerVisibility } from '../../src/engine/contracts';
 import { BUBBLE_EXIT_FRAMES, BUBBLE_REVEAL_FRAMES, ROW_REVEAL_FRAMES, deviceAspect, getPhoneRest } from '../../src/engine/defaults';
 import { EASINGS, clamp } from '../../src/engine/easing';
 import type { FormatSpec } from '../../src/engine/formats';
-import type { CardBeat, Frame, Locale, PhoneBeat, PhoneMove, Project, SceneBeat, ScreenState } from '../../src/engine/schema';
-import { resolveLines, type ResolvedBeat, type Timeline } from '../../src/engine/timeline';
+import type { Beat, CardBeat, Frame, Locale, Phone3DKeyframePose, PhoneBeat, PhoneMove, Project, SceneBeat, ScreenState } from '../../src/engine/schema';
+import { deviceOverlayAsPhoneBeat, deviceOverlaysAt, resolveLines, type ResolvedBeat, type Timeline } from '../../src/engine/timeline';
 import { cardRevealFrames } from '../../src/compositions/beats/CardBeat';
 import { matchFrames, phonePunchIn, punchInHasEffect, punchInMode } from '../../src/compositions/device/motion';
+import { evaluateKeyframePoses, type ResolvedKeyframeState } from '../../src/compositions/device3d/motion3d';
+import { resolveTurn } from '../../src/compositions/device3d/specs';
 import { lineVisibleFrom } from '../../src/compositions/layout/bubbleLayout';
 import { spaceBuildEndFrame } from '../../src/compositions/space/animation';
 import { DEFAULT_SPACE } from '../../src/compositions/space/spaces';
 import { footerStartFrame, scrollFrames, typingStartFrame } from '../../src/compositions/thread/animation';
 import { chatMotionSpans } from '../../src/compositions/thread/museChat/timeline';
+import { effectiveTransitionDurations, opticalRadialRatio, sampleBeatTransition } from '../../src/compositions/transitions/lensWarp';
 
 export interface MotionBlurSettings {
   enabled: boolean;
@@ -96,6 +99,24 @@ export function screenCuts(states: readonly ScreenState[], beatDuration: Frame):
   return [...new Set(states.map((s) => s.atFrame))].filter((f) => f > 0 && f < beatDuration).sort((a, b) => a - b);
 }
 
+/** Beat-relative frames where a 3D keyframe pose hard-cuts (`durationFrames <= 0`) inside the beat. */
+export function poseCuts(poses: readonly Phone3DKeyframePose[] | undefined, beatDuration: Frame): number[] {
+  if (!poses || poses.length === 0) return [];
+  return [...new Set(poses.filter((p) => p.durationFrames <= 0).map((p) => p.startFrame))]
+    .filter((f) => f > 0 && f < beatDuration)
+    .sort((a, b) => a - b);
+}
+
+function poseSpans(beat: PhoneBeat): Span[] {
+  const spans: Span[] = [];
+  for (const pose of beat.poses ?? []) {
+    if (pose.durationFrames > 0) {
+      spans.push([pose.startFrame, pose.startFrame + pose.durationFrames, 'phone pose']);
+    }
+  }
+  return spans;
+}
+
 function stateWindow(states: readonly ScreenState[], index: number, beatDuration: Frame): [number, number] | undefined {
   const state = states[index];
   if (!state) return undefined;
@@ -142,7 +163,12 @@ function threadSpans(project: Project, beat: PhoneBeat, state: Extract<ScreenSta
 }
 
 function phoneSpans(project: Project, beat: PhoneBeat, locale: Locale, fps: number): Span[] {
-  const spans: Span[] = [...moveSpan(beat.entrance, 'phone entrance'), ...moveSpan(beat.exit, 'phone exit'), ...punchInSpans(beat)];
+  const spans: Span[] = [
+    ...moveSpan(beat.entrance, 'phone entrance'),
+    ...moveSpan(beat.exit, 'phone exit'),
+    ...punchInSpans(beat),
+    ...poseSpans(beat),
+  ];
   // The 3D phone's asymptotic hold drift only moves fast enough for motion blur during its initial ~15-frame glide
   // after settle (angular velocity drops below ~0.12°/frame on the slow tail, so skipping tail 7-sampling keeps renders crisp & fast).
   if (beat.device.kind === 'webgl3d' && (beat.device.turn?.holdFloatDeg ?? 0) > 0) {
@@ -193,6 +219,50 @@ function cardSpans(beat: CardBeat, fps: number): Span[] {
   return dur > 0 ? [[0, dur, 'card fade-in']] : [];
 }
 
+function cardPhoneAsBeat(beat: CardBeat): PhoneBeat | undefined {
+  const phone = beat.phone;
+  if (!phone) return undefined;
+  return {
+    id: beat.id,
+    label: beat.label,
+    durationFrames: beat.durationFrames,
+    enabled: beat.enabled,
+    type: 'phone',
+    device: phone.device,
+    entrance: phone.entrance,
+    exit: phone.exit,
+    punchIn: phone.punchIn,
+    layout: phone.layout,
+    screen: phone.screen,
+    screenStartFrame: phone.screenStartFrame,
+    background: { kind: 'transparent' },
+    contactShadow: phone.contactShadow,
+  };
+}
+
+function transitionSpans(beat: Beat): Span[] {
+  const { inDur, outDur } = effectiveTransitionDurations(beat, beat.durationFrames);
+  const spans: Span[] = [];
+  if (inDur > 0) spans.push([0, inDur, 'beat transition in']);
+  if (outDur > 0) spans.push([beat.durationFrames - outDur, beat.durationFrames, 'beat transition out']);
+  return spans;
+}
+
+function beatVisibleInLayer(beat: Beat, draws: LayerVisibility): boolean {
+  switch (beat.type) {
+    case 'phone':
+      return draws.phone || draws.background;
+    case 'scene':
+      return draws.bubbles || draws.background;
+    case 'card':
+      return draws.background || (draws.phone && Boolean(beat.phone));
+    default: {
+      const unhandled: never = beat;
+      throw new Error(`Unknown beat type: ${JSON.stringify(unhandled)}`);
+    }
+  }
+}
+
 /** Every span of motion the layer draws, per beat, on the absolute timeline. Plates and recordings are footage and excluded. */
 export function motionSpans(project: Project, timeline: Timeline, layer: LayerId, locale: Locale): MotionSpan[] {
   const draws = layerVisibility(layer);
@@ -207,17 +277,35 @@ export function motionSpans(project: Project, timeline: Timeline, layer: LayerId
       case 'scene':
         if (draws.bubbles) local = sceneSpans(project, beat, locale);
         break;
-      case 'card':
-        if (draws.background) local = cardSpans(beat, timeline.fps);
+      case 'card': {
+        const cardLocal: Span[] = [];
+        if (draws.background) cardLocal.push(...cardSpans(beat, timeline.fps));
+        const phoneBeat = draws.phone ? cardPhoneAsBeat(beat) : undefined;
+        if (phoneBeat) cardLocal.push(...phoneSpans(project, phoneBeat, locale, timeline.fps));
+        local = cardLocal;
         break;
+      }
       default: {
         const unhandled: never = beat;
         throw new Error(`Unknown beat type: ${JSON.stringify(unhandled)}`);
       }
     }
+    if (beatVisibleInLayer(beat, draws)) {
+      local = [...local, ...transitionSpans(beat)];
+    }
     for (const [from, to, reason] of local) {
       const clipped = clip([[from, to, reason]], [0, beat.durationFrames]);
       for (const [a, b] of clipped) spans.push({ beatId: beat.id, reason, from: rb.start + a, to: rb.start + b });
+    }
+  }
+  if (draws.phone) {
+    for (const ro of timeline.deviceOverlays ?? []) {
+      const phoneBeat = deviceOverlayAsPhoneBeat(ro.overlay);
+      const local = phoneSpans(project, phoneBeat, locale, timeline.fps);
+      for (const [from, to, reason] of local) {
+        const clipped = clip([[from, to, reason]], [0, phoneBeat.durationFrames]);
+        for (const [a, b] of clipped) spans.push({ beatId: ro.overlay.id, reason, from: ro.start + a, to: ro.start + b });
+      }
     }
   }
   return spans;
@@ -227,9 +315,15 @@ function beatOf(timeline: Timeline, frame: Frame): ResolvedBeat | undefined {
   return timeline.beats.find((rb) => frame >= rb.start && frame < rb.end);
 }
 
+function spanRange(timeline: Timeline, id: string): { start: Frame; end: Frame } | undefined {
+  const rb = timeline.beats.find((b) => b.beat.id === id);
+  if (rb) return rb;
+  return (timeline.deviceOverlays ?? []).find((o) => o.overlay.id === id);
+}
+
 /**
  * Integer frames whose shutter interval touches a motion span (plus SPAN_MARGIN), limited to `frames` and to the
- * span's own beat, since motion can't carry across a cut. Every other frame is captured once.
+ * span's own beat or device overlay, since motion can't carry across a cut. Every other frame is captured once.
  */
 export function movingFrames(timeline: Timeline, spans: readonly MotionSpan[], frames: readonly Frame[], settings: MotionBlurSettings): Set<Frame> {
   const moving = new Set<Frame>();
@@ -237,34 +331,63 @@ export function movingFrames(timeline: Timeline, spans: readonly MotionSpan[], f
   const wanted = new Set(frames);
   const half = settings.shutterAngle / 360 / 2;
   for (const span of spans) {
-    const rb = timeline.beats.find((b) => b.beat.id === span.beatId);
-    if (!rb) continue;
-    const first = Math.max(rb.start, Math.ceil(span.from - half - SPAN_MARGIN));
-    const last = Math.min(rb.end - 1, Math.floor(span.to + half + SPAN_MARGIN));
+    const range = spanRange(timeline, span.beatId);
+    if (!range) continue;
+    const first = Math.max(range.start, Math.ceil(span.from - half - SPAN_MARGIN));
+    const last = Math.min(range.end - 1, Math.floor(span.to + half + SPAN_MARGIN));
     for (let f = first; f <= last; f++) if (wanted.has(f)) moving.add(f);
   }
   return moving;
 }
 
 /**
- * Where a frame's sub-frames may sample: its beat, and within a phone beat its screen state and its side of a
- * cut or match punch-in, minus CUT_EPSILON at the end. Hard cuts therefore stay clean.
+ * Where a frame's sub-frames may sample: its beat, and within a phone beat or device overlay its mount/unmount edges,
+ * its screen state, and its side of a cut or match punch-in, minus CUT_EPSILON at the end. Hard cuts stay clean.
  */
 export function shutterBounds(timeline: Timeline, frame: Frame, layer: LayerId): [number, number] {
   const rb = beatOf(timeline, frame);
-  if (!rb) return [frame, frame];
-  let min = rb.start;
-  let max = rb.end - CUT_EPSILON;
-  if (rb.beat.type === 'phone' && layerVisibility(layer).phone) {
-    const local = frame - rb.start;
-    const punchCut = punchInCut(rb.beat);
-    const cuts = [...screenCuts(rb.beat.screen, rb.beat.durationFrames), ...(punchCut === null ? [] : [punchCut])].sort((a, b) => a - b);
+  const drawsPhone = layerVisibility(layer).phone;
+  const activeOverlays = drawsPhone ? deviceOverlaysAt(timeline, frame) : [];
+  if (!rb && activeOverlays.length === 0) return [frame, frame];
+
+  let min = rb ? rb.start : Math.max(...activeOverlays.map((o) => o.start));
+  let max = (rb ? rb.end : Math.min(...activeOverlays.map((o) => o.end))) - CUT_EPSILON;
+
+  const clampPhoneCuts = (phoneBeat: PhoneBeat, clipStart: Frame) => {
+    const local = frame - clipStart;
+    const punchCut = punchInCut(phoneBeat);
+    const cuts = [
+      ...screenCuts(phoneBeat.screen, phoneBeat.durationFrames),
+      ...poseCuts(phoneBeat.poses, phoneBeat.durationFrames),
+      ...(punchCut === null ? [] : [punchCut]),
+    ].sort((a, b) => a - b);
     const before = cuts.filter((c) => c <= local);
     const after = cuts.filter((c) => c > local);
-    if (before.length) min = Math.max(min, rb.start + before[before.length - 1]!);
-    if (after.length) max = Math.min(max, rb.start + after[0]! - CUT_EPSILON);
+    if (before.length) min = Math.max(min, clipStart + before[before.length - 1]!);
+    if (after.length) max = Math.min(max, clipStart + after[0]! - CUT_EPSILON);
+  };
+
+  if (rb && drawsPhone) {
+    const phoneBeat = rb.beat.type === 'phone' ? rb.beat : rb.beat.type === 'card' ? cardPhoneAsBeat(rb.beat) : undefined;
+    if (phoneBeat) clampPhoneCuts(phoneBeat, rb.start);
   }
-  return [min, max];
+
+  if (drawsPhone) {
+    for (const ro of timeline.deviceOverlays ?? []) {
+      if (ro.end <= ro.start) continue;
+      if (ro.start <= frame) min = Math.max(min, ro.start);
+      else max = Math.min(max, ro.start - CUT_EPSILON);
+
+      if (ro.end <= frame) min = Math.max(min, ro.end);
+      else max = Math.min(max, ro.end - CUT_EPSILON);
+
+      if (frame >= ro.start && frame < ro.end) {
+        clampPhoneCuts(deviceOverlayAsPhoneBeat(ro.overlay), ro.start);
+      }
+    }
+  }
+
+  return min <= max ? [min, max] : [frame, frame];
 }
 
 /** On-screen distance (px) a phone move covers between off-screen and rest, from the beat's rest layout. */
@@ -320,18 +443,91 @@ function punchInTravelPx(project: Project, beat: PhoneBeat, format: FormatSpec, 
   return cut !== null && t0 < cut && cut <= t1 ? moved(t0, cut - CUT_EPSILON) + moved(cut, t1) : moved(t0, t1);
 }
 
-/** How far (px) the phone's edges travel on screen between beat times t0 and t1: entrance, exit, and punch-in. */
+function poseStepTravelPx(s0: ResolvedKeyframeState, s1: ResolvedKeyframeState, aspect: number): number {
+  const hw0 = (s0.height * aspect) / 2;
+  const hh0 = s0.height / 2;
+  const hw1 = (s1.height * aspect) / 2;
+  const hh1 = s1.height / 2;
+  const dx = Math.max(Math.abs(s1.cx - hw1 - (s0.cx - hw0)), Math.abs(s1.cx + hw1 - (s0.cx + hw0)));
+  const dy = Math.max(Math.abs(s1.cy - hh1 - (s0.cy - hh0)), Math.abs(s1.cy + hh1 - (s0.cy + hh0)));
+  const translationAndScale = Math.hypot(dx, dy);
+  const avgHw = (hw0 + hw1) / 2;
+  const avgHh = (hh0 + hh1) / 2;
+  const degToRad = Math.PI / 180;
+  const rotation =
+    avgHw * Math.abs(s1.yawDeg - s0.yawDeg) * degToRad +
+    avgHh * Math.abs(s1.pitchDeg - s0.pitchDeg) * degToRad +
+    Math.hypot(avgHw, avgHh) * Math.abs(s1.rollDeg - s0.rollDeg) * degToRad;
+  return translationAndScale + rotation;
+}
+
+/**
+ * Edge travel (px) from `Phone3DKeyframePose` translation, resize, orbital bow (`arcX`/`arcY`), and 3D rotation
+ * across `[t0, t1]`. Instant hard-cut poses (`durationFrames <= 0`) are excluded as jump discontinuities.
+ */
+function poseTravelPx(project: Project, beat: PhoneBeat, format: FormatSpec, t0: number, t1: number): number {
+  if (!beat.poses || beat.poses.length === 0 || t1 <= t0) return 0;
+  const turn = resolveTurn(beat.device.kind === 'webgl3d' ? beat.device.turn : undefined);
+  const aspect = deviceAspect(project, beat);
+  const evalAt = (frame: number) =>
+    evaluateKeyframePoses({
+      beat,
+      frame,
+      format,
+      wideYaw: turn.yawEndDeg,
+      widePitch: turn.pitchEndDeg,
+      wideRoll: turn.rollEndDeg,
+    });
+
+  const cuts = poseCuts(beat.poses, beat.durationFrames).filter((c) => t0 < c && c <= t1);
+  const segments: [number, number][] = [];
+  let cursor = t0;
+  for (const cut of cuts) {
+    const pre = cut - CUT_EPSILON;
+    if (pre > cursor) segments.push([cursor, pre]);
+    cursor = cut;
+  }
+  if (t1 > cursor) segments.push([cursor, t1]);
+
+  let total = 0;
+  for (const [a, b] of segments) {
+    const steps = Math.min(64, Math.max(2, Math.ceil((b - a) * 2)));
+    let prev = evalAt(a);
+    for (let i = 1; i <= steps; i++) {
+      const next = evalAt(a + ((b - a) * i) / steps);
+      total += poseStepTravelPx(prev, next, aspect);
+      prev = next;
+    }
+  }
+  return total;
+}
+
+/** How far (px) the phone's edges travel on screen between beat times t0 and t1: entrance, exit, punch-in, and 3D poses. */
 export function phoneTravelPx(project: Project, beat: PhoneBeat, format: FormatSpec, t0: number, t1: number): number {
   const moves: [PhoneMove | undefined, boolean][] = [
     [beat.entrance, false],
     [beat.exit, true],
   ];
-  let travel = punchInTravelPx(project, beat, format, t0, t1);
+  let travel = punchInTravelPx(project, beat, format, t0, t1) + poseTravelPx(project, beat, format, t0, t1);
   for (const [move, exit] of moves) {
     if (!move || move.direction === 'none') continue;
     travel += moveDistancePx(project, beat, move, format) * Math.abs(moveProgress(move, t1, exit) - moveProgress(move, t0, exit));
   }
   return travel;
+}
+
+/** Representative pixel excursion (px) of a beat's active transition across [t0, t1], capturing both zoom and radial warp. */
+function transitionTravelPx(beat: Beat, format: FormatSpec, t0: number, t1: number): number {
+  const s0 = sampleBeatTransition(beat, t0, beat.durationFrames);
+  const s1 = sampleBeatTransition(beat, t1, beat.durationFrames);
+  if (!s0.active && !s1.active) return 0;
+  const rSample = 0.85;
+  const radiusPx = rSample * 0.5 * Math.hypot(format.width, format.height);
+  const sc0 = s0.active ? s0.scale : 1;
+  const sc1 = s1.active ? s1.scale : 1;
+  const eff0 = s0.active ? s0.scale / opticalRadialRatio(rSample, s0.fovRad, s0.direction) : 1;
+  const eff1 = s1.active ? s1.scale / opticalRadialRatio(rSample, s1.fovRad, s1.direction) : 1;
+  return radiusPx * Math.max(Math.abs(sc1 - sc0), Math.abs(eff1 - eff0));
 }
 
 /** The base count, raised (odd, at most MAX_ADAPTIVE_SAMPLES) until samples are no more than MAX_SUBFRAME_STEP_PX apart. */
@@ -341,7 +537,7 @@ export function adaptiveSampleCount(base: number, travelPx: number): number {
   return n % 2 === 0 ? n + 1 : n;
 }
 
-/** Sub-frames for `frame`: adaptive while the phone flies in or out (or zooms) in a layer that draws it, else the base count. */
+/** Sub-frames for `frame`: adaptive while the phone flies in/out, zooms, or a beat executes a fast warp/velocity transition. */
 export function samplesForFrame(
   project: Project,
   timeline: Timeline,
@@ -351,12 +547,33 @@ export function samplesForFrame(
   settings: MotionBlurSettings,
   bounds: [number, number],
 ): number {
-  const rb = beatOf(timeline, frame);
-  if (rb?.beat.type !== 'phone' || !layerVisibility(layer).phone) return settings.samples;
+  const draws = layerVisibility(layer);
   const half = settings.shutterAngle / 360 / 2;
-  const t0 = Math.max(bounds[0], frame - half) - rb.start;
-  const t1 = Math.min(bounds[1], frame + half) - rb.start;
-  return adaptiveSampleCount(settings.samples, phoneTravelPx(project, rb.beat, format, t0, t1));
+  const clampedStart = Math.max(bounds[0], frame - half);
+  const clampedEnd = Math.min(bounds[1], frame + half);
+  let maxTravel = 0;
+
+  const rb = beatOf(timeline, frame);
+  if (rb) {
+    if (draws.phone) {
+      const phoneBeat = rb.beat.type === 'phone' ? rb.beat : rb.beat.type === 'card' ? cardPhoneAsBeat(rb.beat) : undefined;
+      if (phoneBeat) {
+        maxTravel = Math.max(maxTravel, phoneTravelPx(project, phoneBeat, format, clampedStart - rb.start, clampedEnd - rb.start));
+      }
+    }
+    if (beatVisibleInLayer(rb.beat, draws)) {
+      maxTravel = Math.max(maxTravel, transitionTravelPx(rb.beat, format, clampedStart - rb.start, clampedEnd - rb.start));
+    }
+  }
+
+  if (draws.phone) {
+    for (const ro of deviceOverlaysAt(timeline, frame)) {
+      const ovPhone = deviceOverlayAsPhoneBeat(ro.overlay);
+      maxTravel = Math.max(maxTravel, phoneTravelPx(project, ovPhone, format, clampedStart - ro.start, clampedEnd - ro.start));
+    }
+  }
+
+  return maxTravel > 0 ? adaptiveSampleCount(settings.samples, maxTravel) : settings.samples;
 }
 
 export interface ShutterSample {

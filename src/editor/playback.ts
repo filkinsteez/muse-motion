@@ -54,21 +54,37 @@ export function installPlaybackClock(): () => void {
     raf = requestAnimationFrame(tick);
   };
 
-  const unsub = useEditor.subscribe((s, prev) => {
-    if (s.playing && !prev.playing) {
-      // pressing play on the last frame restarts the loop
-      if (s.project) {
-        const r = loopRange(s);
-        if (s.frame >= r[1] - 1) setState({ frame: r[0] });
-      }
-      lastSet = -1;
-      if (!raf) raf = requestAnimationFrame(tick);
+  const startLoop = (s: EditorState) => {
+    lastSet = -1;
+    if (!raf) raf = requestAnimationFrame(tick);
+    // pressing play on the last frame restarts the loop
+    if (s.project) {
+      const r = loopRange(s);
+      if (s.frame >= r[1] - 1) setState({ frame: r[0] });
     }
-    if (s.playing && (s.loopBeat !== prev.loopBeat || s.project !== prev.project)) lastSet = -1;
+  };
+
+  const unsub = useEditor.subscribe((s, prev) => {
+    if (!s.playing || !s.project) {
+      if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+      return;
+    }
+    if (!prev.playing || !raf) {
+      startLoop(s);
+      return;
+    }
+    if (s.loopBeat !== prev.loopBeat || s.project !== prev.project) lastSet = -1;
   });
+
+  // Resume immediately if playback was already active when the clock (re)mounted (e.g. StrictMode / HMR).
+  const initial = getState();
+  if (initial.playing && initial.project) startLoop(initial);
 
   return () => {
     unsub();
-    cancelAnimationFrame(raf);
+    if (raf) cancelAnimationFrame(raf);
   };
 }

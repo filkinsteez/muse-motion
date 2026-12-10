@@ -19,24 +19,32 @@ import {
 import type { Key } from '@react-types/shared';
 import {
   ArrowDownToLineIcon,
+  ArrowLeftRightIcon,
   ArrowRightIcon,
   CrosshairIcon,
   LayoutGridIcon,
   MessageSquareTextIcon,
   PlusIcon,
   RotateCcwIcon,
-  ShuffleIcon,
   XIcon,
 } from 'lucide-react';
 import { useState } from 'react';
 import { resolvePunchInForFormat } from '../../compositions/device/motion';
-import { DEFAULT_FINISH, DEFAULT_TURN, FINISH_PRESETS, resolveTurn } from '../../compositions/device3d/specs';
+import {
+  DEFAULT_FINISH,
+  DEFAULT_TURN,
+  FINISH_PRESETS,
+  finishSwatchHex,
+  resolveTurn,
+  STUDIO_FINISH_ORDER,
+} from '../../compositions/device3d/specs';
 import { DEFAULT_SPACE, SPACE_IDS, SPACES } from '../../compositions/space/spaces';
-import { MOTION as MUSE_CHAT_MOTION } from '../../compositions/thread/museChat/tokens';
 import { getPhoneRest } from '../../engine/defaults';
 import { getFormat } from '../../engine/formats';
 import type {
   Asset,
+  DeviceOverlay,
+  Easing,
   FormatId,
   Phone3DFinish,
   Phone3DTurn,
@@ -50,16 +58,25 @@ import type {
   ScreenState,
   WebGL3DDevice,
 } from '../../engine/schema';
-import { currentResolvedBeat, select, update } from '../../editor/actions';
+import { activeDeviceOverlays } from '../../engine/timeline';
+import { currentResolvedBeat, seek, select, setPlaying, update, useTimeline } from '../../editor/actions';
 import { editBeat } from '../../editor/inspector/common';
 import { MediaSlot } from '../../editor/inspector/MediaSlot';
 import { isModelAsset, remapScreenStrings, sortScreenStates } from '../../editor/model/edit';
 import { assetName } from '../../editor/panels/AssetsPanel';
 import { getState, toast, useEditor, useProject } from '../../editor/store';
+import {
+  addPoseAtPlayhead,
+  editDeviceOverlay,
+  isSwapPose,
+  swapFocusAtPlayhead,
+} from '../../editor/timeline/deviceOverlayOps';
 import { normalizeHex } from '../../editor/ui/fields';
 import { DialGroup, DialScrub, DialSecondsScrub, InlineSecondsField } from '../components/DialScrub';
-import { ensureTurnPreviewFrame } from './EntranceInspectorS2';
+import { EASING_OPTIONS, ensureTurnPreviewFrame } from './EntranceInspectorS2';
 import { ensurePunchInTiltPreviewFrame } from './PunchInInspectorS2';
+import { hasActiveBeatTransition, TransitionControlsS2, useTransitionSectionFocus } from './TransitionControlsS2';
+import { TypingControlsS2 } from './TypingControlsS2';
 
 const SPACE_OPTIONS = [...SPACE_IDS]
   .sort((a, b) => Number(SPACES[b].approved) - Number(SPACES[a].approved))
@@ -73,45 +90,71 @@ const DIRECTIONS: { value: PhoneMove['direction']; label: string }[] = [
   { value: 'none', label: 'None' },
 ];
 
-const FINISHES: { id: Phone3DFinish; label: string; hex: string }[] = [
-  { id: 'natural-titanium', label: 'Natural Titanium', hex: `#${FINISH_PRESETS['natural-titanium'].metalColor.toString(16).padStart(6, '0')}` },
-  { id: 'silver', label: 'Silver', hex: `#${FINISH_PRESETS.silver.metalColor.toString(16).padStart(6, '0')}` },
-  { id: 'black-titanium', label: 'Black Titanium', hex: `#${FINISH_PRESETS['black-titanium'].metalColor.toString(16).padStart(6, '0')}` },
-  { id: 'desert-titanium', label: 'Desert Titanium', hex: `#${FINISH_PRESETS['desert-titanium'].metalColor.toString(16).padStart(6, '0')}` },
-];
+const FINISHES: { id: Phone3DFinish; label: string; hex: string }[] = STUDIO_FINISH_ORDER.map((id) => ({
+  id,
+  label: FINISH_PRESETS[id].label,
+  hex: finishSwatchHex(id),
+}));
 
 const ZOOM_FRAMES = 18;
 
 type Edit = (fn: (b: PhoneBeat) => void, key?: string) => void;
 
-function phoneBeat(d: Project, id: string): PhoneBeat | undefined {
+function phoneTarget(d: Project, id: string): PhoneBeat | DeviceOverlay | undefined {
   const b = d.beats.find((x) => x.id === id);
-  return b?.type === 'phone' ? b : undefined;
+  if (b?.type === 'phone') return b;
+  return d.deviceOverlays?.find((x) => x.id === id);
 }
 
-export function PhoneClipS2({ beat, onEditScript }: { beat: PhoneBeat; onEditScript: () => void }) {
+export function PhoneClipS2({
+  beat,
+  overlay,
+  onEditScript,
+}: {
+  beat: PhoneBeat;
+  overlay?: DeviceOverlay;
+  onEditScript: () => void;
+}) {
   const project = useProject();
   const formatId = useEditor((s) => s.format);
   const fps = project.fps;
-  const edit: Edit = (fn, key) => editBeat<PhoneBeat>(beat.id, fn, key);
+  const edit: Edit = (fn, key) => {
+    if (overlay) {
+      editDeviceOverlay(overlay.id, (o) => fn(o as unknown as PhoneBeat), key);
+    } else {
+      editBeat<PhoneBeat>(beat.id, fn, key);
+    }
+  };
 
-  // Screen, Transform, Device open by default; Motion and Background & Timing collapsed.
-  const [expandedKeys, setExpandedKeys] = useState<Set<Key>>(() => new Set(['screen', 'transform', 'device']));
+  // Screen, Transform, Device open by default (plus Timing & Motion on DeviceOverlay, or Transitions if active on PhoneBeat).
+  const [expandedKeys, setExpandedKeys] = useState<Set<Key>>(() => {
+    if (overlay) return new Set<Key>(['timing', 'screen', 'transform', 'device', 'motion']);
+    const keys: Key[] = ['screen', 'transform', 'device'];
+    if (hasActiveBeatTransition(beat)) keys.push('transitions');
+    return new Set(keys);
+  });
+  useTransitionSectionFocus(beat.id, setExpandedKeys);
 
   const addScreen = (kind: 'image' | 'thread' | 'space') => {
     const s = getState();
-    const rb = currentResolvedBeat(project, s.frame);
-    const here = rb?.beat.id === beat.id ? s.frame - rb.start : -1;
+    let here = -1;
+    if (overlay) {
+      const inside = s.frame >= overlay.startFrame && s.frame < overlay.startFrame + overlay.durationFrames;
+      here = inside ? s.frame - overlay.startFrame : -1;
+    } else {
+      const rb = currentResolvedBeat(project, s.frame);
+      here = rb?.beat.id === beat.id ? s.frame - rb.start : -1;
+    }
     const lastAt = beat.screen.length ? Math.max(...beat.screen.map((x) => x.atFrame)) : -1;
-    const at = beat.screen.length === 0 ? 0 : here > lastAt ? here : Math.min(beat.durationFrames - 1, lastAt + fps);
+    const at = beat.screen.length === 0 ? 0 : here > lastAt ? here : Math.min(Math.max(0, beat.durationFrames - 1), lastAt + fps);
     const state: ScreenState =
       kind === 'thread'
         ? { kind: 'thread', atFrame: at, conversation: project.conversations[0]?.id ?? '', template: 'museChat' }
         : kind === 'space'
-          ? { kind: 'space', atFrame: at, template: 'sharedSpace', space: 'family-hub', animate: true }
+          ? { kind: 'space', atFrame: at, template: 'sharedSpace', space: 'muse-network', animate: true }
           : { kind: 'image', atFrame: at, asset: '', fit: 'cover' };
     update((d) => {
-      phoneBeat(d, beat.id)?.screen.push(state);
+      phoneTarget(d, beat.id)?.screen.push(state);
       sortScreenStates(d, beat.id);
     });
   };
@@ -125,6 +168,18 @@ export function PhoneClipS2({ beat, onEditScript }: { beat: PhoneBeat; onEditScr
       onExpandedChange={setExpandedKeys}
       UNSAFE_className="s2-accordion"
     >
+      {/* 0. Overlay Timing (Device track clip only) */}
+      {overlay && (
+        <AccordionItem id="timing" UNSAFE_className="s2-accordion-item" data-testid="section-overlay-timing">
+          <AccordionItemHeader>
+            <AccordionItemTitle>Timing</AccordionItemTitle>
+          </AccordionItemHeader>
+          <AccordionItemPanel>
+            <DeviceOverlayTimingS2 overlay={overlay} beat={beat} edit={edit} />
+          </AccordionItemPanel>
+        </AccordionItem>
+      )}
+
       {/* 1. Screen */}
       <AccordionItem id="screen" UNSAFE_className="s2-accordion-item">
         <AccordionItemHeader>
@@ -134,7 +189,7 @@ export function PhoneClipS2({ beat, onEditScript }: { beat: PhoneBeat; onEditScr
           <div className="s2-section-body" data-testid="screens">
             <div className="s2-screen-list">
               {beat.screen.map((state, i) => (
-                <ScreenRowS2 key={i} beat={beat} state={state} index={i} onEditScript={onEditScript} />
+                <ScreenRowS2 key={i} beat={beat} overlay={overlay} state={state} index={i} onEditScript={onEditScript} />
               ))}
             </div>
             <div>
@@ -164,10 +219,10 @@ export function PhoneClipS2({ beat, onEditScript }: { beat: PhoneBeat; onEditScr
       {/* 2. Transform (DialKit) */}
       <AccordionItem id="transform" UNSAFE_className="s2-accordion-item">
         <AccordionItemHeader>
-          <AccordionItemTitle>Transform</AccordionItemTitle>
+          <AccordionItemTitle>{overlay ? 'Layout' : 'Transform'}</AccordionItemTitle>
         </AccordionItemHeader>
         <AccordionItemPanel>
-          <PhoneTransformS2 beat={beat} edit={edit} formatId={formatId} />
+          <PhoneTransformS2 beat={beat} overlay={overlay} edit={edit} formatId={formatId} />
         </AccordionItemPanel>
       </AccordionItem>
 
@@ -181,26 +236,175 @@ export function PhoneClipS2({ beat, onEditScript }: { beat: PhoneBeat; onEditScr
         </AccordionItemPanel>
       </AccordionItem>
 
-      {/* 4. Motion (collapsed by default) */}
+      {/* 4. Motion */}
       <AccordionItem id="motion" UNSAFE_className="s2-accordion-item" data-testid="section-motion">
         <AccordionItemHeader>
           <AccordionItemTitle>Motion</AccordionItemTitle>
         </AccordionItemHeader>
         <AccordionItemPanel>
-          <PhoneMotionS2 beat={beat} edit={edit} />
+          <PhoneMotionS2 beat={beat} overlay={overlay} edit={edit} />
         </AccordionItemPanel>
       </AccordionItem>
 
-      {/* 5. Background & Timing (collapsed by default) */}
-      <AccordionItem id="background" UNSAFE_className="s2-accordion-item" data-testid="section-background">
-        <AccordionItemHeader>
-          <AccordionItemTitle>Background &amp; Timing</AccordionItemTitle>
-        </AccordionItemHeader>
-        <AccordionItemPanel>
-          <PhoneBackgroundTimingS2 beat={beat} edit={edit} />
-        </AccordionItemPanel>
-      </AccordionItem>
+      {/* 5. Transitions (PhoneBeat only) */}
+      {!overlay && <TransitionControlsS2 beat={beat} />}
+
+      {/* 6. Background & Timing (PhoneBeat only) */}
+      {!overlay && (
+        <AccordionItem id="background" UNSAFE_className="s2-accordion-item" data-testid="section-background">
+          <AccordionItemHeader>
+            <AccordionItemTitle>Background &amp; Timing</AccordionItemTitle>
+          </AccordionItemHeader>
+          <AccordionItemPanel>
+            <PhoneBackgroundTimingS2 beat={beat} edit={edit} />
+          </AccordionItemPanel>
+        </AccordionItem>
+      )}
     </Accordion>
+  );
+}
+
+// ---------- Device Overlay Timing ----------
+
+function DeviceOverlayTimingS2({
+  overlay,
+  beat,
+  edit,
+}: {
+  overlay: DeviceOverlay;
+  beat: PhoneBeat;
+  edit: Edit;
+}) {
+  const project = useProject();
+  const timeline = useTimeline();
+  const fps = project.fps;
+  const settle = overlay.entrance.direction === 'none' ? 0 : overlay.entrance.startFrame + overlay.entrance.durationFrames;
+  const maxStart = Math.max(timeline.durationFrames, overlay.startFrame + fps * 4);
+  const maxDur = Math.max(overlay.durationFrames, fps * 15);
+  const spaces = beat.screen
+    .map((s, i) => ({ s, i }))
+    .filter((x): x is { s: Extract<ScreenState, { kind: 'space' }>; i: number } => x.s.kind === 'space');
+
+  const setStartFrame = (nextStart: number) => {
+    const clamped = Math.max(0, Math.round(nextStart));
+    editDeviceOverlay(
+      overlay.id,
+      (o) => {
+        o.startFrame = clamped;
+      },
+      'startFrame',
+    );
+    const curFrame = getState().frame;
+    if (curFrame < clamped || curFrame >= clamped + overlay.durationFrames) {
+      setPlaying(false);
+      seek(clamped + Math.min(settle, Math.max(0, overlay.durationFrames - 1)));
+    }
+  };
+
+  return (
+    <div className="s2-section-body" data-testid="device-overlay-timing">
+      <div className="s2-subhead">
+        <span className="s2-subhead-label s2-tabular">
+          f{overlay.startFrame}–f{overlay.startFrame + overlay.durationFrames}
+        </span>
+        <ActionButton
+          isQuiet
+          size="XS"
+          onPress={() => setStartFrame(getState().frame)}
+          data-testid="overlay-start-at-playhead"
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+            <ArrowDownToLineIcon size={11} /> Playhead
+          </span>
+        </ActionButton>
+      </div>
+
+      <DialGroup testId="device-overlay-timing-dials">
+        <DialScrub
+          label="Start"
+          value={overlay.startFrame}
+          min={0}
+          max={maxStart}
+          step={1}
+          unit="f"
+          testId="dial-overlay-start"
+          onChange={setStartFrame}
+        />
+        <DialSecondsScrub
+          label="Duration"
+          frames={overlay.durationFrames}
+          fps={fps}
+          minFrames={1}
+          maxFrames={maxDur}
+          testId="dial-overlay-duration"
+          onChange={(v) =>
+            editDeviceOverlay(
+              overlay.id,
+              (o) => {
+                o.durationFrames = Math.max(1, v);
+              },
+              'duration',
+            )
+          }
+        />
+      </DialGroup>
+
+      <div className="s2-subsection">
+        <div className="s2-subhead">
+          <span className="s2-subhead-label">Screen clock</span>
+          {beat.screenStartFrame !== settle && (
+            <ActionButton isQuiet size="XS" onPress={() => edit((b) => (b.screenStartFrame = settle))}>
+              When it lands
+            </ActionButton>
+          )}
+        </div>
+        <DialGroup>
+          <DialSecondsScrub
+            label="Screen starts"
+            frames={beat.screenStartFrame}
+            fps={fps}
+            maxFrames={beat.durationFrames}
+            testId="dial-overlay-screen-start"
+            onChange={(v) => edit((b) => (b.screenStartFrame = v), 'screenStart')}
+          />
+        </DialGroup>
+      </div>
+
+      <div className="s2-row">
+        <span className="s2-row-label">Contact shadow</span>
+        <Switch
+          size="S"
+          aria-label="Contact shadow"
+          isSelected={!!beat.contactShadow}
+          onChange={(v) => edit((b) => (b.contactShadow = v))}
+        />
+      </div>
+
+      {spaces.length > 0 && (
+        <div className="s2-subsection">
+          {spaces.map(({ s, i }) => (
+            <div key={i} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <DialGroup>
+                <DialSecondsScrub
+                  label="Build starts"
+                  frames={s.buildStart ?? 0}
+                  fps={fps}
+                  maxFrames={beat.durationFrames}
+                  onChange={(v) =>
+                    edit((b) => {
+                      const st = b.screen[i];
+                      if (st?.kind !== 'space') return;
+                      if (v) st.buildStart = v;
+                      else delete st.buildStart;
+                    }, `space-build-start:${i}`)
+                  }
+                />
+              </DialGroup>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -208,11 +412,13 @@ export function PhoneClipS2({ beat, onEditScript }: { beat: PhoneBeat; onEditScr
 
 function ScreenRowS2({
   beat,
+  overlay,
   state,
   index,
   onEditScript,
 }: {
   beat: PhoneBeat;
+  overlay?: DeviceOverlay;
   state: ScreenState;
   index: number;
   onEditScript: () => void;
@@ -221,7 +427,7 @@ function ScreenRowS2({
 
   const remove = () =>
     update((d) => {
-      const b = phoneBeat(d, beat.id);
+      const b = phoneTarget(d, beat.id);
       if (!b) return;
       b.screen.splice(index, 1);
       remapScreenStrings(d, beat.id, (i) => (i === index ? null : i > index ? i - 1 : i));
@@ -230,7 +436,7 @@ function ScreenRowS2({
   const setAt = (atFrame: number) =>
     update(
       (d) => {
-        const s = phoneBeat(d, beat.id)?.screen[index];
+        const s = phoneTarget(d, beat.id)?.screen[index];
         if (s) s.atFrame = atFrame;
         sortScreenStates(d, beat.id);
       },
@@ -239,7 +445,7 @@ function ScreenRowS2({
 
   const assign = (asset: Asset) =>
     update((d) => {
-      const b = phoneBeat(d, beat.id);
+      const b = phoneTarget(d, beat.id);
       const s = b?.screen[index];
       if (!b || !s) return;
       b.screen[index] =
@@ -254,20 +460,6 @@ function ScreenRowS2({
     const conv = project.conversations.find((c) => c.id === state.conversation);
     const label = conv?.title || conv?.id || 'Unlinked thread';
     const isMuseChat = state.template === 'museChat';
-    const typeSec = Number((state.typeSeconds ?? MUSE_CHAT_MOTION.typeSeconds).toFixed(2));
-    const pauseSec = Number((state.sendPauseSeconds ?? MUSE_CHAT_MOTION.sendPauseSeconds).toFixed(2));
-
-    const setThreadField = (
-      fn: (s: Extract<ScreenState, { kind: 'thread' }>) => void,
-      key?: string,
-    ) =>
-      update(
-        (d) => {
-          const s = phoneBeat(d, beat.id)?.screen[index];
-          if (s?.kind === 'thread') fn(s);
-        },
-        { key: key ? `thread:${beat.id}:${index}:${key}` : undefined },
-      );
 
     return (
       <div className="s2-screen-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }} data-testid={`screen-${index}`}>
@@ -275,10 +467,34 @@ function ScreenRowS2({
           <div className="s2-screen-thumb">
             <MessageSquareTextIcon size={15} />
           </div>
-          <div className="s2-screen-info">
-            <span className="s2-screen-kicker">Chat thread</span>
-            <span className="s2-screen-title">{label}</span>
-          </div>
+          {overlay && project.conversations.length > 0 ? (
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <Picker
+                aria-label="Thread conversation"
+                size="S"
+                selectedKey={state.conversation || project.conversations[0]?.id}
+                onSelectionChange={(k) => {
+                  if (k === null) return;
+                  update((d) => {
+                    const s = phoneTarget(d, beat.id)?.screen[index];
+                    if (s?.kind === 'thread') s.conversation = String(k);
+                  });
+                }}
+                UNSAFE_style={{ width: '100%' }}
+              >
+                {project.conversations.map((c) => (
+                  <PickerItem key={c.id} id={c.id}>
+                    {c.title || c.id}
+                  </PickerItem>
+                ))}
+              </Picker>
+            </div>
+          ) : (
+            <div className="s2-screen-info">
+              <span className="s2-screen-kicker">Chat thread</span>
+              <span className="s2-screen-title">{label}</span>
+            </div>
+          )}
           {showCutTime && (
             <InlineSecondsField
               ariaLabel="Cut in at"
@@ -302,50 +518,19 @@ function ScreenRowS2({
         </div>
 
         {isMuseChat && (
-          <DialGroup testId={`thread-typing-dials-${index}`}>
-            <DialScrub
-              label="Typing"
-              value={typeSec}
-              min={0}
-              max={5}
-              step={0.05}
-              unit="s"
-              testId={`dial-thread-typing-${index}`}
-              onChange={(v) => setThreadField((s) => (s.typeSeconds = Math.round(v * 100) / 100), 'typeSeconds')}
-            />
-            <div className="s2-dial-with-action">
-              <DialScrub
-                label="Variation"
-                value={Math.round((state.typeVariation ?? 0.55) * 100)}
-                min={0}
-                max={100}
-                step={5}
-                unit="%"
-                testId={`dial-thread-variation-${index}`}
-                onChange={(pct) => setThreadField((s) => (s.typeVariation = Math.max(0, Math.min(1, Math.round(pct) / 100))), 'typeVariation')}
-              />
-              <button
-                type="button"
-                className="s2-dial-action-btn"
-                aria-label="Shuffle typing rhythm"
-                title="Try another typing rhythm"
-                data-testid={`shuffle-thread-typing-${index}`}
-                onClick={() => setThreadField((s) => (s.typeSeed = (s.typeSeed ?? 0) + 1), 'typeSeed')}
-              >
-                <ShuffleIcon size={12} />
-              </button>
-            </div>
-            <DialScrub
-              label="Send pause"
-              value={pauseSec}
-              min={0}
-              max={2}
-              step={0.05}
-              unit="s"
-              testId={`dial-thread-pause-${index}`}
-              onChange={(v) => setThreadField((s) => (s.sendPauseSeconds = Math.round(v * 100) / 100), 'sendPauseSeconds')}
-            />
-          </DialGroup>
+          <TypingControlsS2
+            beat={beat}
+            screenIndex={index}
+            state={state}
+            grouped
+            testIds={{
+              group: `thread-typing-dials-${index}`,
+              typing: `dial-thread-typing-${index}`,
+              variation: `dial-thread-variation-${index}`,
+              shuffle: `shuffle-thread-typing-${index}`,
+              pause: `dial-thread-pause-${index}`,
+            }}
+          />
         )}
       </div>
     );
@@ -366,7 +551,7 @@ function ScreenRowS2({
               onSelectionChange={(k) => {
                 if (k === null) return;
                 update((d) => {
-                  const s = phoneBeat(d, beat.id)?.screen[index];
+                  const s = phoneTarget(d, beat.id)?.screen[index];
                   if (s?.kind === 'space') s.space = String(k) as typeof s.space;
                 });
               }}
@@ -403,7 +588,7 @@ function ScreenRowS2({
             isSelected={state.animate !== false}
             onChange={(animate) =>
               update((d) => {
-                const s = phoneBeat(d, beat.id)?.screen[index];
+                const s = phoneTarget(d, beat.id)?.screen[index];
                 if (s?.kind === 'space') s.animate = animate;
               })
             }
@@ -447,7 +632,17 @@ function ScreenRowS2({
 
 // ---------- Transform (DialKit) ----------
 
-function PhoneTransformS2({ beat, edit, formatId }: { beat: PhoneBeat; edit: Edit; formatId: FormatId }) {
+function PhoneTransformS2({
+  beat,
+  overlay,
+  edit,
+  formatId,
+}: {
+  beat: PhoneBeat;
+  overlay?: DeviceOverlay;
+  edit: Edit;
+  formatId: FormatId;
+}) {
   const format = getFormat(formatId);
   const rest = getPhoneRest(beat, format);
   const base = getPhoneRest({ ...beat, layout: {} }, format).height;
@@ -505,22 +700,35 @@ function PhoneTransformS2({ beat, edit, formatId }: { beat: PhoneBeat; edit: Edi
           label="Y"
           value={Math.round(rest.cy)}
           min={0}
-          max={format.height}
+          max={overlay ? Math.round(format.height * 1.5) : format.height}
           step={1}
           unit="px"
           testId="dial-phone-y"
           onChange={(cy) => set({ cy: Math.round(cy) }, 'y')}
         />
-        <DialScrub
-          label="Scale"
-          value={scalePct}
-          min={30}
-          max={300}
-          step={1}
-          unit="%"
-          testId="dial-phone-scale"
-          onChange={(pct) => set({ height: Math.round((base * pct) / 100) }, 'scale')}
-        />
+        {overlay ? (
+          <DialScrub
+            label="Height"
+            value={Math.round(rest.height)}
+            min={300}
+            max={2400}
+            step={1}
+            unit="px"
+            testId="dial-phone-height"
+            onChange={(height) => set({ height: Math.max(100, Math.round(height)) }, 'height')}
+          />
+        ) : (
+          <DialScrub
+            label="Scale"
+            value={scalePct}
+            min={30}
+            max={300}
+            step={1}
+            unit="%"
+            testId="dial-phone-scale"
+            onChange={(pct) => set({ height: Math.round((base * pct) / 100) }, 'scale')}
+          />
+        )}
       </DialGroup>
     </div>
   );
@@ -571,15 +779,26 @@ function PhoneDeviceS2({ beat, edit }: { beat: PhoneBeat; edit: Edit }) {
       </div>
 
       {activeFinish && (
-        <div className="s2-row">
-          <span className="s2-row-label">Finish</span>
-          <div className="s2-finish-row">
+        <div className="s2-subsection" data-testid="phone-finish-section">
+          <div className="s2-subhead">
+            <span className="s2-subhead-label">Finish</span>
+            <span className="s2-finish-name" data-testid="phone-finish-label" style={{ maxWidth: 168, textAlign: 'right' }}>
+              {activeFinish.label}
+            </span>
+          </div>
+          <div style={{ height: 54, display: 'flex', alignItems: 'center' }}>
             <ColorSwatchPicker
               aria-label="Phone finish"
               size="S"
               rounding="full"
               density="compact"
               value={activeFinish.hex}
+              UNSAFE_style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(5, 24px)',
+                gap: 6,
+                width: 144,
+              }}
               onChange={(color) => {
                 const hex = color.toString('hex').toLowerCase();
                 const match = FINISHES.find((f) => f.hex.toLowerCase() === hex);
@@ -593,7 +812,37 @@ function PhoneDeviceS2({ beat, edit }: { beat: PhoneBeat; edit: Edit }) {
                 <ColorSwatch key={f.id} color={f.hex} aria-label={f.label} />
               ))}
             </ColorSwatchPicker>
-            <span className="s2-finish-name">{activeFinish.label.replace(' Titanium', '')}</span>
+          </div>
+        </div>
+      )}
+
+      {project.participants.length > 0 && (
+        <div className="s2-row">
+          <span className="s2-row-label">Owner</span>
+          <div className="s2-row-control-full" style={{ maxWidth: 215 }}>
+            <Picker
+              aria-label="Phone owner"
+              size="S"
+              selectedKey={beat.owner ?? '__auto__'}
+              data-testid="phone-owner-picker"
+              onSelectionChange={(k) => {
+                if (k === null) return;
+                const v = String(k);
+                edit((b) => {
+                  if (v === '__auto__') delete b.owner;
+                  else b.owner = v;
+                }, 'owner');
+              }}
+              UNSAFE_style={{ width: '100%' }}
+            >
+              <PickerItem id="__auto__">Auto</PickerItem>
+              {project.participants.map((p) => (
+                <PickerItem key={p.id} id={p.id}>
+                  {p.displayName}
+                  {p.ownerLabel ? ` (${p.ownerLabel})` : ''}
+                </PickerItem>
+              ))}
+            </Picker>
           </div>
         </div>
       )}
@@ -603,9 +852,13 @@ function PhoneDeviceS2({ beat, edit }: { beat: PhoneBeat; edit: Edit }) {
 
 // ---------- Motion (Entrance, Punch in, 3D Turn, Exit) ----------
 
-function PhoneMotionS2({ beat, edit }: { beat: PhoneBeat; edit: Edit }) {
-  const fps = useProject().fps;
+function PhoneMotionS2({ beat, overlay, edit }: { beat: PhoneBeat; overlay?: DeviceOverlay; edit: Edit }) {
+  const project = useProject();
+  const fps = project.fps;
   const formatId = useEditor((s) => s.format);
+  const frame = useEditor((s) => s.frame);
+  const overlappingAtPlayhead = overlay ? activeDeviceOverlays(project, frame).length >= 2 : false;
+  const poses = beat.poses ?? [];
   const punchIn = beat.punchIn;
   const punchMode: PhonePunchInMode = punchIn ? (punchIn.mode ?? (punchIn.durationFrames === 0 ? 'cut' : 'zoom')) : 'cut';
   const punchFraming = punchIn ? resolvePunchInForFormat(punchIn, formatId) : null;
@@ -617,7 +870,7 @@ function PhoneMotionS2({ beat, edit }: { beat: PhoneBeat; edit: Edit }) {
 
   const setPunchFormat = (patch: Partial<PhonePunchInFraming>, key: string) => {
     if (patch.yawDeg !== undefined || patch.pitchDeg !== undefined || patch.rollDeg !== undefined) {
-      ensurePunchInTiltPreviewFrame(beat);
+      ensurePunchInTiltPreviewFrame(beat, overlay?.startFrame);
     }
     edit((b) => {
       if (!b.punchIn) return;
@@ -645,12 +898,19 @@ function PhoneMotionS2({ beat, edit }: { beat: PhoneBeat; edit: Edit }) {
 
   const setPunchToPlayhead = () => {
     const s = getState();
-    const rb = s.project ? currentResolvedBeat(s.project, s.frame) : undefined;
-    if (!punchIn || rb?.beat.id !== beat.id) {
-      toast('Move the playhead into this beat first');
+    let clipStart: number | undefined;
+    if (overlay) {
+      const inside = s.frame >= overlay.startFrame && s.frame < overlay.startFrame + overlay.durationFrames;
+      clipStart = inside ? overlay.startFrame : undefined;
+    } else {
+      const rb = s.project ? currentResolvedBeat(s.project, s.frame) : undefined;
+      clipStart = rb?.beat.id === beat.id ? rb.start : undefined;
+    }
+    if (!punchIn || clipStart === undefined) {
+      toast(overlay ? 'Move the playhead into this device overlay first' : 'Move the playhead into this beat first');
       return;
     }
-    const at = Math.max(0, Math.min(beat.durationFrames - 1, s.frame - rb.start));
+    const at = Math.max(0, Math.min(beat.durationFrames - 1, s.frame - clipStart));
     const patch: Partial<PhonePunchIn> = { startFrame: at };
     if (punchMode === 'zoom') patch.durationFrames = Math.max(1, Math.min(punchIn.durationFrames, beat.durationFrames - at));
     setPunch(patch, 'start');
@@ -682,24 +942,50 @@ function PhoneMotionS2({ beat, edit }: { beat: PhoneBeat; edit: Edit }) {
           ))}
         </SegmentedControl>
         {beat.entrance.direction !== 'none' && (
-          <DialGroup>
-            <div className="s2-dial-grid-2">
-              <DialSecondsScrub
-                label="Start"
-                frames={beat.entrance.startFrame}
-                fps={fps}
-                maxFrames={beat.durationFrames}
-                onChange={(startFrame) => edit((b) => (b.entrance = { ...b.entrance, startFrame }), 'entrance-start')}
-              />
-              <DialSecondsScrub
-                label="Duration"
-                frames={beat.entrance.durationFrames}
-                fps={fps}
-                maxFrames={beat.durationFrames}
-                onChange={(durationFrames) => edit((b) => (b.entrance = { ...b.entrance, durationFrames }), 'entrance-dur')}
-              />
+          <>
+            <DialGroup>
+              <div className="s2-dial-grid-2">
+                <DialSecondsScrub
+                  label="Start"
+                  frames={beat.entrance.startFrame}
+                  fps={fps}
+                  maxFrames={beat.durationFrames}
+                  onChange={(startFrame) => edit((b) => (b.entrance = { ...b.entrance, startFrame }), 'entrance-start')}
+                />
+                <DialSecondsScrub
+                  label="Duration"
+                  frames={beat.entrance.durationFrames}
+                  fps={fps}
+                  maxFrames={beat.durationFrames}
+                  onChange={(durationFrames) => edit((b) => (b.entrance = { ...b.entrance, durationFrames }), 'entrance-dur')}
+                />
+              </div>
+            </DialGroup>
+            <div className="s2-row">
+              <span className="s2-row-label">Easing</span>
+              <div className="s2-row-control-full" style={{ maxWidth: 185 }}>
+                <Picker
+                  aria-label="Entrance easing"
+                  size="S"
+                  selectedKey={beat.entrance.easing}
+                  onSelectionChange={(k) => {
+                    if (k === null) return;
+                    edit((b) => {
+                      b.entrance = { ...b.entrance, easing: String(k) as Easing };
+                    }, 'entrance-easing');
+                  }}
+                  UNSAFE_style={{ width: '100%' }}
+                  data-testid="entrance-easing"
+                >
+                  {EASING_OPTIONS.map((opt) => (
+                    <PickerItem key={opt.value} id={opt.value}>
+                      {opt.label}
+                    </PickerItem>
+                  ))}
+                </Picker>
+              </div>
             </div>
-          </DialGroup>
+          </>
         )}
       </div>
 
@@ -858,9 +1144,103 @@ function PhoneMotionS2({ beat, edit }: { beat: PhoneBeat; edit: Edit }) {
         )}
       </div>
 
+      {/* 3D Keyframe Poses & Dual-Phone Focus Swap */}
+      {(overlay || poses.length > 0) && (
+        <div className="s2-subsection" data-testid="poses-section">
+          <div className="s2-subhead">
+            <span className="s2-subhead-label">Poses</span>
+            <div className="s2-subhead-actions">
+              {overlay && overlappingAtPlayhead && (
+                <ActionButton
+                  isQuiet
+                  size="XS"
+                  data-testid="swap-focus-here"
+                  onPress={() => swapFocusAtPlayhead(overlay.id)}
+                >
+                  <span className="s2-btn-inner" style={{ gap: 3 }}>
+                    <ArrowLeftRightIcon size={11} /> Swap focus here
+                  </span>
+                </ActionButton>
+              )}
+              {overlay && (
+                <ActionButton
+                  isQuiet
+                  size="XS"
+                  data-testid="add-pose-btn"
+                  onPress={() => addPoseAtPlayhead(overlay.id)}
+                >
+                  <span className="s2-btn-inner" style={{ gap: 3 }}>
+                    <PlusIcon size={11} /> Pose
+                  </span>
+                </ActionButton>
+              )}
+            </div>
+          </div>
+          {poses.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              {poses.map((pose) => {
+                const swap = isSwapPose(pose);
+                const startSec = (pose.startFrame / fps).toFixed(1);
+                const durSec = (pose.durationFrames / fps).toFixed(1);
+                const depthLabel = pose.depth !== undefined ? `z ${pose.depth.toFixed(1)}` : null;
+                const opacityLabel = pose.opacity !== undefined ? `${Math.round(pose.opacity * 100)}%` : null;
+                return (
+                  <button
+                    key={pose.id}
+                    type="button"
+                    data-testid={`pose-row-${pose.id}`}
+                    onClick={() => {
+                      select(
+                        overlay
+                          ? { deviceOverlayId: overlay.id, poseId: pose.id, lineId: undefined, punchIn: undefined, entrance: undefined }
+                          : { beatId: beat.id, poseId: pose.id, lineId: undefined, punchIn: undefined, entrance: undefined },
+                      );
+                      if (overlay) {
+                        setPlaying(false);
+                        seek(
+                          overlay.startFrame +
+                            Math.min(
+                              Math.max(0, overlay.durationFrames - 1),
+                              pose.startFrame + Math.round(pose.durationFrames * 0.5),
+                            ),
+                        );
+                      }
+                    }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      padding: '4px 8px',
+                      borderRadius: 6,
+                      border: '1px solid rgba(255,255,255,0.08)',
+                      background: 'rgba(255,255,255,0.035)',
+                      color: '#e4e4e7',
+                      fontSize: 11,
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                    }}
+                  >
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                      <span className={`s2-pill ${swap ? 's2-pill-accent' : ''}`}>{swap ? 'Swap' : 'Pose'}</span>
+                      <span className="s2-tabular" style={{ color: '#a1a1aa' }}>
+                        {startSec}s · {durSec}s
+                      </span>
+                    </span>
+                    <span className="s2-tabular" style={{ color: '#71717a', fontSize: 10.5 }}>
+                      {[depthLabel, opacityLabel].filter(Boolean).join(' · ') || 'Edit'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* 3D Turn */}
       {beat.device.kind === 'webgl3d' && (
-        <Phone3DTurnS2 beat={beat} device={beat.device} hasEntrance={beat.entrance.direction !== 'none'} edit={edit} />
+        <Phone3DTurnS2 beat={beat} overlay={overlay} device={beat.device} hasEntrance={beat.entrance.direction !== 'none'} edit={edit} />
       )}
 
       {/* Muse chat keyboard toggle */}
@@ -956,13 +1336,25 @@ function PhoneMotionS2({ beat, edit }: { beat: PhoneBeat; edit: Edit }) {
 
 // ---------- 3D Turn (DialKit) ----------
 
-function Phone3DTurnS2({ beat, device, hasEntrance, edit }: { beat: PhoneBeat; device: WebGL3DDevice; hasEntrance: boolean; edit: Edit }) {
+function Phone3DTurnS2({
+  beat,
+  overlay,
+  device,
+  hasEntrance,
+  edit,
+}: {
+  beat: PhoneBeat;
+  overlay?: DeviceOverlay;
+  device: WebGL3DDevice;
+  hasEntrance: boolean;
+  edit: Edit;
+}) {
   const project = useProject();
   const models = project.assets.filter((a) => a.kind === 'device' && isModelAsset(a));
   const turn = resolveTurn(device.turn);
 
   const setTurn = (key: keyof Phone3DTurn, value: number) => {
-    ensureTurnPreviewFrame(beat, key);
+    ensureTurnPreviewFrame(beat, key, overlay?.startFrame);
     edit((b) => {
       if (b.device.kind !== 'webgl3d') return;
       const next: Phone3DTurn = { ...b.device.turn, [key]: value };
@@ -982,7 +1374,13 @@ function Phone3DTurnS2({ beat, device, hasEntrance, edit }: { beat: PhoneBeat; d
               <ActionButton
                 isQuiet
                 size="XS"
-                onPress={() => select({ beatId: beat.id, lineId: undefined, punchIn: true, entrance: undefined })}
+                onPress={() =>
+                  select(
+                    overlay
+                      ? { deviceOverlayId: overlay.id, lineId: undefined, punchIn: true, entrance: undefined }
+                      : { beatId: beat.id, lineId: undefined, punchIn: true, entrance: undefined },
+                  )
+                }
                 data-testid="phone-closeup-angle-link"
               >
                 <span className="s2-btn-inner" style={{ gap: 3 }}>

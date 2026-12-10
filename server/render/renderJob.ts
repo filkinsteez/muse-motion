@@ -555,6 +555,9 @@ class OutputRenderer {
     }
     // Overlays only report warnings about beats they draw (plus project-wide ones like font fallback).
     const shown = new Set(ctx.timeline.beats.filter((rb) => layerCanShow(layer, rb.beat)).map((rb) => rb.beat.id));
+    if (layer === 'phone' || layer === 'combined') {
+      for (const ro of ctx.timeline.deviceOverlays ?? []) shown.add(ro.overlay.id);
+    }
     const validation = await this.validationFor(format, locale, page);
     const warnings = validation.warnings.filter((w) => !w.beatId || shown.has(w.beatId));
 

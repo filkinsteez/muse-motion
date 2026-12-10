@@ -1,6 +1,18 @@
+import { getPhoneRest } from '../../engine/defaults.js';
 import type { FormatSpec } from '../../engine/formats.js';
-import type { Easing, Frame, PhoneBeat, PhoneMove, PhonePunchIn, Rect } from '../../engine/schema.js';
-import { EASINGS, progress } from '../../engine/easing.js';
+import { phoneRestRect } from '../../engine/geometry.js';
+import type {
+  DeviceOverlay,
+  Easing,
+  Frame,
+  Phone3DKeyframePose,
+  PhoneBeat,
+  PhoneMove,
+  PhonePunchIn,
+  Rect,
+} from '../../engine/schema.js';
+import { clamp, EASINGS, progress } from '../../engine/easing.js';
+import { deviceOverlayAsPhoneBeat } from '../../engine/timeline.js';
 import {
   matchBlendedEase,
   matchFrames,
@@ -10,9 +22,12 @@ import {
   resolvePunchInForFormat,
   zoomPunchInProgress,
 } from '../device/motion.js';
-import { resolveTurn } from './specs.js';
+import { PHONE_3D_ASPECT, resolveTurn } from './specs.js';
 
 const DEG2RAD = Math.PI / 180;
+
+/** World-unit Z recession per unit of pose `depth` (`depth: -1` recedes 0.55 world units behind hero plane). */
+export const DEPTH_WORLD_SCALE = 0.55;
 
 /** Share of the cross-match rotational sweep covered by the pre-cut ramp. */
 const MATCH_ROT_RAMP_SHARE = 0.22;
@@ -23,7 +38,7 @@ export interface Phone3DPose {
   /** Pixel translation from rest position (from phoneMotion, continuous for sub-frame motion blur). */
   txPx: number;
   tyPx: number;
-  /** Subtle depth push-back during entrance/exit (world units, 0 at rest). */
+  /** Subtle depth push-back during entrance/exit + pose depth recession (world units, 0 at front rest). */
   tzWorld: number;
   /** Euler angles in radians (applied in 'YXZ' order so yaw/pitch/roll feel natural). */
   yawRad: number;
@@ -40,8 +55,107 @@ export interface Phone3DPose {
   punchOffsetY: number;
   /** Eased punch-in progress 0..1. */
   punchProgress: number;
+  /** Evaluated center & height in frame px after keyframe poses (before punch-in and entrance/exit). */
+  cx: number;
+  cy: number;
+  height: number;
+  /** Instantaneous depth (0 = front hero, negative = recessed e.g. -1). Drives tzWorld & dynamic zIndex. */
+  depth: number;
+  /** Instantaneous opacity 0..1 (e.g. 0.55 when recessed in back, 1.0 in front — no Gaussian blur). */
+  opacity: number;
+  /** Active pose id if a keyframe pose has started by this frame (interpolating or holding), else null. */
+  activePoseId: string | null;
   /** True when the phone is settled dead front-on with zero rotation and zero translation offset. */
   isSettledFrontOn: boolean;
+}
+
+export interface ResolvedKeyframeState {
+  cx: number;
+  cy: number;
+  height: number;
+  yawDeg: number;
+  pitchDeg: number;
+  rollDeg: number;
+  depth: number;
+  opacity: number;
+  activePoseId: string | null;
+}
+
+/**
+ * Evaluates chained `Phone3DKeyframePose` transitions deterministically at `frame`.
+ * Smoothly interpolates layout (`cx`, `cy`, `height`), 3D rotation (`yawDeg`, `pitchDeg`, `rollDeg`),
+ * depth recession (`depth`), lateral/vertical orbital bow (`arcX`/`arcY` via `sin(π * e)`), and `opacity`.
+ */
+export function evaluateKeyframePoses(opts: {
+  beat: PhoneBeat;
+  frame: Frame;
+  format: FormatSpec;
+  wideYaw: number;
+  widePitch: number;
+  wideRoll: number;
+}): ResolvedKeyframeState {
+  const { beat, frame, format, wideYaw, widePitch, wideRoll } = opts;
+  const baseRest = getPhoneRest(beat, format);
+  let state: ResolvedKeyframeState = {
+    cx: baseRest.cx,
+    cy: baseRest.cy,
+    height: baseRest.height,
+    yawDeg: wideYaw,
+    pitchDeg: widePitch,
+    rollDeg: wideRoll,
+    depth: 0,
+    opacity: 1,
+    activePoseId: null,
+  };
+  const poses = beat.poses;
+  if (!poses || poses.length === 0) return state;
+
+  const sorted: { pose: Phone3DKeyframePose; index: number }[] = poses
+    .map((pose, index) => ({ pose, index }))
+    .sort((a, b) => a.pose.startFrame - b.pose.startFrame || a.index - b.index);
+
+  for (const { pose } of sorted) {
+    if (frame < pose.startFrame) break;
+    const poseLayout = pose.layout?.[format.id];
+    const target: ResolvedKeyframeState = {
+      cx: poseLayout?.cx ?? state.cx,
+      cy: poseLayout?.cy ?? state.cy,
+      height: poseLayout?.height ?? state.height,
+      yawDeg: pose.yawDeg ?? state.yawDeg,
+      pitchDeg: pose.pitchDeg ?? state.pitchDeg,
+      rollDeg: pose.rollDeg ?? state.rollDeg,
+      depth: pose.depth ?? state.depth,
+      opacity: clamp(pose.opacity ?? state.opacity, 0, 1),
+      activePoseId: pose.id,
+    };
+
+    if (pose.durationFrames <= 0 || frame >= pose.startFrame + pose.durationFrames) {
+      state = target;
+      continue;
+    }
+
+    const t = clamp((frame - pose.startFrame) / pose.durationFrames, 0, 1);
+    const e = EASINGS[pose.easing](t);
+    const bow = Math.sin(Math.PI * e);
+    const height = state.height + (target.height - state.height) * e;
+    const phoneWidth = height * PHONE_3D_ASPECT;
+    const cx = state.cx + (target.cx - state.cx) * e + (pose.arcX ?? 0) * phoneWidth * bow;
+    const cy = state.cy + (target.cy - state.cy) * e + (pose.arcY ?? 0) * height * bow;
+
+    state = {
+      cx,
+      cy,
+      height,
+      yawDeg: state.yawDeg + (target.yawDeg - state.yawDeg) * e,
+      pitchDeg: state.pitchDeg + (target.pitchDeg - state.pitchDeg) * e,
+      rollDeg: state.rollDeg + (target.rollDeg - state.rollDeg) * e,
+      depth: state.depth + (target.depth - state.depth) * e,
+      opacity: clamp(state.opacity + (target.opacity - state.opacity) * e, 0, 1),
+      activePoseId: pose.id,
+    };
+  }
+
+  return state;
 }
 
 function linearMove(move: PhoneMove, frame: Frame): number {
@@ -127,7 +241,6 @@ export function computePhone3DPose(opts: {
 }): Phone3DPose {
   const { beat, frame, bounds, format, restRect } = opts;
   const move2d = phoneMotion(beat, frame, bounds, format);
-  const punch = phonePunchIn(beat, frame, restRect ?? bounds, format.id);
   const turn = resolveTurn(beat.device.kind === 'webgl3d' ? beat.device.turn : undefined);
 
   const { entrance, exit } = beat;
@@ -141,16 +254,23 @@ export function computePhone3DPose(opts: {
     exitTurn = 1 - turnEase(1 - exitLin, exit.easing);
   }
 
-  // Wide shot entrance turn: start -> wide rest angle (`turn.*EndDeg`).
+  // Wide shot entrance turn + optional keyframe poses (evaluated cleanly between entrance and exit).
   const wideYaw = turn.yawEndDeg;
   const widePitch = turn.pitchEndDeg;
   const wideRoll = turn.rollEndDeg;
-  let yawDeg = turn.yawStartDeg + (wideYaw - turn.yawStartDeg) * enterTurn;
-  let pitchDeg = turn.pitchStartDeg + (widePitch - turn.pitchStartDeg) * enterTurn;
-  let rollDeg = turn.rollStartDeg + (wideRoll - turn.rollStartDeg) * enterTurn;
+  const poseState = evaluateKeyframePoses({ beat, frame, format, wideYaw, widePitch, wideRoll });
+  const hasPoses = (beat.poses?.length ?? 0) > 0;
+  const punchRestRect = hasPoses
+    ? phoneRestRect({ cx: poseState.cx, cy: poseState.cy, height: poseState.height }, PHONE_3D_ASPECT)
+    : (restRect ?? bounds);
+  const punch = phonePunchIn(beat, frame, punchRestRect, format.id);
+
+  let yawDeg = turn.yawStartDeg + (poseState.yawDeg - turn.yawStartDeg) * enterTurn;
+  let pitchDeg = turn.pitchStartDeg + (poseState.pitchDeg - turn.pitchStartDeg) * enterTurn;
+  let rollDeg = turn.rollStartDeg + (poseState.rollDeg - turn.rollStartDeg) * enterTurn;
 
   // Dynamic 3D cross-match / punch-in hero tilt (per-format aware).
-  // Crosses smoothly from the wide pose (`wide*`) to the target punch-in hero angle (`framing.*Deg`).
+  // Crosses smoothly from the current pose (`poseState.*Deg`) to the target punch-in hero angle (`framing.*Deg`).
   let postPunchCutFrame: number | null = null;
   let deltaYaw = 0;
   let deltaPitch = 0;
@@ -169,9 +289,9 @@ export function computePhone3DPose(opts: {
       p.rollDeg !== undefined;
     const framing = resolvePunchInForFormat(p, format.id);
     if (hasExplicitTilt) {
-      deltaYaw = framing.yawDeg - wideYaw;
-      deltaPitch = framing.pitchDeg - widePitch;
-      deltaRoll = framing.rollDeg - wideRoll;
+      deltaYaw = framing.yawDeg - poseState.yawDeg;
+      deltaPitch = framing.pitchDeg - poseState.pitchDeg;
+      deltaRoll = framing.rollDeg - poseState.rollDeg;
       const mode = punchInMode(p);
       const cut = p.startFrame;
       let share = 0;
@@ -241,13 +361,13 @@ export function computePhone3DPose(opts: {
   }
 
   if (exitTurn > 0) {
-    yawDeg += (-turn.yawStartDeg - turn.yawEndDeg) * exitTurn;
-    pitchDeg += (turn.pitchStartDeg - turn.pitchEndDeg) * exitTurn;
-    rollDeg += (-turn.rollStartDeg - turn.rollEndDeg) * exitTurn;
+    yawDeg += (-turn.yawStartDeg - poseState.yawDeg) * exitTurn;
+    pitchDeg += (turn.pitchStartDeg - poseState.pitchDeg) * exitTurn;
+    rollDeg += (-turn.rollStartDeg - poseState.rollDeg) * exitTurn;
   }
 
-  // Subtle depth arc during entrance/exit: glides slightly forward into focus as it settles and prevents edge clipping at wider turns.
-  const tzWorld = -0.22 * (1 - enterTurn) - 0.22 * exitTurn;
+  // Depth recession (from pose `depth`) + subtle entrance/exit depth arc.
+  const tzWorld = poseState.depth * DEPTH_WORLD_SCALE - 0.22 * (1 - enterTurn) - 0.22 * exitTurn;
 
   // Sign conventions:
   //   yawRad:   standard +Y rotation (negative turns screen left, revealing right rail; positive reveals left rail)
@@ -263,7 +383,9 @@ export function computePhone3DPose(opts: {
     Math.abs(tzWorld) < 1e-6 &&
     Math.abs(yawRad) < 1e-6 &&
     Math.abs(pitchRad) < 1e-6 &&
-    Math.abs(rollRad) < 1e-6;
+    Math.abs(rollRad) < 1e-6 &&
+    Math.abs(poseState.depth) < 1e-6 &&
+    Math.abs(poseState.opacity - 1) < 1e-6;
 
   return {
     txPx: move2d.x,
@@ -278,6 +400,85 @@ export function computePhone3DPose(opts: {
     punchOffsetX: punch.offsetX,
     punchOffsetY: punch.offsetY,
     punchProgress: punch.progress,
+    cx: poseState.cx,
+    cy: poseState.cy,
+    height: poseState.height,
+    depth: poseState.depth,
+    opacity: poseState.opacity,
+    activePoseId: poseState.activePoseId,
     isSettledFrontOn,
   };
+}
+
+export interface EvaluatedDeviceOverlay {
+  overlay: DeviceOverlay;
+  phoneBeat: PhoneBeat;
+  localFrame: Frame;
+  index: number;
+  pose: Phone3DPose;
+  depth: number;
+  opacity: number;
+  zIndex: number;
+  /** True when at least one other active phone overlay sits behind this phone (`other.depth < this.depth`). */
+  hasBehind: boolean;
+  /** Smooth 0..1 elevation drop-shadow strength on the front phone when another phone sits behind it. */
+  depthShadowStrength: number;
+}
+
+/**
+ * Evaluates all active device overlays at global `frame` and dynamically depth-sorts them back-to-front
+ * (`zIndex = baseZIndex + rank`, tie-broken by `zOrder ?? lane ?? index`).
+ * Shared by Sequence.tsx (rendering) and StageOverlays.tsx (hitboxes) so front↔back swaps always agree 1:1.
+ */
+export function evaluateAndSortDeviceOverlays(opts: {
+  overlays: readonly { overlay: DeviceOverlay; index: number }[];
+  frame: Frame;
+  fps: number;
+  format: FormatSpec;
+  baseZIndex?: number;
+}): EvaluatedDeviceOverlay[] {
+  const { overlays, frame, fps, format, baseZIndex = 20 } = opts;
+  const evaluated = overlays.map(({ overlay, index }) => {
+    const phoneBeat = deviceOverlayAsPhoneBeat(overlay);
+    const localFrame = frame - overlay.startFrame;
+    const rest = getPhoneRest(phoneBeat, format);
+    const restRect = phoneRestRect(rest, PHONE_3D_ASPECT);
+    const pose = computePhone3DPose({ beat: phoneBeat, frame: localFrame, fps, bounds: restRect, format, restRect });
+    return {
+      overlay,
+      phoneBeat,
+      localFrame,
+      index,
+      pose,
+      depth: pose.depth,
+      opacity: pose.opacity,
+      zIndex: baseZIndex,
+      hasBehind: false,
+      depthShadowStrength: 0,
+    };
+  });
+
+  evaluated.sort((a, b) => {
+    if (Math.abs(a.depth - b.depth) > 1e-6) return a.depth - b.depth;
+    const tieA = a.overlay.zOrder ?? a.overlay.lane ?? a.index;
+    const tieB = b.overlay.zOrder ?? b.overlay.lane ?? b.index;
+    if (tieA !== tieB) return tieA - tieB;
+    return a.index - b.index;
+  });
+
+  for (let rank = 0; rank < evaluated.length; rank++) {
+    const item = evaluated[rank]!;
+    item.zIndex = baseZIndex + rank;
+    let maxBehindDelta = 0;
+    for (const other of evaluated) {
+      if (other.overlay.id === item.overlay.id) continue;
+      if (other.depth < item.depth - 1e-4) {
+        maxBehindDelta = Math.max(maxBehindDelta, item.depth - other.depth);
+      }
+    }
+    item.hasBehind = maxBehindDelta > 0;
+    item.depthShadowStrength = item.hasBehind ? clamp(maxBehindDelta / 0.35, 0, 1) : 0;
+  }
+
+  return evaluated;
 }

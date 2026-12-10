@@ -18,15 +18,18 @@ export function MessageRow(props: {
   avatarSrc?: string;
   avatarFraming: AvatarFraming;
   starSrc: string;
+  isOwn?: boolean;
   fps: number;
   locale: Locale;
 }): JSX.Element {
   const { line, anim } = props;
   const speaker = line.speaker;
+  const isOwn = props.isOwn ?? Boolean(speaker.isOwnMuse);
   const textStyle = localeTextStyle(props.locale);
   return (
     <div
       data-thread-row={line.id}
+      data-own-muse={isOwn ? 'true' : undefined}
       style={{
         position: 'relative',
         display: 'flex',
@@ -45,7 +48,7 @@ export function MessageRow(props: {
         src={props.avatarSrc}
         framing={props.avatarFraming}
         fallbackName={speaker.displayName}
-        starSrc={speaker.isOwnMuse ? props.starSrc : undefined}
+        starSrc={isOwn ? props.starSrc : undefined}
       />
       <div
         style={{

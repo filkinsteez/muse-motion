@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { FORMATS } from '../../engine/formats';
-import type { PhoneBeat } from '../../engine/schema';
-import { computePhone3DPose } from './motion3d';
+import type { DeviceOverlay, PhoneBeat } from '../../engine/schema';
+import { computePhone3DPose, DEPTH_WORLD_SCALE, evaluateAndSortDeviceOverlays } from './motion3d';
+import { PHONE_3D_ASPECT } from './specs';
 
 const baseBeat: PhoneBeat = {
   id: 'p',
@@ -345,5 +346,175 @@ describe('computePhone3DPose', () => {
       expect(cutYaw(f + 1)).toBeGreaterThan(cutYaw(f));
     }
     expect((cutYaw(119) - cutYaw(71)) / DEG).toBeGreaterThan(0.8);
+  });
+
+  it('interpolates Phone3DKeyframePose layout, rotation, depth recession, opacity, and orbital arcX/arcY smoothly', () => {
+    const DEG = Math.PI / 180;
+    const poseBeat: PhoneBeat = {
+      ...baseBeat,
+      durationFrames: 120,
+      device: {
+        kind: 'webgl3d',
+        finish: 'cobalt',
+        turn: { yawStartDeg: 0, yawEndDeg: -6, pitchStartDeg: 0, pitchEndDeg: 3, rollStartDeg: 0, rollEndDeg: 0, holdFloatDeg: 0 },
+      },
+      entrance: { direction: 'none', startFrame: 0, durationFrames: 0, easing: 'linear' },
+      layout: { '16x9': { cx: 960, cy: 540, height: 880 } },
+      poses: [
+        {
+          id: 'recede',
+          startFrame: 40,
+          durationFrames: 20,
+          easing: 'linear',
+          layout: { '16x9': { cx: 640, cy: 560, height: 680 } },
+          yawDeg: -14,
+          pitchDeg: 5,
+          rollDeg: -2,
+          depth: -1,
+          arcX: -0.5,
+          arcY: 0.05,
+          opacity: 0.55,
+        },
+      ],
+    };
+
+    const before = computePhone3DPose({ beat: poseBeat, frame: 39, fps: 24, bounds, format: FORMATS['16x9'] });
+    expect(before.cx).toBe(960);
+    expect(before.cy).toBe(540);
+    expect(before.height).toBe(880);
+    expect(before.depth).toBe(0);
+    expect(before.opacity).toBe(1);
+    expect(before.tzWorld).toBe(0);
+    expect(before.activePoseId).toBeNull();
+
+    // Exact midpoint e = 0.5: linear midpoint PLUS full sin(pi/2) = 1 orbital bow!
+    const mid = computePhone3DPose({ beat: poseBeat, frame: 50, fps: 24, bounds, format: FORMATS['16x9'] });
+    const midHeight = 780;
+    expect(mid.height).toBeCloseTo(midHeight, 5);
+    expect(mid.cx).toBeCloseTo(800 - 0.5 * midHeight * PHONE_3D_ASPECT, 4);
+    expect(mid.cy).toBeCloseTo(550 + 0.05 * midHeight, 4);
+    expect(mid.depth).toBeCloseTo(-0.5, 5);
+    expect(mid.tzWorld).toBeCloseTo(-0.5 * DEPTH_WORLD_SCALE, 5);
+    expect(mid.opacity).toBeCloseTo(0.775, 5);
+    expect(mid.yawRad).toBeCloseTo(-10 * DEG, 5);
+    expect(mid.activePoseId).toBe('recede');
+
+    // Settled at frame 60 (e = 1, sin(pi) = 0 -> orbital bow returns to 0!)
+    const after = computePhone3DPose({ beat: poseBeat, frame: 60, fps: 24, bounds, format: FORMATS['16x9'] });
+    expect(after.cx).toBeCloseTo(640, 5);
+    expect(after.cy).toBeCloseTo(560, 5);
+    expect(after.height).toBeCloseTo(680, 5);
+    expect(after.depth).toBe(-1);
+    expect(after.tzWorld).toBeCloseTo(-DEPTH_WORLD_SCALE, 5);
+    expect(after.opacity).toBeCloseTo(0.55, 5);
+    expect(after.yawRad).toBeCloseTo(-14 * DEG, 5);
+    expect(after.pitchRad).toBeCloseTo(-5 * DEG, 5);
+    expect(after.rollRad).toBeCloseTo(-2 * DEG, 5);
+    expect(after.activePoseId).toBe('recede');
+  });
+
+  it('dynamically depth-sorts Focus Swap (A -> B) overlays, flips zIndex cleanly at e = 0.5 while laterally separated, and transfers elevation shadow', () => {
+    const phoneA: DeviceOverlay = {
+      id: 'phone-a',
+      label: 'Phone A',
+      enabled: true,
+      startFrame: 0,
+      durationFrames: 120,
+      lane: 0,
+      zOrder: 0,
+      device: { kind: 'webgl3d', finish: 'cobalt' },
+      entrance: { direction: 'none', startFrame: 0, durationFrames: 0, easing: 'linear' },
+      layout: { '16x9': { cx: 960, cy: 540, height: 880 } },
+      poses: [
+        {
+          id: 'swap-a',
+          startFrame: 40,
+          durationFrames: 24,
+          easing: 'easeInOutCubic',
+          layout: { '16x9': { cx: 630, cy: 560, height: 670 } },
+          yawDeg: -14,
+          depth: -1,
+          arcX: -0.55,
+          opacity: 0.55,
+        },
+      ],
+      screen: [],
+      screenStartFrame: 0,
+    };
+
+    const phoneB: DeviceOverlay = {
+      id: 'phone-b',
+      label: 'Phone B',
+      enabled: true,
+      startFrame: 0,
+      durationFrames: 120,
+      lane: 1,
+      zOrder: 1,
+      device: { kind: 'webgl3d', finish: 'terracotta' },
+      entrance: { direction: 'none', startFrame: 0, durationFrames: 0, easing: 'linear' },
+      layout: { '16x9': { cx: 1290, cy: 560, height: 670 } },
+      poses: [
+        { id: 'init-b', startFrame: 0, durationFrames: 0, easing: 'easeInOutCubic', depth: -1, opacity: 0.55 },
+        {
+          id: 'swap-b',
+          startFrame: 40,
+          durationFrames: 24,
+          easing: 'easeInOutCubic',
+          layout: { '16x9': { cx: 960, cy: 540, height: 880 } },
+          yawDeg: 5,
+          depth: 0,
+          arcX: 0.55,
+          opacity: 1,
+        },
+      ],
+      screen: [],
+      screenStartFrame: 0,
+    };
+
+    const evalAt = (frame: number) =>
+      evaluateAndSortDeviceOverlays({
+        overlays: [
+          { overlay: phoneA, index: 0 },
+          { overlay: phoneB, index: 1 },
+        ],
+        frame,
+        fps: 24,
+        format: FORMATS['16x9'],
+      });
+
+    // Pre-swap (f30): Phone A is front hero (zIndex 21, opacity 1, elevation shadow), Phone B is recessed back (zIndex 20, opacity 0.55)
+    const pre = evalAt(30);
+    expect(pre.map((x) => [x.overlay.id, x.zIndex])).toEqual([
+      ['phone-b', 20],
+      ['phone-a', 21],
+    ]);
+    expect(pre[0]!.opacity).toBeCloseTo(0.55, 5);
+    expect(pre[0]!.hasBehind).toBe(false);
+    expect(pre[1]!.opacity).toBe(1);
+    expect(pre[1]!.hasBehind).toBe(true);
+    expect(pre[1]!.depthShadowStrength).toBe(1);
+
+    // Just before midpoint (f51): Phone A still in front
+    expect(evalAt(51).map((x) => x.overlay.id)).toEqual(['phone-b', 'phone-a']);
+
+    // Exact midpoint (f52, e = 0.5): phones are widely separated horizontally (no collision!) and zIndex flips cleanly once
+    const mid = evalAt(52);
+    const midA = mid.find((x) => x.overlay.id === 'phone-a')!;
+    const midB = mid.find((x) => x.overlay.id === 'phone-b')!;
+    const phoneW = midA.pose.height * PHONE_3D_ASPECT;
+    expect(midB.pose.cx - midA.pose.cx).toBeGreaterThan(phoneW);
+    expect(mid.map((x) => x.overlay.id)).toEqual(['phone-a', 'phone-b']);
+
+    // Post-swap (f70): Phone B is front hero (zIndex 21, opacity 1, elevation shadow), Phone A is recessed back (zIndex 20, opacity 0.55)
+    const post = evalAt(70);
+    expect(post.map((x) => [x.overlay.id, x.zIndex])).toEqual([
+      ['phone-a', 20],
+      ['phone-b', 21],
+    ]);
+    expect(post[0]!.opacity).toBeCloseTo(0.55, 5);
+    expect(post[0]!.hasBehind).toBe(false);
+    expect(post[1]!.opacity).toBe(1);
+    expect(post[1]!.hasBehind).toBe(true);
+    expect(post[1]!.depthShadowStrength).toBe(1);
   });
 });

@@ -19,3 +19,9 @@ export const BEAT_COLORS = {
   scene: { fill: '#2d2547', border: '#6b56b8', text: '#e2d9ff' },
   card: { fill: '#2a2f22', border: '#6d7d45', text: '#e7f0cf' },
 } as const;
+
+export const DEVICE_OVERLAY_COLORS = {
+  fill: '#163847',
+  border: '#2f8ea8',
+  text: '#c8f0ff',
+} as const;

@@ -1,8 +1,10 @@
 // Reusable Vignette Polish & Framing QA audit across formats and locales.
 // Usage: npm run polish -- projects/*.muse.json [--formats 9x16,16x9] [--locales all] [--no-browser] [--strict] [--json]
+import { realpathSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import type { Browser } from 'playwright';
 import { deviceLayout } from '../src/compositions/device/geometry';
@@ -14,7 +16,7 @@ import type { BubbleBox, FontStatus, Warning } from '../src/engine/contracts';
 import { getPhoneRest } from '../src/engine/defaults';
 import { getFormat, type FormatSpec } from '../src/engine/formats';
 import { phoneRestRect } from '../src/engine/geometry';
-import { listLocales } from '../src/engine/locale';
+import { isCJKLocale, listLocales } from '../src/engine/locale';
 import {
   parseProject,
   type CardBeat,
@@ -24,13 +26,14 @@ import {
   type Project,
   type Rect,
 } from '../src/engine/schema';
-import { buildTimeline, localizedString } from '../src/engine/timeline';
+import { buildTimeline, deviceOverlayAsPhoneBeat, localizedString } from '../src/engine/timeline';
 import { phoneHoldEndFrame, validate } from '../src/engine/validate';
 import { REPO_ROOT } from '../server/render/paths';
 import { startRenderServer, type RenderServer } from '../server/render/viteServer';
+import { auditProjectAvatars } from './avatarAudit';
 import { resolveProjectArgs } from './glob';
 
-const USAGE = `Audit Muse vignettes for framing, 3D hero tilt, Space payoff completeness, tagline consistency, and bubble layout.
+const USAGE = `Audit Muse vignettes for framing, 3D hero tilt, Space payoff completeness, tagline consistency, circular avatars, and bubble layout.
 
 Usage:
   npm run polish -- <project.muse.json | glob | folder> [...] [options]
@@ -55,13 +58,28 @@ const OPTIONS = {
 } as const;
 
 export const CANONICAL_END_TAGLINES: Record<string, string> = {
-  'en-US': 'Get more done together, with Muse.',
-  'ja-JP': 'Museと、みんなで、もっとはかどる。',
+  'en-US': 'Bring your people and plans together, with Muse Network.',
+  'ja-JP': 'Muse Networkで、大切な人と予定をひとつに。',
   'de-DE': 'Gemeinsam mehr erledigen – mit Muse.',
 };
 
+function normalizeTagline(text: string, locale: Locale): string {
+  if (isCJKLocale(locale)) {
+    return text
+      .replace(/[ \t]*\{\{plate\}\}[ \t]*/g, '')
+      .replace(/\r?\n/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+  return text
+    .replace(/[ \t]*\{\{plate\}\}[ \t]*/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/\s+([,.;:!?])/g, '$1')
+    .trim();
+}
+
 type Severity = 'error' | 'warning' | 'info';
-type Category = 'payoff' | 'framing' | '3d' | 'tagline' | 'bubbles' | 'reading' | 'validate';
+type Category = 'payoff' | 'framing' | '3d' | 'tagline' | 'bubbles' | 'avatars' | 'reading' | 'validate';
 
 export interface PolishFinding {
   severity: Severity;
@@ -127,10 +145,42 @@ function screenRectForRest(project: Project, beat: PhoneBeat, rest: { cx: number
   };
 }
 
-function auditPayoffCompleteness(project: Project, findings: PolishFinding[]): void {
+function phoneSurfaces(project: Project): { beat: PhoneBeat; isOverlay: boolean }[] {
   const tl = buildTimeline(project);
+  const out: { beat: PhoneBeat; isOverlay: boolean }[] = [];
   for (const { beat } of tl.beats) {
-    if (beat.type !== 'phone') continue;
+    if (beat.type === 'phone') {
+      out.push({ beat, isOverlay: false });
+    } else if (beat.type === 'card' && beat.phone) {
+      out.push({
+        beat: {
+          id: beat.id,
+          label: beat.label,
+          durationFrames: beat.durationFrames,
+          enabled: beat.enabled,
+          type: 'phone',
+          device: beat.phone.device,
+          entrance: beat.phone.entrance,
+          exit: beat.phone.exit,
+          punchIn: beat.phone.punchIn,
+          layout: beat.phone.layout,
+          screen: beat.phone.screen,
+          screenStartFrame: beat.phone.screenStartFrame,
+          background: { kind: 'transparent' },
+          contactShadow: beat.phone.contactShadow,
+        },
+        isOverlay: true,
+      });
+    }
+  }
+  for (const ro of tl.deviceOverlays) {
+    out.push({ beat: deviceOverlayAsPhoneBeat(ro.overlay), isOverlay: true });
+  }
+  return out;
+}
+
+function auditPayoffCompleteness(project: Project, findings: PolishFinding[]): void {
+  for (const { beat } of phoneSurfaces(project)) {
     const holdEnd = phoneHoldEndFrame(beat);
     beat.screen.forEach((state, idx) => {
       if (state.kind !== 'space' || state.animate === false) return;
@@ -160,9 +210,7 @@ function auditPayoffCompleteness(project: Project, findings: PolishFinding[]): v
 }
 
 function auditPhoneFramingAnd3D(project: Project, formats: FormatId[], findings: PolishFinding[]): void {
-  const tl = buildTimeline(project);
-  for (const { beat } of tl.beats) {
-    if (beat.type !== 'phone') continue;
+  for (const { beat, isOverlay } of phoneSurfaces(project)) {
     const hasSpace = beat.screen.some((s) => s.kind === 'space');
     const hasThread = beat.screen.some((s) => s.kind === 'thread');
     const hasPunch = Boolean(beat.punchIn);
@@ -178,13 +226,14 @@ function auditPhoneFramingAnd3D(project: Project, formats: FormatId[], findings:
         // Exception: in 16x9 widescreen, bottom-focused request-phone close-ups intentionally crop the
         // top bezel above y=0 so the chat composer and messages read large; require horizontal bounds,
         // bottom bezel, and the active lower chat region (56%..90% of screen height) to stay inside 1920x1080.
+        // Device overlays also intentionally allow rising bottom overflow (top 1/3..1/2 rising from bottom edge).
         const tol = 2;
         const allowTopCrop16x9 = fmtId === '16x9' && hasThread;
         if (allowTopCrop16x9) {
           const restMsgTop = restScreen.y + restScreen.height * 0.56;
           const restMsgBot = restScreen.y + restScreen.height * 0.90;
           const outH = restBody.x < -tol || restBody.x + restBody.width > fmt.width + tol;
-          const outBottomBezel = restBody.y + restBody.height > fmt.height + tol;
+          const outBottomBezel = !isOverlay && restBody.y + restBody.height > fmt.height + tol;
           const outChat = restMsgTop < -8 || restMsgBot > fmt.height + 8;
           if (outH || outBottomBezel || outChat) {
             findings.push({
@@ -198,7 +247,8 @@ function auditPhoneFramingAnd3D(project: Project, formats: FormatId[], findings:
           }
         } else if (
           restBody.y < -tol ||
-          restBody.y + restBody.height > fmt.height + tol ||
+          (!isOverlay && restBody.y + restBody.height > fmt.height + tol) ||
+          (isOverlay && restBody.y >= fmt.height - 120) ||
           restBody.x < -tol ||
           restBody.x + restBody.width > fmt.width + tol
         ) {
@@ -227,7 +277,7 @@ function auditPhoneFramingAnd3D(project: Project, formats: FormatId[], findings:
           const msgBot = effScreen.y + effScreen.height * 0.90;
           const outH = effScreen.x < -12 || effScreen.x + effScreen.width > fmt.width + 12;
           const outV = msgTop < -8 || msgBot > fmt.height + 8;
-          const outBottomBezel16x9 = fmtId === '16x9' && effBody.y + effBody.height > fmt.height + 12;
+          const outBottomBezel16x9 = !isOverlay && fmtId === '16x9' && effBody.y + effBody.height > fmt.height + 12;
           if (outH || outV || outBottomBezel16x9) {
             findings.push({
               severity: 'error',
@@ -252,8 +302,10 @@ function auditPhoneFramingAnd3D(project: Project, formats: FormatId[], findings:
           }
         }
 
-        // Check 3D hero tilt on WebGL3D punch-in.
-        if (beat.device.kind === 'webgl3d') {
+        // Check 3D hero tilt on WebGL3D punch-in (allow gentle square-to-camera push-in zoom on thread payoff phones).
+        const isGentleSquarePushIn =
+          hasThread && beat.punchIn.mode === 'zoom' && resolved.scale <= 1.1 && beat.punchIn.startFrame === 0;
+        if (beat.device.kind === 'webgl3d' && !isGentleSquarePushIn) {
           const tiltMag = Math.abs(resolved.yawDeg) + Math.abs(resolved.pitchDeg) + Math.abs(resolved.rollDeg);
           if (tiltMag < 0.5) {
             findings.push({
@@ -267,13 +319,15 @@ function auditPhoneFramingAnd3D(project: Project, formats: FormatId[], findings:
           }
         }
       } else if (hasSpace) {
-        // Close-up payoff Space framing: header & hero card (top ~4%..58% of screen) must stay inside the viewport
-        // both at frame 0 and at the end of any subtle push-in zoom.
+        // Close-up payoff Space framing: header & hero card must stay inside the viewport both at frame 0
+        // and at the end of any subtle push-in zoom. Top-1/3..1/2 rising device overlays intentionally overflow
+        // past the bottom edge so we require the top header + upper hero region (~4%..48%) to stay visible.
+        const heroFraction = isOverlay ? 0.48 : 0.56;
         const checkRest = (r: { cx: number; cy: number; height: number }, label: string) => {
           const body = phoneRestRect(r, PHONE_3D_ASPECT);
           const scr = screenRectForRest(project, beat, r, fmt);
           const headerY = scr.y + scr.height * 0.05;
-          const heroBotY = scr.y + scr.height * 0.56;
+          const heroBotY = scr.y + scr.height * heroFraction;
           if (body.y < -12 || headerY < 0 || heroBotY > fmt.height + 12 || scr.x < -12 || scr.x + scr.width > fmt.width + 12) {
             findings.push({
               severity: 'error',
@@ -322,7 +376,7 @@ function auditEndCardAndTagline(project: Project, formats: FormatId[], locales: 
     const expected = CANONICAL_END_TAGLINES[locale];
     if (!expected) continue;
     const actual = localizedString(project, locale, `card:${endCard.id}`, endCard.text);
-    if (actual !== expected) {
+    if (normalizeTagline(actual, locale) !== normalizeTagline(expected, locale)) {
       findings.push({
         severity: 'error',
         category: 'tagline',
@@ -350,7 +404,10 @@ function auditEndCardAndTagline(project: Project, formats: FormatId[], locales: 
     }
   }
 
-  if (!endCard.mark?.assets || endCard.mark.assets.length < 2) {
+  const hasInlineVideoPill =
+    endCard.plateStyle === 'inline' &&
+    (Boolean(endCard.plate) || Object.values(endCard.localePlates ?? {}).some(Boolean));
+  if (!hasInlineVideoPill && (!endCard.mark?.assets || endCard.mark.assets.length < 2)) {
     findings.push({
       severity: 'warning',
       category: 'tagline',
@@ -358,6 +415,20 @@ function auditEndCardAndTagline(project: Project, formats: FormatId[], locales: 
       beatId: endCard.id,
       message: `${endCard.id}: missing 2-avatar Muse mark lockup in mark.assets.`,
     });
+  }
+}
+
+export async function auditAvatars(project: Project, findings: PolishFinding[], repoRoot = REPO_ROOT): Promise<void> {
+  const audits = await auditProjectAvatars(project, repoRoot);
+  for (const audit of audits) {
+    for (const issue of audit.issues) {
+      findings.push({
+        severity: 'error',
+        category: 'avatars',
+        code: issue.code,
+        message: issue.message,
+      });
+    }
   }
 }
 
@@ -390,7 +461,11 @@ function classifyEngineWarning(w: Warning, beatById: Map<string, Project['beats'
   if (w.code === 'phone-offframe') {
     // Intentional close-up payoff phones extend past the bottom edge; our dedicated framing audit checks header/hero/rest bounds.
     const beat = w.beatId ? beatById.get(w.beatId) : undefined;
-    if (beat?.type === 'phone' && beat.screen.some((s) => s.kind === 'space')) return null;
+    if (!beat) {
+      // DeviceOverlay already allows intentional bottom overflow in validate.ts; any remaining phone-offframe is an error.
+      return { severity: 'error', category: 'framing', code: w.code, beatId: w.beatId, format: w.format, locale: w.locale, message: w.message };
+    }
+    if (beat.type === 'phone' && beat.screen.some((s) => s.kind === 'space')) return null;
     return null; // request-phone rest clipping is checked with exact bounds in auditPhoneFramingAnd3D.
   }
   return null;
@@ -521,6 +596,7 @@ async function main(argv: string[]): Promise<number> {
       auditPayoffCompleteness(project, findings);
       auditPhoneFramingAnd3D(project, formats, findings);
       auditEndCardAndTagline(project, formats, locales, findings);
+      await auditAvatars(project, findings);
 
       for (const locale of locales) {
         for (const fmt of formats) {
@@ -564,7 +640,7 @@ async function main(argv: string[]): Promise<number> {
   if (values.json) {
     console.log(JSON.stringify({ audits, summary: { errors: totalErrors, warnings: totalWarnings, infos: totalInfos } }, null, 2));
   } else {
-    const rows: string[][] = [['Project', 'Rev', 'Duration', 'Payoff', 'Framing', '3D', 'Tagline', 'Bubbles', 'Reading', 'Status']];
+    const rows: string[][] = [['Project', 'Rev', 'Duration', 'Payoff', 'Framing', '3D', 'Tagline', 'Bubbles', 'Avatars', 'Reading', 'Status']];
     const countCat = (a: ProjectAudit, cat: Category) => {
       const items = a.findings.filter((f) => f.category === cat);
       const err = items.filter((f) => f.severity === 'error').length;
@@ -588,6 +664,7 @@ async function main(argv: string[]): Promise<number> {
         countCat(a, '3d'),
         countCat(a, 'tagline'),
         countCat(a, 'bubbles'),
+        countCat(a, 'avatars'),
         countCat(a, 'reading'),
         err ? 'FAIL' : warn ? 'WARN' : 'PASS',
       ]);
@@ -595,7 +672,7 @@ async function main(argv: string[]): Promise<number> {
 
     console.log('\nMuse Vignette Polish & Framing QA');
     console.log(`Formats: ${audits[0]?.formats.join(', ') ?? '—'} · Browser bubble probe: ${useBrowser ? 'on' : 'off'}\n`);
-    for (const line of formatTable(rows, [false, true, true, false, false, false, false, false, false, false])) {
+    for (const line of formatTable(rows, [false, true, true, false, false, false, false, false, false, false, false])) {
       console.log(line);
     }
 
@@ -624,13 +701,24 @@ async function main(argv: string[]): Promise<number> {
   return 0;
 }
 
-main(process.argv.slice(2)).then(
-  (code) => {
-    process.exitCode = code;
-    setTimeout(() => process.exit(code), 1500).unref();
-  },
-  (err) => {
-    console.error(errorMessage(err));
-    process.exit(1);
-  },
-);
+function samePath(a: string | undefined, b: string): boolean {
+  if (!a) return false;
+  try {
+    return realpathSync(path.resolve(a)) === realpathSync(path.resolve(b));
+  } catch {
+    return path.resolve(a) === path.resolve(b);
+  }
+}
+
+if (samePath(process.argv[1], fileURLToPath(import.meta.url))) {
+  main(process.argv.slice(2)).then(
+    (code) => {
+      process.exitCode = code;
+      setTimeout(() => process.exit(code), 1500).unref();
+    },
+    (err) => {
+      console.error(errorMessage(err));
+      process.exit(1);
+    },
+  );
+}

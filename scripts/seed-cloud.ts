@@ -27,6 +27,9 @@ const TEMPLATE_PROJECT_IDS = [
   'work-partners-smb',
   'close-friends-ski',
   'hero-60s-parents-friends',
+  'family-dinner-pizza',
+  'family-date-night',
+  'family-date-night-muse-network-end',
 ] as const;
 
 const MIME_BY_EXT: Record<string, string> = {

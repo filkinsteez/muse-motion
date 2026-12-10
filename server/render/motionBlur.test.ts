@@ -13,6 +13,7 @@ import {
   motionSpans,
   movingFrames,
   phoneTravelPx,
+  poseCuts,
   punchInCut,
   resolveMotionBlur,
   samplesForFrame,
@@ -349,5 +350,284 @@ describe('match punch-in', () => {
     const plain = project({ punchIn: { startFrame: 20, durationFrames: 0, scale: 1.8, mode: 'match', rampFrames: 0 } });
     expect(punchInCut(plain.beats[0] as PhoneBeat)).toBe(20);
     expect(motionSpans(plain, buildTimeline(plain), 'phone', 'en-US').some((s) => s.reason.includes('punch-in'))).toBe(false);
+  });
+});
+
+describe('beat transitions', () => {
+  it('adds 180° motion-blur spans for inTransition and outTransition on phone, scene, and card beats', () => {
+    const p = project({
+      outTransition: { kind: 'lens-warp', direction: 'in', durationFrames: 8, zoom: 2.3, warp: 0.75 },
+    });
+    p.beats[1] = {
+      ...p.beats[1]!,
+      inTransition: { kind: 'lens-warp', direction: 'in', durationFrames: 10, zoom: 0.72, warp: 0.65 },
+      outTransition: { kind: 'velocity', direction: 'out', durationFrames: 8, zoom: 0.68 },
+    };
+    p.beats[2] = {
+      ...p.beats[2]!,
+      inTransition: { kind: 'lens-warp', direction: 'out', durationFrames: 6, zoom: 1.85, warp: 0.6 },
+    };
+    const tl = buildTimeline(p);
+    const all = range(0, tl.durationFrames);
+
+    const combined = motionSpans(p, tl, 'combined', 'en-US').filter((s) => s.reason.startsWith('beat transition'));
+    expect(combined).toEqual([
+      { beatId: 'phone', reason: 'beat transition out', from: 40, to: 48 },
+      { beatId: 'scene', reason: 'beat transition in', from: 48, to: 58 },
+      { beatId: 'scene', reason: 'beat transition out', from: 100, to: 108 },
+      { beatId: 'card', reason: 'beat transition in', from: 108, to: 114 },
+    ]);
+
+    // Every transition frame on combined layer is marked moving for 7-sample 180° blur.
+    const moving = movingFrames(tl, combined, all, ON);
+    for (const f of [...range(40, 48), ...range(48, 58), ...range(100, 108), ...range(108, 114)]) {
+      expect(moving.has(f)).toBe(true);
+    }
+
+    // Layer isolation: phone layer only blurs phone transitions, bubbles layer only blurs scene transitions.
+    expect(motionSpans(p, tl, 'phone', 'en-US').filter((s) => s.reason.startsWith('beat transition'))).toEqual([
+      { beatId: 'phone', reason: 'beat transition out', from: 40, to: 48 },
+    ]);
+    expect(motionSpans(p, tl, 'bubbles', 'en-US').filter((s) => s.reason.startsWith('beat transition'))).toEqual([
+      { beatId: 'scene', reason: 'beat transition in', from: 48, to: 58 },
+      { beatId: 'scene', reason: 'beat transition out', from: 100, to: 108 },
+    ]);
+
+    // kind: 'none' or durationFrames: 0 adds no transition motion spans.
+    const noOp = project({
+      inTransition: { kind: 'none', direction: 'in', durationFrames: 8 },
+      outTransition: { kind: 'lens-warp', direction: 'in', durationFrames: 0 },
+    });
+    expect(motionSpans(noOp, buildTimeline(noOp), 'combined', 'en-US').some((s) => s.reason.startsWith('beat transition'))).toBe(false);
+  });
+
+  it('includes CardBeat.phone entrance, hold float, space build, and adaptive sub-frame sampling', () => {
+    const p = project();
+    p.beats[2] = {
+      id: 'card',
+      type: 'card',
+      durationFrames: 90,
+      enabled: true,
+      text: 'End',
+      background: '#fff',
+      color: '#000',
+      fadeInFrames: 16,
+      phone: {
+        device: { kind: 'webgl3d', finish: 'natural-titanium', turn: { holdFloatDeg: 1 } },
+        entrance: { direction: 'bottom', startFrame: 6, durationFrames: 22, easing: 'easeOutQuint' },
+        layout: { '16x9': { cx: 960, cy: 1180, height: 1520 } },
+        screen: [{ kind: 'space', atFrame: 0, template: 'sharedSpace', space: 'muse-network', animate: true }],
+        screenStartFrame: 28,
+        contactShadow: false,
+      },
+    };
+    const tl = buildTimeline(p);
+    const cardStart = tl.beats[2]!.start;
+    const fmt16x9 = getFormat('16x9');
+
+    const phoneLayerSpans = motionSpans(p, tl, 'phone', 'en-US').filter((s) => s.beatId === 'card');
+    expect(phoneLayerSpans.map((s) => s.reason)).toEqual(['phone entrance', 'phone hold float', 'space build']);
+    expect(phoneLayerSpans[0]).toEqual({ beatId: 'card', reason: 'phone entrance', from: cardStart + 6, to: cardStart + 28 });
+
+    const combinedSpans = motionSpans(p, tl, 'combined', 'en-US').filter((s) => s.beatId === 'card');
+    expect(combinedSpans.map((s) => s.reason)).toEqual(['card fade-in', 'phone entrance', 'phone hold float', 'space build']);
+
+    // Bubbles layer stays unaffected by composite CardBeat.phone.
+    expect(motionSpans(p, tl, 'bubbles', 'en-US').filter((s) => s.beatId === 'card')).toEqual([]);
+
+    // Fast entrance frames get adaptive sub-frame samples on combined/phone layers, then return to base after settle.
+    const rising = samplesForFrame(p, tl, cardStart + 8, 'combined', fmt16x9, ON, shutterBounds(tl, cardStart + 8, 'combined'));
+    const settled = samplesForFrame(p, tl, cardStart + 40, 'combined', fmt16x9, ON, shutterBounds(tl, cardStart + 40, 'combined'));
+    expect(rising).toBeGreaterThan(ON.samples);
+    expect(settled).toBe(ON.samples);
+  });
+
+  it('gives top-level deviceOverlays full 180° motion blur, clean mount/unmount shutter bounds, and adaptive sub-frame sampling', () => {
+    const p = project();
+    p.beats[2] = {
+      id: 'card',
+      type: 'card',
+      durationFrames: 144,
+      enabled: true,
+      text: 'End',
+      background: '#fff',
+      color: '#000',
+      fadeInFrames: 16,
+    };
+    const cardStart = 48 + 60; // 108
+    const ovStart = cardStart + 44; // 152
+    p.deviceOverlays = [
+      {
+        id: 'muse-network-phone',
+        label: 'Muse Network UI (phone)',
+        enabled: true,
+        startFrame: ovStart,
+        durationFrames: 100,
+        device: { kind: 'webgl3d', finish: 'natural-titanium', turn: { holdFloatDeg: 1 } },
+        entrance: { direction: 'bottom', startFrame: 0, durationFrames: 24, easing: 'easeOutQuint' },
+        layout: { '16x9': { cx: 960, cy: 1025, height: 1600 } },
+        screen: [{ kind: 'space', atFrame: 0, template: 'sharedSpace', space: 'muse-network', animate: true }],
+        screenStartFrame: 24,
+        contactShadow: false,
+      },
+    ];
+    const tl = buildTimeline(p);
+    const fmt16x9 = getFormat('16x9');
+    const all = range(0, tl.durationFrames);
+
+    const ovSpansPhone = motionSpans(p, tl, 'phone', 'en-US').filter((s) => s.beatId === 'muse-network-phone');
+    expect(ovSpansPhone.map((s) => s.reason)).toEqual(['phone entrance', 'phone hold float', 'space build']);
+    expect(ovSpansPhone[0]).toEqual({ beatId: 'muse-network-phone', reason: 'phone entrance', from: ovStart, to: ovStart + 24 });
+
+    // Moving frames include the overlay's entrance frames and never leak before ovStart.
+    const movingPhone = movingFrames(tl, ovSpansPhone, all, ON);
+    expect(movingPhone.has(ovStart - 1)).toBe(false);
+    expect(movingPhone.has(ovStart)).toBe(true);
+    expect(movingPhone.has(ovStart + 6)).toBe(true);
+
+    // Bubbles layer ignores deviceOverlays completely.
+    expect(motionSpans(p, tl, 'bubbles', 'en-US').filter((s) => s.beatId === 'muse-network-phone')).toEqual([]);
+
+    // Shutter bounds never cross the overlay's mount cut at ovStart.
+    expect(shutterBounds(tl, ovStart - 1, 'combined')[1]).toBeCloseTo(ovStart - CUT_EPSILON, 4);
+    expect(shutterBounds(tl, ovStart, 'combined')[0]).toBe(ovStart);
+
+    // Fast entrance frames get adaptive sub-frame samples, then drop back to base after settle.
+    const rising = samplesForFrame(p, tl, ovStart + 2, 'combined', fmt16x9, ON, shutterBounds(tl, ovStart + 2, 'combined'));
+    const settled = samplesForFrame(p, tl, ovStart + 40, 'combined', fmt16x9, ON, shutterBounds(tl, ovStart + 40, 'combined'));
+    expect(rising).toBeGreaterThan(ON.samples);
+    expect(settled).toBe(ON.samples);
+  });
+});
+
+describe('3D keyframe poses (dual-phone orbital focus swaps)', () => {
+  const fmt16x9 = getFormat('16x9');
+
+  it('adds motion spans, orbital arc travel, and adaptive sub-frame samples for animated Dual-Phone poses', () => {
+    const p = project();
+    p.beats = [
+      { id: 'bg', type: 'card', durationFrames: 120, enabled: true, text: '', background: '#fff', color: '#000', fadeInFrames: 0 },
+    ];
+    p.deviceOverlays = [
+      {
+        id: 'phone-a',
+        label: 'Phone A',
+        enabled: true,
+        startFrame: 0,
+        durationFrames: 120,
+        lane: 0,
+        zOrder: 0,
+        device: { kind: 'webgl3d', finish: 'cobalt' },
+        entrance: { direction: 'none', startFrame: 0, durationFrames: 0, easing: 'linear' },
+        layout: { '16x9': { cx: 960, cy: 540, height: 880 } },
+        poses: [
+          {
+            id: 'swap-a',
+            startFrame: 40,
+            durationFrames: 16,
+            easing: 'easeInOutCubic',
+            layout: { '16x9': { cx: 560, cy: 560, height: 670 } },
+            yawDeg: -16,
+            depth: -1,
+            arcX: -0.65,
+            opacity: 0.55,
+          },
+        ],
+        screen: [],
+        screenStartFrame: 0,
+      },
+      {
+        id: 'phone-b',
+        label: 'Phone B',
+        enabled: true,
+        startFrame: 0,
+        durationFrames: 120,
+        lane: 1,
+        zOrder: 1,
+        device: { kind: 'webgl3d', finish: 'terracotta' },
+        entrance: { direction: 'none', startFrame: 0, durationFrames: 0, easing: 'linear' },
+        layout: { '16x9': { cx: 1360, cy: 560, height: 670 } },
+        poses: [
+          { id: 'init-b', startFrame: 0, durationFrames: 0, easing: 'easeInOutCubic', depth: -1, opacity: 0.55 },
+          {
+            id: 'swap-b',
+            startFrame: 40,
+            durationFrames: 16,
+            easing: 'easeInOutCubic',
+            layout: { '16x9': { cx: 960, cy: 540, height: 880 } },
+            yawDeg: 6,
+            depth: 0,
+            arcX: 0.65,
+            opacity: 1,
+          },
+        ],
+        screen: [],
+        screenStartFrame: 0,
+      },
+    ];
+
+    const tl = buildTimeline(p);
+    const spans = motionSpans(p, tl, 'phone', 'en-US');
+    expect(spans).toEqual([
+      { beatId: 'phone-a', reason: 'phone pose', from: 40, to: 56 },
+      { beatId: 'phone-b', reason: 'phone pose', from: 40, to: 56 },
+    ]);
+
+    const moving = movingFrames(tl, spans, range(0, 120), ON);
+    expect(moving.has(30)).toBe(false);
+    expect(moving.has(40)).toBe(true);
+    expect(moving.has(48)).toBe(true);
+    expect(moving.has(56)).toBe(true);
+    expect(moving.has(70)).toBe(false);
+
+    // Mid-swap orbital travel raises sub-frame count above base 7; settled frames drop back to 7.
+    const midSwapSamples = samplesForFrame(p, tl, 48, 'combined', fmt16x9, ON, shutterBounds(tl, 48, 'combined'));
+    const settledSamples = samplesForFrame(p, tl, 70, 'combined', fmt16x9, ON, shutterBounds(tl, 70, 'combined'));
+    expect(midSwapSamples).toBeGreaterThan(ON.samples);
+    expect(settledSamples).toBe(ON.samples);
+
+    // Pure orbital arcX bow (same start/end cx) still registers real pixel travel rather than cancelling out.
+    const pureArc = project({
+      entrance: { direction: 'none', startFrame: 0, durationFrames: 0, easing: 'linear' },
+      layout: { '16x9': { cx: 960, cy: 540, height: 800 } },
+      poses: [{ id: 'arc', startFrame: 10, durationFrames: 20, easing: 'linear', arcX: 0.5 }],
+    });
+    const arcPhone = pureArc.beats[0] as PhoneBeat;
+    expect(phoneTravelPx(pureArc, arcPhone, fmt16x9, 10, 30)).toBeGreaterThan(300);
+  });
+
+  it('clamps shutterBounds and ignores travel across hard-cut poses (durationFrames === 0)', () => {
+    const hardCut = project({
+      entrance: { direction: 'none', startFrame: 0, durationFrames: 0, easing: 'linear' },
+      layout: { '16x9': { cx: 960, cy: 540, height: 880 } },
+      poses: [
+        { id: 'init', startFrame: 0, durationFrames: 0, easing: 'linear', depth: -1 },
+        {
+          id: 'snap',
+          startFrame: 20,
+          durationFrames: 0,
+          easing: 'linear',
+          layout: { '16x9': { cx: 600, cy: 540, height: 680 } },
+          yawDeg: -14,
+          depth: 0,
+        },
+      ],
+    });
+    const tl = buildTimeline(hardCut);
+    const phone = hardCut.beats[0] as PhoneBeat;
+
+    // Only interior hard cuts (0 < startFrame < durationFrames) trigger shutter bounds; startFrame: 0 is ignored.
+    expect(poseCuts(phone.poses, phone.durationFrames)).toEqual([20]);
+    expect(motionSpans(hardCut, tl, 'phone', 'en-US').some((s) => s.reason === 'phone pose')).toBe(false);
+    expect(phoneTravelPx(hardCut, phone, fmt16x9, 19.5, 20.5)).toBe(0);
+    expect(shutterBounds(tl, 19, 'phone')).toEqual([0, 20 - CUT_EPSILON]);
+    expect(shutterBounds(tl, 20, 'combined')).toEqual([20, 30 - CUT_EPSILON]);
+    // Bubbles layer does not draw the phone, so phone pose cuts do not clamp it.
+    expect(shutterBounds(tl, 20, 'bubbles')).toEqual([0, 48 - CUT_EPSILON]);
+
+    const beforeCut = shutterSamples(19, { samples: 7, shutterAngle: 360 }, shutterBounds(tl, 19, 'phone'));
+    const atCut = shutterSamples(20, { samples: 7, shutterAngle: 360 }, shutterBounds(tl, 20, 'phone'));
+    expect(Math.max(...beforeCut.map((s) => s.time))).toBeLessThan(20);
+    expect(Math.min(...atCut.map((s) => s.time))).toBe(20);
   });
 });

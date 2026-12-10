@@ -2,7 +2,7 @@ import { toast as sonner } from 'sonner';
 import { FORMAT_IDS } from '../engine/formats';
 import { listLocales } from '../engine/locale';
 import { safeParseProject, type FormatId, type Project } from '../engine/schema';
-import { commitBoundary, getTimeline, update } from './actions';
+import { commitBoundary, getTimeline, sanitizeSelection, update } from './actions';
 import { api, ApiError } from './api';
 import { getState, setState, toast, useEditor, type Selection } from './store';
 
@@ -97,6 +97,7 @@ export async function openProject(key: string, opts?: { forceReload?: boolean })
       saveError: null,
       lastSavedAt: null,
       selection,
+      selectedLineIds: [],
       frame: posterFrame(project),
       playing: false,
       format,
@@ -243,12 +244,17 @@ async function syncFromDisk(): Promise<void> {
     if (mine.ok && canonical(mine.project) === canonical(parsed.project)) return;
     const project = parsed.project;
     const last = Math.max(0, getTimeline(project).durationFrames - 1);
+    const stillSelected =
+      (cur.selection.deviceOverlayId && (project.deviceOverlays ?? []).some((o) => o.id === cur.selection.deviceOverlayId)) ||
+      project.beats.some((b) => b.id === cur.selection.beatId);
+    const nextSel = stillSelected ? sanitizeSelection(cur.selection, project) : initialSelection(project);
     commitBoundary();
     setState({
       project,
       past: [],
       future: [],
-      selection: project.beats.some((b) => b.id === cur.selection.beatId) ? cur.selection : initialSelection(project),
+      selection: nextSel,
+      selectedLineIds: nextSel.selectedLineIds ?? [],
       frame: Math.min(cur.frame, last),
       locale: listLocales(project).includes(cur.locale) ? cur.locale : project.defaultLocale,
       bubbleBoxes: [],

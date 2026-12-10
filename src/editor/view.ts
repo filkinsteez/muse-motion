@@ -13,6 +13,8 @@ export interface ViewState {
   trimPreview: { beatId: string; trim: number } | null;
   /** Something is being dragged on the stage: shows the ghost UI boundaries and, when snapped, the center guides. */
   stageDrag: { snapX: boolean; snapY: boolean } | null;
+  /** Emitted when clicking a timeline transition pill so the inspector expands the Transitions section. */
+  transitionFocus: { beatId: string; seq: number } | null;
 }
 
 function storedPlatform(): PlatformChoice {
@@ -26,6 +28,7 @@ export const useView = create<ViewState>()(() => ({
   snapPreview: null,
   trimPreview: null,
   stageDrag: null,
+  transitionFocus: null,
 }));
 
 export const getView = useView.getState;

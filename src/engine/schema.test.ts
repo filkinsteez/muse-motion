@@ -133,9 +133,369 @@ describe('schema', () => {
     const parsed = parseProject({ id: 'card-inline', name: 'Card Inline', beats: [inlineCard] });
     expect(parsed.beats[0]).toMatchObject(inlineCard);
     expect(safeParseProject({ id: 'ok', name: 'OK', beats: [{ ...inlineCard, plateCrop: { zoom: 8, x: 0.5, y: 0.44 } }] }).ok).toBe(true);
+    expect(
+      parseProject({
+        id: 'card-locale-plate',
+        name: 'Card Locale Plate',
+        beats: [{ ...inlineCard, localePlates: { 'ja-JP': 'closing-clip-ja' }, localePlateTrims: { 'ja-JP': 14 } }],
+      }).beats[0],
+    ).toMatchObject({ localePlates: { 'ja-JP': 'closing-clip-ja' }, localePlateTrims: { 'ja-JP': 14 } });
+    expect(
+      safeParseProject({ id: 'bad', name: 'Bad', beats: [{ ...inlineCard, localePlateTrims: { 'ja-JP': -1 } }] }).ok,
+    ).toBe(false);
     expect(safeParseProject({ id: 'bad', name: 'Bad', beats: [{ ...inlineCard, plateStyle: 'floating' }] }).ok).toBe(false);
     expect(safeParseProject({ id: 'bad', name: 'Bad', beats: [{ ...inlineCard, plateCrop: { zoom: 10 } }] }).ok).toBe(false);
     expect(safeParseProject({ id: 'bad', name: 'Bad', beats: [{ ...inlineCard, plateSize: 0.1 }] }).ok).toBe(false);
+  });
+
+  it('parses CardBeat.phone overlay with webgl3d + muse-network space and rejects invalid phone fields', () => {
+    const compositeCard = {
+      id: 'end-card',
+      type: 'card',
+      durationFrames: 90,
+      text: 'Bring your people {{plate}} and plans together, with Muse Network.',
+      background: '#FFFFFF',
+      color: '#111112',
+      plate: 'closing-clip',
+      plateStyle: 'inline',
+      positions: { '16x9': { x: 960, y: 225 } },
+      phone: {
+        device: { kind: 'webgl3d', finish: 'natural-titanium' },
+        entrance: { direction: 'bottom', startFrame: 6, durationFrames: 22, easing: 'easeOutQuint' },
+        layout: { '16x9': { cx: 960, cy: 1180, height: 1520 } },
+        screen: [{ kind: 'space', atFrame: 0, space: 'muse-network', animate: true }],
+        screenStartFrame: 28,
+      },
+    };
+    const parsed = parseProject({ id: 'card-phone', name: 'Card Phone', beats: [compositeCard] });
+    expect(parsed.beats[0]).toMatchObject({
+      phone: {
+        device: { kind: 'webgl3d', finish: 'natural-titanium' },
+        entrance: { direction: 'bottom', startFrame: 6, durationFrames: 22, easing: 'easeOutQuint' },
+        layout: { '16x9': { cx: 960, cy: 1180, height: 1520 } },
+        screen: [{ kind: 'space', atFrame: 0, template: 'sharedSpace', space: 'muse-network', animate: true }],
+        screenStartFrame: 28,
+      },
+    });
+
+    // Defaults device to webgl3d and screenStartFrame to 0 when omitted
+    const minimal = parseProject({
+      id: 'card-phone-min',
+      name: 'Min',
+      beats: [
+        {
+          ...compositeCard,
+          phone: { entrance: { direction: 'bottom', startFrame: 0, durationFrames: 20, easing: 'easeOutQuint' } },
+        },
+      ],
+    });
+    const minBeat = minimal.beats[0];
+    expect(minBeat?.type === 'card' ? minBeat.phone : undefined).toMatchObject({
+      device: { kind: 'webgl3d' },
+      layout: {},
+      screen: [],
+      screenStartFrame: 0,
+    });
+
+    // Rejects invalid entrance direction or unknown space id
+    expect(
+      safeParseProject({
+        id: 'bad',
+        name: 'Bad',
+        beats: [{ ...compositeCard, phone: { ...compositeCard.phone, entrance: { direction: 'diagonal', startFrame: 0, durationFrames: 10, easing: 'linear' } } }],
+      }).ok,
+    ).toBe(false);
+    expect(
+      safeParseProject({
+        id: 'bad',
+        name: 'Bad',
+        beats: [{ ...compositeCard, phone: { ...compositeCard.phone, screen: [{ kind: 'space', atFrame: 0, space: 'unknown-space' }] } }],
+      }).ok,
+    ).toBe(false);
+  });
+
+  it('parses top-level deviceOverlays, defaults to [] when omitted, and rejects invalid entries', () => {
+    const without = parseProject({ id: 'no-ov', name: 'No Overlays', beats: [] });
+    expect(without.deviceOverlays).toEqual([]);
+
+    const withOverlay = parseProject({
+      id: 'with-ov',
+      name: 'With Overlays',
+      beats: [
+        { id: 'end-card', type: 'card', durationFrames: 144, text: 'Muse', background: '#FFFFFF', color: '#111112' },
+      ],
+      deviceOverlays: [
+        {
+          id: 'muse-network-phone',
+          label: 'Muse Network UI (phone)',
+          startFrame: 44,
+          durationFrames: 100,
+          device: { kind: 'webgl3d', finish: 'natural-titanium' },
+          entrance: { direction: 'bottom', startFrame: 0, durationFrames: 24, easing: 'easeOutQuint' },
+          layout: { '16x9': { cx: 960, cy: 1025, height: 1600 } },
+          screen: [{ kind: 'space', atFrame: 0, space: 'muse-network', animate: true }],
+          screenStartFrame: 24,
+        },
+      ],
+    });
+    expect(withOverlay.deviceOverlays).toHaveLength(1);
+    expect(withOverlay.deviceOverlays?.[0]).toMatchObject({
+      id: 'muse-network-phone',
+      enabled: true,
+      startFrame: 44,
+      durationFrames: 100,
+      device: { kind: 'webgl3d', finish: 'natural-titanium' },
+      screen: [{ kind: 'space', atFrame: 0, template: 'sharedSpace', space: 'muse-network', animate: true }],
+      screenStartFrame: 24,
+    });
+
+    // Rejects negative startFrame, negative durationFrames, bad entrance direction, or unknown space id
+    const baseOv = {
+      id: 'ov1',
+      startFrame: 10,
+      durationFrames: 48,
+      entrance: { direction: 'bottom', startFrame: 0, durationFrames: 12, easing: 'easeOutQuint' },
+    };
+    expect(safeParseProject({ id: 'b', name: 'B', deviceOverlays: [{ ...baseOv, startFrame: -1 }] }).ok).toBe(false);
+    expect(safeParseProject({ id: 'b', name: 'B', deviceOverlays: [{ ...baseOv, durationFrames: -5 }] }).ok).toBe(false);
+    expect(
+      safeParseProject({
+        id: 'b',
+        name: 'B',
+        deviceOverlays: [{ ...baseOv, entrance: { direction: 'diagonal', startFrame: 0, durationFrames: 12, easing: 'linear' } }],
+      }).ok,
+    ).toBe(false);
+    expect(
+      safeParseProject({
+        id: 'b',
+        name: 'B',
+        deviceOverlays: [{ ...baseOv, screen: [{ kind: 'space', atFrame: 0, space: 'unknown-space' }] }],
+      }).ok,
+    ).toBe(false);
+  });
+
+  it('parses top-level deviceOverlays, defaults to [] when omitted, and rejects invalid entries', () => {
+    const without = parseProject({ id: 'no-ov', name: 'No Overlays', beats: [] });
+    expect(without.deviceOverlays).toEqual([]);
+
+    const withOverlay = parseProject({
+      id: 'with-ov',
+      name: 'With Overlays',
+      beats: [
+        { id: 'end-card', type: 'card', durationFrames: 144, text: 'Muse', background: '#FFFFFF', color: '#111112' },
+      ],
+      deviceOverlays: [
+        {
+          id: 'muse-network-phone',
+          label: 'Muse Network UI (phone)',
+          startFrame: 44,
+          durationFrames: 100,
+          device: { kind: 'webgl3d', finish: 'natural-titanium' },
+          entrance: { direction: 'bottom', startFrame: 0, durationFrames: 24, easing: 'easeOutQuint' },
+          layout: { '16x9': { cx: 960, cy: 1025, height: 1600 } },
+          screen: [{ kind: 'space', atFrame: 0, space: 'muse-network', animate: true }],
+          screenStartFrame: 24,
+        },
+      ],
+    });
+    expect(withOverlay.deviceOverlays).toHaveLength(1);
+    expect(withOverlay.deviceOverlays?.[0]).toMatchObject({
+      id: 'muse-network-phone',
+      enabled: true,
+      startFrame: 44,
+      durationFrames: 100,
+      device: { kind: 'webgl3d', finish: 'natural-titanium' },
+      screen: [{ kind: 'space', atFrame: 0, template: 'sharedSpace', space: 'muse-network', animate: true }],
+      screenStartFrame: 24,
+    });
+
+    // Rejects negative startFrame, negative durationFrames, bad entrance direction, or unknown space id
+    const baseOv = {
+      id: 'ov1',
+      startFrame: 10,
+      durationFrames: 48,
+      entrance: { direction: 'bottom', startFrame: 0, durationFrames: 12, easing: 'easeOutQuint' },
+    };
+    expect(safeParseProject({ id: 'b', name: 'B', deviceOverlays: [{ ...baseOv, startFrame: -1 }] }).ok).toBe(false);
+    expect(safeParseProject({ id: 'b', name: 'B', deviceOverlays: [{ ...baseOv, durationFrames: -5 }] }).ok).toBe(false);
+    expect(
+      safeParseProject({
+        id: 'b',
+        name: 'B',
+        deviceOverlays: [{ ...baseOv, entrance: { direction: 'diagonal', startFrame: 0, durationFrames: 12, easing: 'linear' } }],
+      }).ok,
+    ).toBe(false);
+    expect(
+      safeParseProject({
+        id: 'b',
+        name: 'B',
+        deviceOverlays: [{ ...baseOv, screen: [{ kind: 'space', atFrame: 0, space: 'unknown-space' }] }],
+      }).ok,
+    ).toBe(false);
+  });
+
+  it('parses inTransition and outTransition on phone, scene, and card beats and rejects invalid settings', () => {
+    const diveOut = { kind: 'lens-warp', direction: 'in', durationFrames: 8, zoom: 2.4, warp: 0.75, focusX: 0.5, focusY: 0.45 };
+    const diveIn = { kind: 'lens-warp', direction: 'in', durationFrames: 10, zoom: 0.72, warp: 0.65 };
+    const pullOut = { kind: 'velocity', direction: 'out', durationFrames: 8, zoom: 0.68 };
+    const pullIn = { kind: 'lens-warp', direction: 'out', durationFrames: 10, zoom: 1.85, warp: 0.6 };
+
+    const parsed = parseProject({
+      id: 'transitions',
+      name: 'Transitions',
+      beats: [
+        {
+          id: 'p',
+          type: 'phone',
+          durationFrames: 48,
+          entrance: { direction: 'none', startFrame: 0, durationFrames: 0, easing: 'linear' },
+          outTransition: diveOut,
+        },
+        {
+          id: 's',
+          type: 'scene',
+          durationFrames: 60,
+          conversation: 'c',
+          inTransition: diveIn,
+          outTransition: pullOut,
+        },
+        {
+          id: 'c',
+          type: 'card',
+          durationFrames: 36,
+          text: 'Muse',
+          background: '#FFFFFF',
+          color: '#111112',
+          inTransition: pullIn,
+        },
+      ],
+    });
+    expect(parsed.beats[0]).toMatchObject({ outTransition: diveOut });
+    expect(parsed.beats[1]).toMatchObject({ inTransition: diveIn, outTransition: pullOut });
+    expect(parsed.beats[2]).toMatchObject({ inTransition: pullIn });
+
+    const withOut = (tr: object) => ({
+      id: 'bad-tr',
+      name: 'Bad',
+      beats: [{ id: 'c', type: 'card', durationFrames: 36, text: 'X', background: '#fff', color: '#000', outTransition: tr }],
+    });
+    for (const bad of [
+      { ...diveOut, kind: 'swirl' },
+      { ...diveOut, direction: 'sideways' },
+      { ...diveOut, durationFrames: -2 },
+      { ...diveOut, durationFrames: 3.5 },
+      { ...diveOut, zoom: 0 },
+      { ...diveOut, warp: 1.5 },
+      { ...diveOut, focusX: -0.1 },
+      { ...diveOut, focusY: 1.2 },
+    ]) {
+      expect(safeParseProject(withOut(bad)).ok).toBe(false);
+    }
+  });
+
+  it('parses all 10 studio 3D finishes, Phone3DKeyframePose, and dual-phone metadata on DeviceOverlay and PhoneBeat', () => {
+    const allFinishes = [
+      'natural-titanium',
+      'black-titanium',
+      'silver',
+      'desert-titanium',
+      'obsidian',
+      'cobalt',
+      'terracotta',
+      'alpine-sage',
+      'deep-plum',
+      'starlight-cream',
+    ] as const;
+
+    const overlays = allFinishes.map((finish, idx) => ({
+      id: `phone-${idx}`,
+      label: `Phone ${idx}`,
+      startFrame: idx * 10,
+      durationFrames: 96,
+      lane: idx % 2,
+      zOrder: idx,
+      pairId: 'pair-1',
+      owner: idx % 2 === 0 ? 'sara' : 'ed',
+      device: { kind: 'webgl3d' as const, finish },
+      entrance: { direction: 'bottom' as const, startFrame: 0, durationFrames: 20, easing: 'easeOutQuint' as const },
+      poses: [
+        {
+          id: `pose-${idx}`,
+          startFrame: 40,
+          durationFrames: 24,
+          easing: 'easeInOutCubic' as const,
+          layout: { '16x9': { cx: 960, cy: 540, height: 880 } },
+          yawDeg: -10,
+          pitchDeg: 4,
+          rollDeg: -2,
+          depth: -1,
+          arcX: -0.55,
+          arcY: 0.04,
+          opacity: 0.55,
+        },
+      ],
+      layout: { '16x9': { cx: 650, cy: 540, height: 840 } },
+      screen: [],
+      screenStartFrame: 20,
+    }));
+
+    const parsed = parseProject({
+      id: 'dual-phone-schema',
+      name: 'Dual Phone Schema',
+      beats: [
+        {
+          id: 'p1',
+          type: 'phone',
+          durationFrames: 96,
+          owner: 'sara',
+          device: { kind: 'webgl3d', finish: 'cobalt' },
+          entrance: { direction: 'none', startFrame: 0, durationFrames: 0, easing: 'linear' },
+          poses: [{ id: 'p-pose', startFrame: 12, durationFrames: 24, easing: 'easeOutCubic', depth: -0.5, opacity: 0.7 }],
+        },
+      ],
+      deviceOverlays: overlays,
+    });
+    expect(parsed.deviceOverlays).toHaveLength(10);
+    expect(parsed.deviceOverlays?.[5]).toMatchObject({
+      device: { kind: 'webgl3d', finish: 'cobalt' },
+      lane: 1,
+      zOrder: 5,
+      pairId: 'pair-1',
+      owner: 'ed',
+    });
+    expect(parsed.deviceOverlays?.[5]?.poses?.[0]).toMatchObject({
+      id: 'pose-5',
+      depth: -1,
+      arcX: -0.55,
+      opacity: 0.55,
+    });
+    expect(parsed.beats[0]).toMatchObject({ owner: 'sara' });
+
+    // Rejects unknown finishes and invalid pose bounds
+    const baseOv = overlays[0]!;
+    expect(safeParseProject({ id: 'b', name: 'B', deviceOverlays: [{ ...baseOv, device: { kind: 'webgl3d', finish: 'neon-pink' } }] }).ok).toBe(false);
+    expect(safeParseProject({ id: 'b', name: 'B', deviceOverlays: [{ ...baseOv, lane: -1 }] }).ok).toBe(false);
+    expect(
+      safeParseProject({
+        id: 'b',
+        name: 'B',
+        deviceOverlays: [{ ...baseOv, poses: [{ ...baseOv.poses[0]!, opacity: 1.5 }] }],
+      }).ok,
+    ).toBe(false);
+    expect(
+      safeParseProject({
+        id: 'b',
+        name: 'B',
+        deviceOverlays: [{ ...baseOv, poses: [{ ...baseOv.poses[0]!, opacity: -0.1 }] }],
+      }).ok,
+    ).toBe(false);
+    expect(
+      safeParseProject({
+        id: 'b',
+        name: 'B',
+        deviceOverlays: [{ ...baseOv, poses: [{ ...baseOv.poses[0]!, id: '' }] }],
+      }).ok,
+    ).toBe(false);
   });
 
   it('migrateProject stamps a missing schemaVersion and leaves others alone', () => {

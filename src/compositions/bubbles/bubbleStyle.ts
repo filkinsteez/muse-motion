@@ -28,9 +28,12 @@ export function blockStyle(align: Anchor['align']): CSSProperties {
 }
 
 export function labelStyle(m: BubbleMetrics, align: Anchor['align'], color: string): CSSProperties {
+  const pillPadX = Math.round(m.labelFontSize * 0.42);
+  const insetMargin = Math.max(0, Math.round(m.labelInset - pillPadX));
   return {
     ...TEXT_RESET,
-    display: 'block',
+    display: 'inline-flex',
+    alignItems: 'center',
     fontSize: m.labelFontSize,
     lineHeight: `${m.labelLineHeight}px`,
     height: m.labelLineHeight,
@@ -38,8 +41,16 @@ export function labelStyle(m: BubbleMetrics, align: Anchor['align'], color: stri
     letterSpacing: '0.01em',
     whiteSpace: 'nowrap',
     color,
-    paddingLeft: align === 'left' ? m.labelInset : 0,
-    paddingRight: align === 'right' ? m.labelInset : 0,
+    background: 'rgba(255, 255, 255, 0.9)',
+    backdropFilter: 'blur(6px)',
+    WebkitBackdropFilter: 'blur(6px)',
+    borderRadius: 9999,
+    boxShadow: '0 0 4px 1px rgba(255, 255, 255, 0.85)',
+    textShadow: '0 0 4px rgba(255, 255, 255, 0.95), 0 0 1px rgba(255, 255, 255, 0.95)',
+    paddingLeft: pillPadX,
+    paddingRight: pillPadX,
+    marginLeft: align === 'left' ? insetMargin : 0,
+    marginRight: align === 'right' ? insetMargin : 0,
     marginBottom: m.labelGap,
   };
 }

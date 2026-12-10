@@ -14,13 +14,13 @@ import {
   type TypingPlan,
 } from './timeline';
 
-const user = (inFrame: number): ChatLine => ({ inFrame, typing: false, kind: 'user' });
+const user = (inFrame: number, typing = false): ChatLine => ({ inFrame, typing, kind: 'user' });
 const agent = (inFrame: number, typing = false): ChatLine => ({ inFrame, typing, kind: 'agent' });
 
 describe('chatTimeline', () => {
   it('types an opening user line from its inFrame for 2.8 s, pauses, sends it, then lands replies at their inFrame', () => {
     const tl = chatTimeline([user(0), agent(90)], 24);
-    expect(tl.intro).toEqual({ typeStart: 0, typeEnd: 67, send: 73 });
+    expect(tl.intro).toEqual({ lineIndex: 0, typeStart: 0, typeEnd: 67, send: 73 });
     expect(tl.rows).toEqual([
       { kind: 'user', appear: 73, start: 73 },
       { kind: 'agent', appear: 90, start: 90 },
@@ -28,14 +28,14 @@ describe('chatTimeline', () => {
   });
 
   it('honours custom typing and send-pause times', () => {
-    expect(chatTimeline([user(10)], 24, { typeSeconds: 2.5 }).intro).toEqual({ typeStart: 10, typeEnd: 70, send: 76 });
-    expect(chatTimeline([user(10)], 24, { sendPauseSeconds: 0.5 }).intro).toEqual({ typeStart: 10, typeEnd: 77, send: 89 });
-    expect(chatTimeline([user(10)], 24, { sendPauseSeconds: 0 }).intro).toEqual({ typeStart: 10, typeEnd: 77, send: 77 });
+    expect(chatTimeline([user(10)], 24, { typeSeconds: 2.5 }).intro).toEqual({ lineIndex: 0, typeStart: 10, typeEnd: 70, send: 76 });
+    expect(chatTimeline([user(10)], 24, { sendPauseSeconds: 0.5 }).intro).toEqual({ lineIndex: 0, typeStart: 10, typeEnd: 77, send: 89 });
+    expect(chatTimeline([user(10)], 24, { sendPauseSeconds: 0 }).intro).toEqual({ lineIndex: 0, typeStart: 10, typeEnd: 77, send: 77 });
   });
 
   it('sends the opening at its inFrame, untyped and without a pause, when typeSeconds is 0', () => {
     const tl = chatTimeline([user(5), agent(30)], 24, { typeSeconds: 0, sendPauseSeconds: 2 });
-    expect(tl.intro).toEqual({ typeStart: 5, typeEnd: 5, send: 5 });
+    expect(tl.intro).toEqual({ lineIndex: 0, typeStart: 5, typeEnd: 5, send: 5 });
     expect(tl.rows.map((r) => r.appear)).toEqual([5, 30]);
   });
 
@@ -46,15 +46,37 @@ describe('chatTimeline', () => {
     expect(later.rows[1]).toEqual({ kind: 'agent', appear: 90, start: 74 });
   });
 
-  it('has no typed opening or keyboard when the Muse speaks first', () => {
+  it('has no typed opening or keyboard when the Muse speaks first without a typed user reply', () => {
     const tl = chatTimeline([agent(5), user(30)], 24);
     expect(tl.intro).toBeNull();
     expect(tl.rows.map((r) => r.appear)).toEqual([5, 30]);
     expect(keyboardProgress(0, tl.intro, 24)).toBe(1);
   });
 
+  it('types a proactive agent-first chat user reply when typing is true and delays following replies', () => {
+    const tl = chatTimeline([agent(0), user(20, true), agent(80)], 24, { typeSeconds: 1.5, sendPauseSeconds: 0.25 });
+    expect(tl.intro).toEqual({ lineIndex: 1, typeStart: 20, typeEnd: 56, send: 62 });
+    expect(tl.rows).toEqual([
+      { kind: 'agent', appear: 0, start: 0 },
+      { kind: 'user', appear: 62, start: 62 },
+      { kind: 'agent', appear: 80, start: 80 },
+    ]);
+    // Following agent line never lands before the sent user reply.
+    const clamped = chatTimeline([agent(0), user(20, true), agent(80)], 24);
+    expect(clamped.intro).toEqual({ lineIndex: 1, typeStart: 20, typeEnd: 87, send: 93 });
+    expect(clamped.rows).toEqual([
+      { kind: 'agent', appear: 0, start: 0 },
+      { kind: 'user', appear: 93, start: 93 },
+      { kind: 'agent', appear: 93, start: 93 },
+    ]);
+    // The sent user reply rises out from behind the composer, while agent lines settle normally.
+    const sent = rowFrames(tl, [44, 66, 44], 44, 12, 62, 24)[1]!.riseY;
+    const proactive = rowFrames(tl, [44, 66, 44], 44, 12, 0, 24)[0]!.riseY;
+    expect(sent / proactive).toBeCloseTo(2.4, 9);
+  });
+
   it('scales its timing with fps', () => {
-    expect(chatTimeline([user(0)], 60).intro).toEqual({ typeStart: 0, typeEnd: 168, send: 183 });
+    expect(chatTimeline([user(0)], 60).intro).toEqual({ lineIndex: 0, typeStart: 0, typeEnd: 168, send: 183 });
   });
 });
 

@@ -1,11 +1,12 @@
 import { ActionButton, SegmentedControl, SegmentedControlItem } from '@react-spectrum/s2';
 import { ArrowDownToLineIcon, ArrowLeftIcon, RotateCcwIcon, Trash2Icon } from 'lucide-react';
 import { punchInMode, resolvePunchInForFormat } from '../../compositions/device/motion';
-import type { PhoneBeat, PhonePunchIn, PhonePunchInFraming, PhonePunchInMode } from '../../engine/schema';
-import { currentResolvedBeat, resolvedBeat, seek, select, setPlaying } from '../../editor/actions';
+import type { DeviceOverlay, PhoneBeat, PhonePunchIn, PhonePunchInFraming, PhonePunchInMode } from '../../engine/schema';
+import { currentResolvedBeat, resolvedBeat, resolvedDeviceOverlay, seek, select, setPlaying } from '../../editor/actions';
 import { editBeat } from '../../editor/inspector/common';
 import { beatName } from '../../editor/model/beats';
 import { getState, toast, useEditor, useProject } from '../../editor/store';
+import { deviceOverlayName, editDeviceOverlay } from '../../editor/timeline/deviceOverlayOps';
 import { DialGroup, DialScrub, DialSecondsScrub } from '../components/DialScrub';
 
 const ZOOM_FRAMES = 18;
@@ -21,16 +22,19 @@ export function resolvePunchInMode(p: PhonePunchIn): PhonePunchInMode {
  * (yaw/pitch/roll) so the tilt change is immediately visible at full strength. Leaves the playhead
  * untouched if it is already parked inside the close-up window.
  */
-export function ensurePunchInTiltPreviewFrame(beat: PhoneBeat): void {
+export function ensurePunchInTiltPreviewFrame(beat: PhoneBeat, clipStartOverride?: number): void {
   const punchIn = beat.punchIn;
   if (!punchIn) return;
   const s = getState();
   if (!s.project) return;
-  const rb = resolvedBeat(s.project, beat.id);
-  if (!rb) return;
+  const clipStart =
+    clipStartOverride ??
+    resolvedBeat(s.project, beat.id)?.start ??
+    resolvedDeviceOverlay(s.project, beat.id)?.start;
+  if (clipStart === undefined) return;
 
   const maxRel = Math.max(0, beat.durationFrames - 1);
-  const rel = s.frame - rb.start;
+  const rel = s.frame - clipStart;
   const minActive = Math.min(
     maxRel,
     punchIn.startFrame + (punchInMode(punchIn) === 'zoom' && punchIn.startFrame < maxRel ? 1 : 0),
@@ -44,7 +48,7 @@ export function ensurePunchInTiltPreviewFrame(beat: PhoneBeat): void {
     const offset = Math.min(18, Math.max(6, Math.round((punchIn.easeFrames ?? 12) * 0.35)));
     const target = Math.max(minActive, Math.min(maxActive, punchIn.startFrame + offset));
     setPlaying(false);
-    seek(rb.start + target);
+    seek(clipStart + target);
   }
 }
 
@@ -52,7 +56,15 @@ export function ensurePunchInTiltPreviewFrame(beat: PhoneBeat): void {
  * Focused inspector when a Cut / Match / Zoom punch-in marker is selected on the timeline.
  * Framing (Zoom, Focus X, Focus Y) and Close-up angle (Yaw, Pitch, Roll) write per-format overrides into `punchIn.formats[formatId]`.
  */
-export function PunchInInspectorS2({ beat, onBack }: { beat: PhoneBeat; onBack: () => void }) {
+export function PunchInInspectorS2({
+  beat,
+  overlay,
+  onBack,
+}: {
+  beat: PhoneBeat;
+  overlay?: DeviceOverlay;
+  onBack: () => void;
+}) {
   const fps = useProject().fps;
   const formatId = useEditor((s) => s.format);
   const punchIn = beat.punchIn;
@@ -66,8 +78,15 @@ export function PunchInInspectorS2({ beat, onBack }: { beat: PhoneBeat; onBack: 
     formatOv?.scale !== undefined || formatOv?.focusX !== undefined || formatOv?.focusY !== undefined;
   const hasTilt = framing.yawDeg !== 0 || framing.pitchDeg !== 0 || framing.rollDeg !== 0;
   const is3d = beat.device.kind === 'webgl3d';
+  const title = overlay ? deviceOverlayName(overlay) : beatName(beat);
 
-  const edit = (fn: (b: PhoneBeat) => void, key?: string) => editBeat<PhoneBeat>(beat.id, fn, key);
+  const edit = (fn: (b: PhoneBeat) => void, key?: string) => {
+    if (overlay) {
+      editDeviceOverlay(overlay.id, (o) => fn(o as unknown as PhoneBeat), key);
+    } else {
+      editBeat<PhoneBeat>(beat.id, fn, key);
+    }
+  };
   const setPunch = (patch: Partial<PhonePunchIn>, key: string) =>
     edit((b) => {
       if (b.punchIn) Object.assign(b.punchIn, patch);
@@ -75,7 +94,7 @@ export function PunchInInspectorS2({ beat, onBack }: { beat: PhoneBeat; onBack: 
 
   const setFormatFraming = (patch: Partial<PhonePunchInFraming>, key: string) => {
     if (patch.yawDeg !== undefined || patch.pitchDeg !== undefined || patch.rollDeg !== undefined) {
-      ensurePunchInTiltPreviewFrame(beat);
+      ensurePunchInTiltPreviewFrame(beat, overlay?.startFrame);
     }
     edit((b) => {
       if (!b.punchIn) return;
@@ -136,12 +155,19 @@ export function PunchInInspectorS2({ beat, onBack }: { beat: PhoneBeat; onBack: 
 
   const setToPlayhead = () => {
     const s = getState();
-    const rb = s.project ? currentResolvedBeat(s.project, s.frame) : undefined;
-    if (rb?.beat.id !== beat.id) {
-      toast('Move the playhead into this beat first');
+    let clipStart: number | undefined;
+    if (overlay) {
+      const inside = s.frame >= overlay.startFrame && s.frame < overlay.startFrame + overlay.durationFrames;
+      clipStart = inside ? overlay.startFrame : undefined;
+    } else {
+      const rb = s.project ? currentResolvedBeat(s.project, s.frame) : undefined;
+      clipStart = rb?.beat.id === beat.id ? rb.start : undefined;
+    }
+    if (clipStart === undefined) {
+      toast(overlay ? 'Move the playhead into this device overlay first' : 'Move the playhead into this beat first');
       return;
     }
-    const at = Math.max(0, Math.min(beat.durationFrames - 1, s.frame - rb.start));
+    const at = Math.max(0, Math.min(beat.durationFrames - 1, s.frame - clipStart));
     const patch: Partial<PhonePunchIn> = { startFrame: at };
     if (mode === 'zoom') patch.durationFrames = Math.max(1, Math.min(punchIn.durationFrames, beat.durationFrames - at));
     setPunch(patch, 'start');
@@ -156,7 +182,7 @@ export function PunchInInspectorS2({ beat, onBack }: { beat: PhoneBeat; onBack: 
       <div className="s2-sub-header">
         <button type="button" className="s2-back-btn" onClick={onBack} data-testid="inspector-back">
           <ArrowLeftIcon size={13} />
-          <span className="s2-back-label">{beatName(beat)}</span>
+          <span className="s2-back-label">{title}</span>
         </button>
         <span className={`s2-pill ${mode === 'match' ? 's2-pill-accent' : ''}`}>{badgeLabel}</span>
       </div>
@@ -354,7 +380,11 @@ export function PunchInInspectorS2({ beat, onBack }: { beat: PhoneBeat; onBack: 
           data-testid="remove-punch-in"
           onPress={() => {
             edit((b) => void delete b.punchIn);
-            select({ beatId: beat.id, lineId: undefined, punchIn: undefined, entrance: undefined });
+            select(
+              overlay
+                ? { deviceOverlayId: overlay.id, lineId: undefined, punchIn: undefined, entrance: undefined }
+                : { beatId: beat.id, lineId: undefined, punchIn: undefined, entrance: undefined },
+            );
           }}
         >
           <span className="s2-btn-inner" style={{ gap: 4, color: '#f87171' }}>

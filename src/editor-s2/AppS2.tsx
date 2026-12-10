@@ -75,6 +75,10 @@ export function AppS2() {
       installPasteImport(),
       installDropGuard(),
     ];
+    return () => cleanups.forEach((fn) => fn());
+  }, [installAutosave, installDiskSync, installPlaybackClock, installShortcuts, installPasteImport, installDropGuard]);
+
+  useEffect(() => {
     void loadSession().then((info) => {
       if (info?.mode === 'cloud' && info.authRequired && !info.user) return;
       consumeConnectionsQueryFeedback();
@@ -84,7 +88,6 @@ export function AppS2() {
         if (id) void openProject(id);
       }
     });
-    return () => cleanups.forEach((fn) => fn());
   }, []);
 
   useEffect(() => {

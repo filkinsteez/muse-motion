@@ -1,8 +1,10 @@
-import type { Asset, Beat, FormatId, Frame, Locale, Participant, Point, Project, SceneBeat } from './schema';
+import type { Asset, Beat, CardBeat, DeviceOverlay, FormatId, Frame, Locale, Participant, PhoneBeat, Point, Project, SceneBeat } from './schema';
 
 /** Absolute [start, end) span of one beat; `index` is the beat's position in project.beats. */
 export interface ResolvedBeat { beat: Beat; index: number; start: Frame; end: Frame }
-export interface Timeline { fps: number; durationFrames: Frame; beats: ResolvedBeat[] }
+/** Absolute [start, end) span of one device overlay; `index` is the overlay's position in project.deviceOverlays. */
+export interface ResolvedDeviceOverlay { overlay: DeviceOverlay; index: number; start: Frame; end: Frame }
+export interface Timeline { fps: number; durationFrames: Frame; beats: ResolvedBeat[]; deviceOverlays: ResolvedDeviceOverlay[] }
 
 export function buildTimeline(project: Project, opts?: { beatIds?: string[] }): Timeline {
   const ids = opts?.beatIds ? new Set(opts.beatIds) : undefined;
@@ -15,11 +17,61 @@ export function buildTimeline(project: Project, opts?: { beatIds?: string[] }): 
     beats.push({ beat, index, start, end });
     start = end;
   });
-  return { fps: project.fps, durationFrames: start, beats };
+
+  const deviceOverlays: ResolvedDeviceOverlay[] = [];
+  let durationFrames = start;
+  if (!ids) {
+    (project.deviceOverlays ?? []).forEach((overlay, index) => {
+      if (overlay.enabled === false) return;
+      const ovStart = Math.max(0, Math.round(overlay.startFrame));
+      const ovEnd = ovStart + Math.max(0, Math.round(overlay.durationFrames));
+      deviceOverlays.push({ overlay, index, start: ovStart, end: ovEnd });
+      if (ovEnd > durationFrames) durationFrames = ovEnd;
+    });
+  }
+
+  return { fps: project.fps, durationFrames, beats, deviceOverlays };
 }
 
 export function beatAt(tl: Timeline, frame: Frame): ResolvedBeat | undefined {
   return tl.beats.find((b) => frame >= b.start && frame < b.end);
+}
+
+/** Enabled device overlays active at global `frame` (half-open [start, end) span). */
+export function activeDeviceOverlays(project: Project, frame: Frame): DeviceOverlay[] {
+  return (project.deviceOverlays ?? []).filter((overlay) => {
+    if (overlay.enabled === false) return false;
+    const start = Math.max(0, Math.round(overlay.startFrame));
+    const end = start + Math.max(0, Math.round(overlay.durationFrames));
+    return frame >= start && frame < end;
+  });
+}
+
+/** Resolved device overlays active at global `frame` on `tl`. */
+export function deviceOverlaysAt(tl: Timeline, frame: Frame): ResolvedDeviceOverlay[] {
+  return (tl.deviceOverlays ?? []).filter((o) => frame >= o.start && frame < o.end);
+}
+
+/** Views a DeviceOverlay as a transparent-background PhoneBeat so all device/screen utilities can reuse it directly. */
+export function deviceOverlayAsPhoneBeat(overlay: DeviceOverlay): PhoneBeat {
+  return {
+    id: overlay.id,
+    label: overlay.label,
+    durationFrames: overlay.durationFrames,
+    enabled: overlay.enabled,
+    type: 'phone',
+    device: overlay.device,
+    entrance: overlay.entrance,
+    exit: overlay.exit,
+    punchIn: overlay.punchIn,
+    poses: overlay.poses,
+    layout: overlay.layout,
+    screen: overlay.screen,
+    screenStartFrame: overlay.screenStartFrame,
+    background: { kind: 'transparent' },
+    contactShadow: overlay.contactShadow,
+    owner: overlay.owner,
+  };
 }
 
 export interface ResolvedLine {
@@ -87,6 +139,14 @@ export function getAsset(project: Project, id: string | undefined): Asset | unde
 
 /** The plate a scene shows in `locale` and its trim: the locale's overrides, else the beat's own. */
 export function resolveScenePlate(beat: SceneBeat, locale: Locale): { assetId: string | undefined; trimInFrame: Frame } {
+  return {
+    assetId: beat.localePlates?.[locale] ?? beat.plate,
+    trimInFrame: beat.localePlateTrims?.[locale] ?? beat.plateTrimInFrame ?? 0,
+  };
+}
+
+/** The plate a card shows in `locale` and its trim: the locale's overrides, else the beat's own. */
+export function resolveCardPlate(beat: CardBeat, locale: Locale): { assetId: string | undefined; trimInFrame: Frame } {
   return {
     assetId: beat.localePlates?.[locale] ?? beat.plate,
     trimInFrame: beat.localePlateTrims?.[locale] ?? beat.plateTrimInFrame ?? 0,

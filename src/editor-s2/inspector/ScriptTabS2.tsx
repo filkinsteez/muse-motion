@@ -10,7 +10,7 @@ import { beatName, conversationDisplays, makeConversation } from '../../editor/m
 import { clearLineOverrides, effectiveTiming, findConversation, isBaseLocale, overrideText, setText, setTiming } from '../../editor/model/edit';
 import { languageName } from '../../editor/model/language';
 import { seekToLine } from '../../editor/navigation';
-import { setState, toast, useEditor, useProject } from '../../editor/store';
+import { getState, setState, toast, useEditor, useProject } from '../../editor/store';
 import { SPEAKER_COLORS } from '../../editor/theme';
 import { AutoTextArea, InlineSecondsField } from '../components/DialScrub';
 
@@ -239,7 +239,11 @@ const ScriptLineRowS2 = memo(function ScriptLineRowS2({
   const project = useProject();
   const locale = useEditor((s) => s.locale);
   const formatId = useEditor((s) => s.format);
-  const selected = useEditor((s) => s.selection.lineId === line.id && s.selection.conversationId === conversation.id);
+  const selected = useEditor(
+    (s) =>
+      s.selection.conversationId === conversation.id &&
+      (s.selectedLineIds.length > 0 ? s.selectedLineIds.includes(line.id) : s.selection.lineId === line.id),
+  );
   const ref = useRef<HTMLDivElement>(null);
 
   const base = isBaseLocale(project, locale);
@@ -282,7 +286,7 @@ const ScriptLineRowS2 = memo(function ScriptLineRowS2({
     );
 
   const focusRow = () => {
-    if (selected) return;
+    if (selected && getState().selectedLineIds.length <= 1) return;
     onInternalLineFocus?.();
     select({ beatId: beat.id, conversationId: conversation.id, lineId: line.id });
     seekToLine(conversation.id, line.id, true);

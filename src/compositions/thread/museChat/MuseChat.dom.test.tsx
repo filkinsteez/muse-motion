@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { resolveLines } from '../../../engine/timeline';
 import { FamilyHubSpace } from '../../space/familyHub/FamilyHubSpace';
 import { InvoicesSpace } from '../../space/invoices/InvoicesSpace';
+import { SkiLiftTicketsSpace } from '../../space/skiLiftTickets/SkiLiftTicketsSpace';
 import { SkiWeekendSpace } from '../../space/skiWeekend/SkiWeekendSpace';
 import { ConversationHistory } from '../ConversationHistory';
 import { splitAtWrapBreaks } from './Composer';
@@ -166,6 +167,7 @@ describe('MuseChat', () => {
       renderToStaticMarkup(<FamilyHubSpace {...common} showPlaceholderLabel={false} />),
       renderToStaticMarkup(<InvoicesSpace {...common} showPlaceholderLabel={false} />),
       renderToStaticMarkup(<SkiWeekendSpace {...common} showPlaceholderLabel={false} />),
+      renderToStaticMarkup(<SkiLiftTicketsSpace {...common} showPlaceholderLabel={false} />),
     ];
     for (const html of markups) {
       expect(html).toContain('-webkit-font-smoothing:auto');
@@ -206,5 +208,200 @@ describe('MuseChat', () => {
       'early school pickup and update our ',
       'f',
     ]);
+  });
+
+  it('supports proactive agent-first chats where a later user reply types into the composer and sends', () => {
+    const project = figmaChatProject();
+    const conv = project.conversations[0]!;
+    conv.lines = [
+      { id: 'a1', speaker: 'muse', text: 'Paul skis Fri–Sun. Want me to grab lift tickets?', inFrame: 0 },
+      { id: 'u1', speaker: 'you', text: 'Yes, book both passes!', inFrame: 20, typing: true },
+      { id: 'a2', speaker: 'muse', text: 'Ready to confirm.', inFrame: 80 },
+    ];
+    const lines = resolveLines(project, conv.id, 'en-US', 0, 100000);
+    const renderAt = (frame: number) => {
+      act(() =>
+        root.render(
+          <MuseChat
+            lines={lines}
+            frame={frame}
+            fps={24}
+            locale="en-US"
+            project={project}
+            assetUrl={(p) => '/' + p}
+            typeSeconds={1}
+            sendPauseSeconds={0.25}
+          />,
+        ),
+      );
+      return container.querySelector('[data-thread-screen="museChat"]') as HTMLElement;
+    };
+
+    // Before user reply typing starts (f10): agent message visible, composer unfocused (no caret, placeholder shown).
+    const before = renderAt(10);
+    expect(input(before)).toBe('Message');
+    expect(q(before, '[data-musechat-caret]')).toBeNull();
+    expect(rows(before)[0]!.style.visibility).toBe('');
+    expect(rows(before)[1]!.style.visibility).toBe('hidden');
+
+    // Mid-typing (f32: 20..44 typing, send at 50): composer focused with partial typed text.
+    const mid = renderAt(32);
+    const typed = input(mid)!;
+    expect(typed.length).toBeGreaterThan(3);
+    expect('Yes, book both passes!'.startsWith(typed)).toBe(true);
+    expect(q(mid, '[data-musechat-caret]')).not.toBeNull();
+    expect(rows(mid)[1]!.style.visibility).toBe('hidden');
+
+    // After send (f55): composer cleared, user bubble sent, second agent still hidden until f80.
+    const sent = renderAt(55);
+    expect(input(sent)).toBe('Message');
+    expect(q(sent, '[data-musechat-caret]')).toBeNull();
+    expect(rows(sent)[1]!.style.visibility).toBe('');
+    expect(rows(sent)[1]!.textContent).toBe('Yes, book both passes!');
+    expect(rows(sent)[2]!.style.visibility).toBe('hidden');
+  });
+
+  it('supports per-phone owner perspective in MuseChat and ConversationHistory for dual-phone chats', () => {
+    const project = figmaChatProject();
+    project.participants = [
+      {
+        id: 'sara',
+        kind: 'user',
+        displayName: 'Sara',
+        ownerLabel: 'You',
+        color: { bubbleFill: '#fff', bubbleText: '#111', label: '#111' },
+        sceneAnchors: {},
+      },
+      {
+        id: 'muse-sara',
+        kind: 'agent',
+        displayName: 'Jollybot',
+        ownerLabel: "Sara's Muse",
+        isOwnMuse: true,
+        color: { bubbleFill: '#eee', bubbleText: '#111', label: '#555' },
+        sceneAnchors: {},
+      },
+      {
+        id: 'ed',
+        kind: 'user',
+        displayName: 'Ed',
+        ownerLabel: 'Ed',
+        color: { bubbleFill: '#fff', bubbleText: '#111', label: '#111' },
+        sceneAnchors: {},
+      },
+      {
+        id: 'muse-ed',
+        kind: 'agent',
+        displayName: 'Nomos',
+        ownerLabel: "Ed's Muse",
+        color: { bubbleFill: '#eee', bubbleText: '#111', label: '#555' },
+        sceneAnchors: {},
+      },
+    ];
+    project.conversations = [
+      {
+        id: 'sara-chat',
+        variant: 'agent-user',
+        participants: ['sara', 'muse-sara'],
+        lines: [
+          { id: 's1', speaker: 'sara', text: 'Can Ed cover pickup?', inFrame: 0 },
+          { id: 's2', speaker: 'muse-sara', text: 'Checking with Nomos!', inFrame: 72 },
+        ],
+      },
+      {
+        id: 'ed-chat',
+        variant: 'agent-user',
+        participants: ['ed', 'muse-ed'],
+        lines: [
+          { id: 'e1', speaker: 'muse-ed', text: 'Sara asked about pickup.', inFrame: 0 },
+          { id: 'e2', speaker: 'ed', text: 'Sure, I can grab it!', inFrame: 20, typing: true },
+        ],
+      },
+      {
+        id: 'muse-sync',
+        variant: 'agent-agent',
+        participants: ['muse-sara', 'muse-ed'],
+        lines: [
+          { id: 'm1', speaker: 'muse-sara', text: 'Can Ed cover pickup?', inFrame: 0 },
+          { id: 'm2', speaker: 'muse-ed', text: 'Yes, Ed is on it.', inFrame: 20 },
+        ],
+      },
+    ];
+
+    // Phone A (owner: sara): header resolves paired agent Jollybot; Sara on right, Jollybot on left
+    const saraLines = resolveLines(project, 'sara-chat', 'en-US', 0, 100000);
+    act(() =>
+      root.render(
+        <MuseChat
+          lines={saraLines}
+          frame={90}
+          fps={24}
+          locale="en-US"
+          project={project}
+          owner="sara"
+          conversationParticipants={['sara', 'muse-sara']}
+          assetUrl={(p) => '/' + p}
+          typeSeconds={1}
+        />,
+      ),
+    );
+    const phoneA = container.querySelector('[data-thread-screen="museChat"]') as HTMLElement;
+    expect(q(phoneA, '[data-musechat-header] p')?.textContent).toBe('Jollybot');
+    expect(rows(phoneA).map((r) => r.dataset.musechatRow)).toEqual(['user', 'agent']);
+
+    // Phone B (owner: ed): header resolves paired agent Nomos; Nomos on left, Ed types & renders on right
+    const edLines = resolveLines(project, 'ed-chat', 'en-US', 0, 100000);
+    act(() =>
+      root.render(
+        <MuseChat
+          lines={edLines}
+          frame={70}
+          fps={24}
+          locale="en-US"
+          project={project}
+          owner="ed"
+          conversationParticipants={['ed', 'muse-ed']}
+          assetUrl={(p) => '/' + p}
+          typeSeconds={1}
+        />,
+      ),
+    );
+    const phoneB = container.querySelector('[data-thread-screen="museChat"]') as HTMLElement;
+    expect(q(phoneB, '[data-musechat-header] p')?.textContent).toBe('Nomos');
+    expect(rows(phoneB).map((r) => r.dataset.musechatRow)).toEqual(['agent', 'user']);
+
+    // ConversationHistory with owner="ed" highlights Nomos (Ed's Muse) with StarBadge instead of Jollybot
+    const syncLines = resolveLines(project, 'muse-sync', 'en-US', 0, 100000);
+    const htmlEd = renderToStaticMarkup(
+      <ConversationHistory
+        lines={syncLines}
+        frame={100}
+        fps={24}
+        locale="en-US"
+        variant="agent-agent"
+        owner="ed"
+        project={project}
+        assetUrl={(p) => '/' + p}
+        showPlaceholderLabel={false}
+      />,
+    );
+    expect(htmlEd).toContain('data-thread-row="m2" data-own-muse="true"');
+    expect(htmlEd).not.toContain('data-thread-row="m1" data-own-muse="true"');
+
+    // Without owner, falls back to speaker.isOwnMuse (Jollybot)
+    const htmlDefault = renderToStaticMarkup(
+      <ConversationHistory
+        lines={syncLines}
+        frame={100}
+        fps={24}
+        locale="en-US"
+        variant="agent-agent"
+        project={project}
+        assetUrl={(p) => '/' + p}
+        showPlaceholderLabel={false}
+      />,
+    );
+    expect(htmlDefault).toContain('data-thread-row="m1" data-own-muse="true"');
+    expect(htmlDefault).not.toContain('data-thread-row="m2" data-own-muse="true"');
   });
 });

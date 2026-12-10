@@ -204,24 +204,65 @@ export function createFakeCloudBackend() {
         const match = [...assets.values()].find((a) => a.logical_path === String(params[0]));
         return (match ? [match] : []) as unknown as T[];
       }
+      if (q.startsWith('UPDATE assets SET proxy_blob_pathname = COALESCE($1, proxy_blob_pathname)')) {
+        const row = assets.get(String(params[2]));
+        if (!row) return [];
+        row.proxy_blob_pathname = (params[0] as string | null) ?? row.proxy_blob_pathname;
+        row.metadata = { ...row.metadata, ...(JSON.parse(String(params[1])) as Record<string, unknown>) };
+        return [row] as unknown as T[];
+      }
       if (q.startsWith('INSERT INTO assets')) {
+        const id = String(params[0]);
         const sha = String(params[1]);
-        const existing = [...assets.values()].find((a) => a.sha256 === sha);
-        if (existing) {
-          existing.proxy_blob_pathname = (params[5] as string | null) ?? existing.proxy_blob_pathname;
-          existing.metadata = { ...existing.metadata, ...(JSON.parse(String(params[8])) as Record<string, unknown>) };
-          return [existing] as unknown as T[];
+        const kind = String(params[2]);
+        const logicalPath = String(params[3]);
+        const blobPathname = String(params[4]);
+        const proxyBlobPathname = (params[5] as string | null) ?? null;
+        const contentType = (params[6] as string | null) ?? null;
+        const sizeBytes = params[7] !== null ? Number(params[7]) : null;
+        const metadata = JSON.parse(String(params[8])) as Record<string, unknown>;
+
+        if (q.includes('ON CONFLICT (logical_path) DO UPDATE')) {
+          const existingByPath = [...assets.values()].find((a) => a.logical_path === logicalPath);
+          const shaCollision = [...assets.values()].find((a) => a.sha256 === sha && a.id !== existingByPath?.id);
+          if (shaCollision) {
+            throw new Error(`duplicate key value violates unique constraint "assets_sha256_key" (${sha})`);
+          }
+          if (existingByPath) {
+            existingByPath.sha256 = sha;
+            existingByPath.kind = kind;
+            existingByPath.blob_pathname = blobPathname;
+            existingByPath.proxy_blob_pathname = proxyBlobPathname ?? existingByPath.proxy_blob_pathname;
+            existingByPath.content_type = contentType;
+            existingByPath.size_bytes = sizeBytes;
+            existingByPath.metadata = { ...existingByPath.metadata, ...metadata };
+            return [existingByPath] as unknown as T[];
+          }
+        } else {
+          const existingBySha = [...assets.values()].find((a) => a.sha256 === sha);
+          if (existingBySha) {
+            existingBySha.proxy_blob_pathname = proxyBlobPathname ?? existingBySha.proxy_blob_pathname;
+            existingBySha.metadata = { ...existingBySha.metadata, ...metadata };
+            return [existingBySha] as unknown as T[];
+          }
+          if ([...assets.values()].some((a) => a.logical_path === logicalPath)) {
+            throw new Error(`duplicate key value violates unique constraint "assets_logical_path_key" (${logicalPath})`);
+          }
+        }
+
+        if (assets.has(id)) {
+          throw new Error(`duplicate key value violates unique constraint "assets_pkey" (${id})`);
         }
         const row = {
-          id: String(params[0]),
+          id,
           sha256: sha,
-          kind: String(params[2]),
-          logical_path: String(params[3]),
-          blob_pathname: String(params[4]),
-          proxy_blob_pathname: (params[5] as string | null) ?? null,
-          content_type: (params[6] as string | null) ?? null,
-          size_bytes: params[7] !== null ? Number(params[7]) : null,
-          metadata: JSON.parse(String(params[8])) as Record<string, unknown>,
+          kind,
+          logical_path: logicalPath,
+          blob_pathname: blobPathname,
+          proxy_blob_pathname: proxyBlobPathname,
+          content_type: contentType,
+          size_bytes: sizeBytes,
+          metadata,
           created_by: (params[9] as string | null) ?? null,
           created_at: new Date().toISOString(),
         };
@@ -561,6 +602,64 @@ describe('CloudStorageAdapter (Neon Postgres + Private Vercel Blob)', () => {
 
     const signed = await storage.assets.getPresignedUrl('assets/images/logo-abc12345.png', { download: true });
     expect(signed).toContain('download=1');
+  });
+
+  it('replaces an existing logical_path in-place when its sha256 changes and handles cross-path sha256 collisions safely', async () => {
+    const backend = createFakeCloudBackend();
+    const storage = createCloudStorageAdapter({ repoRoot: REPO_ROOT, sql: backend.sql, blob: backend.blob });
+
+    const original = await storage.assets.upsert({
+      id: 'asset-avatar-1',
+      sha256: 'sha-v1',
+      kind: 'avatar',
+      logicalPath: 'assets/avatars/ski-left.png',
+      blobPathname: 'assets/avatars/ski-left.png',
+      proxyBlobPathname: 'cache/proxies/ski-left.mp4',
+      contentType: 'image/png',
+      sizeBytes: 1200,
+      metadata: { seededFrom: 'assets/avatars/ski-left.png', width: 256 },
+      createdBy: 'seed-cloud',
+    });
+
+    // Replacing the same logical_path with new bytes (new sha256) updates in place and keeps existing id + proxy.
+    const replaced = await storage.assets.upsert({
+      id: 'asset-avatar-new-id',
+      sha256: 'sha-v2',
+      kind: 'avatar',
+      logicalPath: 'assets/avatars/ski-left.png',
+      blobPathname: 'assets/avatars/ski-left.png',
+      proxyBlobPathname: null,
+      contentType: 'image/png',
+      sizeBytes: 1500,
+      metadata: { height: 256 },
+      createdBy: 'seed-cloud',
+    });
+    expect(replaced.id).toBe(original.id);
+    expect(replaced.sha256).toBe('sha-v2');
+    expect(replaced.sizeBytes).toBe(1500);
+    expect(replaced.proxyBlobPathname).toBe('cache/proxies/ski-left.mp4');
+    expect(replaced.metadata).toEqual({ seededFrom: 'assets/avatars/ski-left.png', width: 256, height: 256 });
+    expect((await storage.assets.findByLogicalPath('assets/avatars/ski-left.png'))?.sha256).toBe('sha-v2');
+
+    // A second logical_path with the exact same sha256 deduplicates cleanly instead of crashing on assets_sha256_key.
+    const alias = await storage.assets.upsert({
+      id: 'asset-avatar-alias',
+      sha256: 'sha-v2',
+      kind: 'avatar',
+      logicalPath: 'assets/avatars/ski-left-copy.png',
+      blobPathname: 'assets/avatars/ski-left-copy.png',
+      contentType: 'image/png',
+      sizeBytes: 1500,
+      metadata: { aliasPath: 'assets/avatars/ski-left-copy.png' },
+      createdBy: 'seed-cloud',
+    });
+    expect(alias.id).toBe(original.id);
+    expect(alias.metadata).toEqual({
+      seededFrom: 'assets/avatars/ski-left.png',
+      width: 256,
+      height: 256,
+      aliasPath: 'assets/avatars/ski-left-copy.png',
+    });
   });
 
   it('tracks cloud render jobs through queued -> capturing -> done and cancel', async () => {

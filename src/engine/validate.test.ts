@@ -393,6 +393,221 @@ describe('validate: project-level', () => {
     expect(only(run(pFps), 'fps-mismatch')[0]?.beatId).toBe('end');
   });
 
+  it('CardBeat.phone: allows intentional bottom overflow for rising top-1/3 phone, validates assets, screens, and space build', () => {
+    const cleanComposite = project({
+      beats: [
+        card({
+          durationFrames: 90,
+          text: 'Bring your people and plans together, with Muse Network.',
+          phone: {
+            device: { kind: 'webgl3d', finish: 'natural-titanium' },
+            entrance: { direction: 'bottom', startFrame: 6, durationFrames: 22, easing: 'easeOutQuint' },
+            layout: { '16x9': { cx: 960, cy: 1180, height: 1520 } },
+            screen: [{ kind: 'space', atFrame: 0, template: 'sharedSpace', space: 'muse-network', animate: true }],
+            screenStartFrame: 28,
+          },
+        }),
+      ],
+    });
+    const cleanWarnings = run(cleanComposite, { format: '16x9' });
+    expect(only(cleanWarnings, 'phone-offframe')).toEqual([]);
+    expect(only(cleanWarnings, 'placeholder')).toEqual([]);
+    expect(only(cleanWarnings, 'phone-hold-short')).toEqual([]);
+    expect(only(cleanWarnings, 'phone-action-before-settle')).toEqual([]);
+
+    // Phone completely below the bottom edge or spilling off the left/top edge IS flagged as phone-offframe
+    const completelyBelow = project({
+      beats: [
+        card({
+          durationFrames: 90,
+          phone: {
+            device: { kind: 'webgl3d' },
+            entrance: { direction: 'none', startFrame: 0, durationFrames: 0, easing: 'linear' },
+            layout: { '16x9': { cx: 960, cy: 2000, height: 1520 } },
+            screen: [{ kind: 'space', atFrame: 0, template: 'sharedSpace', space: 'muse-network', animate: false }],
+            screenStartFrame: 0,
+          },
+        }),
+      ],
+    });
+    expect(only(run(completelyBelow, { format: '16x9' }), 'phone-offframe')).toHaveLength(1);
+
+    // Missing device model, screen asset, and thread conversation inside CardBeat.phone are caught
+    const brokenRefs = project({
+      beats: [
+        card({
+          durationFrames: 90,
+          phone: {
+            device: { kind: 'webgl3d', modelAsset: 'missing-glb' },
+            entrance: { direction: 'none', startFrame: 0, durationFrames: 0, easing: 'linear' },
+            layout: { '16x9': { cx: 960, cy: 1180, height: 1520 } },
+            screen: [
+              { kind: 'image', atFrame: 0, asset: 'missing-screen' },
+              { kind: 'thread', atFrame: 40, conversation: 'missing-convo', template: 'museChat' },
+            ],
+            screenStartFrame: 0,
+          },
+        }),
+      ],
+    });
+    expect(only(run(brokenRefs, { format: '16x9' }), 'missing-asset').map((w) => w.id).sort()).toEqual([
+      'missing-asset:end:missing-glb',
+      'missing-asset:end:missing-screen',
+      'missing-asset:end:screen:1:conversation',
+    ]);
+
+    // Animated muse-network build running past beat end is flagged
+    const shortSpace = project({
+      beats: [
+        card({
+          durationFrames: 48,
+          phone: {
+            device: { kind: 'webgl3d' },
+            entrance: { direction: 'bottom', startFrame: 0, durationFrames: 24, easing: 'easeOutQuint' },
+            layout: { '16x9': { cx: 960, cy: 1180, height: 1520 } },
+            screen: [{ kind: 'space', atFrame: 0, template: 'sharedSpace', space: 'muse-network', animate: true }],
+            screenStartFrame: 24,
+          },
+        }),
+      ],
+    });
+    expect(only(run(shortSpace, { format: '16x9' }), 'phone-hold-short').map((w) => w.id)).toContain(
+      'phone-hold-short:end:screen:0:space-build',
+    );
+  });
+
+  it('deviceOverlays: allows intentional bottom overflow, validates assets, screens, settle, hold, and space build', () => {
+    const clean = project({
+      beats: [card({ durationFrames: 144, text: 'Bring your people and plans together, with Muse Network.' })],
+      deviceOverlays: [
+        {
+          id: 'muse-network-phone',
+          label: 'Muse Network UI (phone)',
+          enabled: true,
+          startFrame: 44,
+          durationFrames: 100,
+          device: { kind: 'webgl3d', finish: 'natural-titanium' },
+          entrance: { direction: 'bottom', startFrame: 0, durationFrames: 24, easing: 'easeOutQuint' },
+          layout: { '16x9': { cx: 960, cy: 1025, height: 1600 } },
+          screen: [{ kind: 'space', atFrame: 0, template: 'sharedSpace', space: 'muse-network', animate: true }],
+          screenStartFrame: 24,
+        },
+      ],
+    });
+    const cleanWarnings = run(clean, { format: '16x9' });
+    expect(only(cleanWarnings, 'phone-offframe')).toEqual([]);
+    expect(only(cleanWarnings, 'placeholder')).toEqual([]);
+    expect(only(cleanWarnings, 'phone-hold-short')).toEqual([]);
+    expect(only(cleanWarnings, 'phone-action-before-settle')).toEqual([]);
+
+    // Completely below the frame or missing references are caught
+    const broken = project({
+      beats: [card({ durationFrames: 144 })],
+      deviceOverlays: [
+        {
+          id: 'ov-bad',
+          enabled: true,
+          startFrame: 20,
+          durationFrames: 48,
+          device: { kind: 'webgl3d', modelAsset: 'missing-glb' },
+          entrance: { direction: 'bottom', startFrame: 0, durationFrames: 24, easing: 'easeOutQuint' },
+          layout: { '16x9': { cx: 960, cy: 2000, height: 1520 } },
+          screen: [
+            { kind: 'image', atFrame: 0, asset: 'missing-img' },
+            { kind: 'thread', atFrame: 12, conversation: 'missing-convo', template: 'museChat' },
+          ],
+          screenStartFrame: 10,
+        },
+      ],
+    });
+    const brokenWarnings = run(broken, { format: '16x9' });
+    expect(only(brokenWarnings, 'phone-offframe')).toHaveLength(1);
+    expect(only(brokenWarnings, 'phone-action-before-settle').length).toBeGreaterThanOrEqual(1);
+    expect(only(brokenWarnings, 'phone-hold-short')).toHaveLength(1);
+    expect(only(brokenWarnings, 'missing-asset').map((w) => w.id).sort()).toEqual([
+      'missing-asset:ov-bad:missing-glb',
+      'missing-asset:ov-bad:missing-img',
+      'missing-asset:ov-bad:screen:1:conversation',
+    ]);
+  });
+
+  it('validates dual-phone deviceOverlays with anodized finishes, poses, and owner references', () => {
+    const cleanDual = project({
+      beats: [card({ durationFrames: 144, text: 'Bring your people together.' })],
+      deviceOverlays: [
+        {
+          id: 'phone-a',
+          label: 'Phone A',
+          enabled: true,
+          startFrame: 0,
+          durationFrames: 144,
+          lane: 0,
+          zOrder: 0,
+          pairId: 'pair-1',
+          owner: 'you',
+          device: { kind: 'webgl3d', finish: 'cobalt' },
+          entrance: { direction: 'bottom', startFrame: 0, durationFrames: 20, easing: 'easeOutQuint' },
+          poses: [
+            {
+              id: 'swap-a',
+              startFrame: 60,
+              durationFrames: 24,
+              easing: 'easeInOutCubic',
+              layout: { '16x9': { cx: 630, cy: 560, height: 670 } },
+              yawDeg: -14,
+              depth: -1,
+              arcX: -0.55,
+              opacity: 0.55,
+            },
+          ],
+          layout: { '16x9': { cx: 960, cy: 540, height: 880 } },
+          screen: [{ kind: 'thread', atFrame: 0, conversation: 'request', template: 'museChat' }],
+          screenStartFrame: 20,
+        },
+        {
+          id: 'phone-b',
+          label: 'Phone B',
+          enabled: true,
+          startFrame: 0,
+          durationFrames: 144,
+          lane: 1,
+          zOrder: 1,
+          pairId: 'pair-1',
+          owner: 'b',
+          device: { kind: 'webgl3d', finish: 'terracotta' },
+          entrance: { direction: 'bottom', startFrame: 4, durationFrames: 20, easing: 'easeOutQuint' },
+          poses: [
+            { id: 'init-b', startFrame: 0, durationFrames: 0, easing: 'easeInOutCubic', depth: -1, opacity: 0.55 },
+            {
+              id: 'swap-b',
+              startFrame: 60,
+              durationFrames: 24,
+              easing: 'easeInOutCubic',
+              layout: { '16x9': { cx: 960, cy: 540, height: 880 } },
+              yawDeg: 5,
+              depth: 0,
+              arcX: 0.55,
+              opacity: 1,
+            },
+          ],
+          layout: { '16x9': { cx: 1290, cy: 560, height: 670 } },
+          screen: [{ kind: 'space', atFrame: 0, template: 'sharedSpace', space: 'muse-network', animate: true }],
+          screenStartFrame: 24,
+        },
+      ],
+    });
+    expect(only(run(cleanDual, { format: '16x9' }), 'missing-asset')).toEqual([]);
+    expect(only(run(cleanDual, { format: '16x9' }), 'phone-offframe')).toEqual([]);
+
+    // Flags unknown owner and off-frame pose layout
+    const badDual = structuredClone(cleanDual);
+    badDual.deviceOverlays![0]!.owner = 'ghost-user';
+    badDual.deviceOverlays![0]!.poses![0]!.layout!['16x9'] = { cx: -400, cy: 540, height: 800 };
+    const warnings = run(badDual, { format: '16x9' });
+    expect(only(warnings, 'missing-asset').map((w) => w.id)).toContain('missing-asset:phone-a:owner');
+    expect(only(warnings, 'phone-offframe').map((w) => w.id)).toContain('phone-offframe:phone-a:pose:swap-a:16x9');
+  });
+
   it('locale-missing-text: flags untranslated lines and cards used by enabled beats', () => {
     const ja = { ...emptyLocaleOverrides(), text: { l1: '木曜1時半のお迎え、ダンさん行けますか？' } };
     const p = project({
