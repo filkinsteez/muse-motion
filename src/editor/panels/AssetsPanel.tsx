@@ -322,6 +322,7 @@ function TileThumb({ asset }: { asset: Asset }) {
     return (
       <video
         src={assetUrl(asset.proxyPath ?? asset.path)}
+        crossOrigin="anonymous"
         muted
         playsInline
         preload="metadata"

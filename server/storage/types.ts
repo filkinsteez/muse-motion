@@ -103,7 +103,10 @@ export interface AssetStore {
   list(kind?: StoredAssetRecord['kind']): Promise<StoredAssetRecord[]>;
   putBlob(pathname: string, data: Uint8Array | Buffer | string, opts?: { contentType?: string; allowOverwrite?: boolean }): Promise<{ pathname: string; url: string }>;
   getBlobBuffer(pathname: string): Promise<Buffer | null>;
-  getPresignedUrl(pathname: string, opts?: { ttlSeconds?: number; download?: boolean }): Promise<string | null>;
+  getPresignedUrl(
+    pathname: string,
+    opts?: { ttlSeconds?: number; download?: boolean; method?: 'get' | 'head' },
+  ): Promise<string | null>;
   deleteBlob(pathname: string): Promise<void>;
 }
 

@@ -28,6 +28,7 @@ function SlotThumb({ asset }: { asset: Asset | undefined }) {
       <div className={box}>
         <video
           src={assetUrl(asset.proxyPath ?? asset.path)}
+          crossOrigin="anonymous"
           muted
           playsInline
           preload="metadata"

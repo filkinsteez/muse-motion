@@ -35,7 +35,10 @@ export interface BlobClient {
     opts?: { contentType?: string; allowOverwrite?: boolean },
   ): Promise<{ pathname: string; url: string }>;
   getBuffer(pathname: string): Promise<Buffer | null>;
-  presignGet(pathname: string, opts?: { ttlSeconds?: number; download?: boolean }): Promise<string | null>;
+  presignGet(
+    pathname: string,
+    opts?: { ttlSeconds?: number; download?: boolean; method?: 'get' | 'head' },
+  ): Promise<string | null>;
   del(pathname: string): Promise<void>;
 }
 
@@ -129,13 +132,14 @@ function createVercelBlobClient(): BlobClient {
       const token = await getReadToken();
       const ttlMs = (opts?.ttlSeconds ?? 900) * 1000;
       const validUntil = Math.min(token.validUntil, Date.now() + ttlMs);
+      const operation = opts?.method === 'head' ? 'head' : 'get';
       const { presignedUrl } = await presignUrl(token, {
-        operation: 'get',
+        operation,
         pathname: cleanPath,
         access: 'private',
         validUntil,
       });
-      if (opts?.download) {
+      if (opts?.download && operation === 'get') {
         const u = new URL(presignedUrl);
         u.searchParams.set('download', '1');
         return u.toString();

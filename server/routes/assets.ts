@@ -490,7 +490,71 @@ function decodeSafeSubPath(raw: string, label: string): string {
   return decoded;
 }
 
-/** Authenticated delivery for /assets/* and /api/assets/file/* (presigned redirect to Private Vercel Blob in cloud mode, static stream in FS mode). */
+function parseSingleByteRange(header: string, total: number): { start: number; end: number } | 'unsatisfiable' | null {
+  const m = /^bytes=(\d*)-(\d*)$/i.exec(header.trim());
+  if (!m) return null;
+  const [, rawStart, rawEnd] = m;
+  if (!rawStart && !rawEnd) return null;
+  if (total <= 0) return 'unsatisfiable';
+  if (!rawStart) {
+    const suffix = Number(rawEnd);
+    if (!Number.isFinite(suffix) || suffix <= 0) return 'unsatisfiable';
+    const start = Math.max(0, total - suffix);
+    return { start, end: total - 1 };
+  }
+  const start = Number(rawStart);
+  const end = rawEnd ? Math.min(Number(rawEnd), total - 1) : total - 1;
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start >= total || start > end) {
+    return 'unsatisfiable';
+  }
+  return { start, end };
+}
+
+/** Serves an in-memory buffer with full HTTP Range (206 Partial Content) and HEAD support required by Safari/HTML5 <video>. */
+export function serveBytesWithRange(
+  req: Request,
+  data: Uint8Array,
+  contentType: string,
+  extraHeaders: Record<string, string> = {},
+): Response {
+  const total = data.byteLength;
+  const isHead = req.method === 'HEAD';
+  const baseHeaders: Record<string, string> = {
+    'content-type': contentType,
+    'accept-ranges': 'bytes',
+    ...extraHeaders,
+  };
+  const rangeHeader = req.headers.get('range');
+  if (rangeHeader) {
+    const parsed = parseSingleByteRange(rangeHeader, total);
+    if (parsed === 'unsatisfiable') {
+      return new Response(null, {
+        status: 416,
+        headers: { ...baseHeaders, 'content-range': `bytes */${total}` },
+      });
+    }
+    if (parsed) {
+      const slice = data.subarray(parsed.start, parsed.end + 1);
+      return new Response(isHead ? null : new Uint8Array(slice), {
+        status: 206,
+        headers: {
+          ...baseHeaders,
+          'content-range': `bytes ${parsed.start}-${parsed.end}/${total}`,
+          'content-length': String(slice.byteLength),
+        },
+      });
+    }
+  }
+  return new Response(isHead ? null : new Uint8Array(data), {
+    status: 200,
+    headers: {
+      ...baseHeaders,
+      'content-length': String(total),
+    },
+  });
+}
+
+/** Authenticated delivery for /assets/* and /api/assets/file/* (presigned redirect to Private Vercel Blob in cloud mode, Range-capable static stream in FS mode). */
 export function serveAssetFile(ctx: ServerContext) {
   return async (c: Context) => {
     const rawSubPath = c.req.path.replace(/^\/(?:api\/assets\/file|assets)\//, '');
@@ -506,23 +570,23 @@ export function serveAssetFile(ctx: ServerContext) {
       if (c.req.query('stream') === '1') {
         const buf = await ctx.storage.assets.getBlobBuffer(blobPathname);
         if (!buf) throw new HTTPException(404, { message: `Asset "${logicalPath}" not found` });
-        return new Response(new Uint8Array(buf), {
-          headers: {
-            'content-type': record?.contentType ?? mimeForPath(logicalPath),
-            'cache-control': 'private, max-age=300',
-          },
+        return serveBytesWithRange(c.req.raw, buf, record?.contentType ?? mimeForPath(logicalPath), {
+          'cache-control': 'private, max-age=300',
         });
       }
-      const presigned = await ctx.storage.assets.getPresignedUrl(blobPathname, { ttlSeconds: 900 });
+      const method = c.req.method === 'HEAD' ? 'head' : 'get';
+      const presigned = await ctx.storage.assets.getPresignedUrl(blobPathname, { ttlSeconds: 900, method });
       if (!presigned) throw new HTTPException(404, { message: `Asset "${logicalPath}" not found` });
+      c.header('cache-control', method === 'head' ? 'no-store' : 'private, max-age=300');
+      c.header('vary', 'Origin');
       return c.redirect(presigned, 307);
     }
 
     const { abs } = resolveInsideRepo(ctx.repoRoot, logicalPath);
     const data = await fs.readFile(abs).catch(() => null);
     if (!data) throw new HTTPException(404, { message: `Asset "${logicalPath}" not found` });
-    return new Response(new Uint8Array(data), {
-      headers: { 'content-type': mimeForPath(logicalPath), 'cache-control': 'private, max-age=60' },
+    return serveBytesWithRange(c.req.raw, data, mimeForPath(logicalPath), {
+      'cache-control': 'private, max-age=60',
     });
   };
 }
@@ -538,16 +602,21 @@ export function serveAssetProxy(ctx: ServerContext) {
     const logicalPath = `cache/proxies/${subPath}`;
 
     if (ctx.storage.mode === 'cloud') {
-      const presigned = await ctx.storage.assets.getPresignedUrl(logicalPath, { ttlSeconds: 900 });
+      const method = c.req.method === 'HEAD' ? 'head' : 'get';
+      const presigned = await ctx.storage.assets.getPresignedUrl(logicalPath, { ttlSeconds: 900, method });
       if (!presigned) throw new HTTPException(404, { message: `Proxy "${logicalPath}" not found` });
+      // Cache GET 307 redirects privately for 5 min (well inside the 15 min presign TTL) so consecutive
+      // byte-range requests from <video> reuse the same signed Blob URL; never cache HEAD redirects.
+      c.header('cache-control', method === 'head' ? 'no-store' : 'private, max-age=300');
+      c.header('vary', 'Origin');
       return c.redirect(presigned, 307);
     }
 
     const { abs } = resolveInsideRepo(ctx.repoRoot, logicalPath);
     const data = await fs.readFile(abs).catch(() => null);
     if (!data) throw new HTTPException(404, { message: `Proxy "${logicalPath}" not found` });
-    return new Response(new Uint8Array(data), {
-      headers: { 'content-type': 'video/mp4', 'cache-control': 'private, max-age=60' },
+    return serveBytesWithRange(c.req.raw, data, 'video/mp4', {
+      'cache-control': 'private, max-age=60',
     });
   };
 }

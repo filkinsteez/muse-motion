@@ -10,6 +10,7 @@ import { FORMAT_IDS } from '../../src/engine/formats.js';
 import type { FormatId } from '../../src/engine/schema.js';
 import { errorMessage } from '../projects.js';
 import type { RenderArtifact, StoredRenderJob } from '../storage/types.js';
+import { serveBytesWithRange } from './assets.js';
 import type { ServerContext } from './context.js';
 import { jsonBodyLimit, readJsonBody, resolveInsideRepo } from './http.js';
 
@@ -316,8 +317,14 @@ export function renderRoutes(ctx: ServerContext): Hono {
       if (!job) throw new HTTPException(404, { message: `Render job "${jobId}" not found` });
       const artifact = job.outputs.find((a) => a.name === artifactName);
       if (!artifact?.blobPathname) throw new HTTPException(404, { message: `Artifact "${artifactName}" not found` });
-      const url = await ctx.storage.assets.getPresignedUrl(artifact.blobPathname, { ttlSeconds: 900, download: forceDownload });
+      const method = c.req.method === 'HEAD' ? 'head' : 'get';
+      const url = await ctx.storage.assets.getPresignedUrl(artifact.blobPathname, {
+        ttlSeconds: 900,
+        download: forceDownload,
+        method,
+      });
       if (!url) throw new HTTPException(404, { message: `Artifact "${artifactName}" is unavailable` });
+      c.header('cache-control', method === 'head' ? 'no-store' : 'private, max-age=300');
       return c.redirect(url, 307);
     }
 
@@ -328,11 +335,8 @@ export function renderRoutes(ctx: ServerContext): Hono {
     if (!match) throw new HTTPException(404, { message: `Artifact "${artifactName}" not found for job "${jobId}"` });
     const bytes = await fs.readFile(match).catch(() => null);
     if (!bytes) throw new HTTPException(404, { message: `Artifact file missing: ${artifactName}` });
-    return new Response(new Uint8Array(bytes), {
-      headers: {
-        'content-type': mimeForArtifact(artifactName),
-        ...(forceDownload ? { 'content-disposition': `attachment; filename="${artifactName}"` } : {}),
-      },
+    return serveBytesWithRange(c.req.raw, bytes, mimeForArtifact(artifactName), {
+      ...(forceDownload ? { 'content-disposition': `attachment; filename="${artifactName}"` } : {}),
     });
   });
 

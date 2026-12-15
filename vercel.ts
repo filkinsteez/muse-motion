@@ -30,9 +30,6 @@ export const config: VercelConfig = {
     routes.rewrite('/mcp', '/index.html'),
     routes.rewrite('/mcp/', '/index.html'),
   ],
-  headers: [
-    routes.cacheControl('/assets/(.*)', { private: true, maxAge: '5 minutes' }),
-  ],
 };
 
 export default config;

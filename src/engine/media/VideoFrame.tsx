@@ -63,6 +63,10 @@ function PreviewVideo({ asset, sourceFrame, style, fit = 'cover' }: VideoFramePr
   latest.current = target;
 
   useEffect(() => {
+    setSourceIndex(0);
+  }, [asset.id, asset.proxyPath, asset.path]);
+
+  useEffect(() => {
     const video = ref.current;
     if (video) syncVideo(video, latest.current);
   }, [target.time, target.playing, target.fps, sourceIndex]);
@@ -94,6 +98,7 @@ function PreviewVideo({ asset, sourceFrame, style, fit = 'cover' }: VideoFramePr
       key={src}
       ref={ref}
       src={ctx.assetUrl(src)}
+      crossOrigin="anonymous"
       muted
       playsInline
       preload="auto"

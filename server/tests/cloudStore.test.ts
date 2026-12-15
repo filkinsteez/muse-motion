@@ -513,7 +513,8 @@ export function createFakeCloudBackend() {
     async presignGet(pathname, opts) {
       const clean = pathname.replace(/^\/+/, '');
       if (!blobs.has(clean)) return null;
-      return `https://private.blob.vercel-storage.test/${clean}?sig=test${opts?.download ? '&download=1' : ''}`;
+      const op = opts?.method === 'head' ? 'head' : 'get';
+      return `https://private.blob.vercel-storage.test/${clean}?op=${op}&sig=test${opts?.download && op === 'get' ? '&download=1' : ''}`;
     },
     async del(pathname) {
       blobs.delete(pathname.replace(/^\/+/, ''));
@@ -714,8 +715,38 @@ describe('CloudStorageAdapter (Neon Postgres + Private Vercel Blob)', () => {
     ] as const) {
       const res = await openApp.request(url);
       expect(res.status).toBe(307);
-      expect(res.headers.get('location')).toContain(`private.blob.vercel-storage.test/${expectedPath}`);
+      expect(res.headers.get('location')).toContain(`private.blob.vercel-storage.test/${expectedPath}?op=get`);
+      expect(res.headers.get('cache-control')).toBe('private, max-age=300');
+
+      const headRes = await openApp.request(url, { method: 'HEAD' });
+      expect(headRes.status).toBe(307);
+      expect(headRes.headers.get('location')).toContain(`private.blob.vercel-storage.test/${expectedPath}?op=head`);
+      expect(headRes.headers.get('cache-control')).toBe('no-store');
     }
+
+    // Cloud ?stream=1 supports HTTP Range (206 Partial Content) + HEAD.
+    await storage.assets.putBlob('assets/videos/sample.mp4', Buffer.from('0123456789'), { contentType: 'video/mp4' });
+    const partial = await openApp.request('/assets/videos/sample.mp4?stream=1', { headers: { range: 'bytes=0-3' } });
+    expect(partial.status).toBe(206);
+    expect(partial.headers.get('accept-ranges')).toBe('bytes');
+    expect(partial.headers.get('content-range')).toBe('bytes 0-3/10');
+    expect(partial.headers.get('content-length')).toBe('4');
+    expect(await partial.text()).toBe('0123');
+
+    const suffix = await openApp.request('/assets/videos/sample.mp4?stream=1', { headers: { range: 'bytes=-2' } });
+    expect(suffix.status).toBe(206);
+    expect(suffix.headers.get('content-range')).toBe('bytes 8-9/10');
+    expect(await suffix.text()).toBe('89');
+
+    const oob = await openApp.request('/assets/videos/sample.mp4?stream=1', { headers: { range: 'bytes=50-60' } });
+    expect(oob.status).toBe(416);
+    expect(oob.headers.get('content-range')).toBe('bytes */10');
+
+    const headStream = await openApp.request('/assets/videos/sample.mp4?stream=1', { method: 'HEAD' });
+    expect(headStream.status).toBe(200);
+    expect(headStream.headers.get('accept-ranges')).toBe('bytes');
+    expect(headStream.headers.get('content-length')).toBe('10');
+    expect(await headStream.text()).toBe('');
 
     const traversal = await openApp.request('/assets/figma/..bad/secret.txt');
     expect(traversal.status).toBe(400);

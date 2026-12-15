@@ -14,6 +14,7 @@ export function ImageAsset(props: { asset: Asset; style?: CSSProperties; fit?: '
     <img
       ref={ref}
       src={src}
+      crossOrigin="anonymous"
       // An empty alt keeps Chromium from drawing a broken-image icon into exports; the manifest flags missing files.
       alt={rendering ? '' : asset.label ?? ''}
       draggable={false}
