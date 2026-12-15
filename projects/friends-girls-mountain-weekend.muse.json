@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "id": "friends-girls-mountain-weekend",
   "name": "Friends: Girls' Mountain Weekend 2027 (Shared Spaces)",
-  "notes": "VP-aligned, 100% live-animated Shared Spaces deliverable (Rev 11, 16:9 en-US — zero 3D cartoon humans, zero photoreal human photos, zero static image plates): Beat 1 live Figma 41:840 MuseNetworkSpace 3D phone opener (monogram mode + Pinecrest cabin thumbnail) -> Beat 2 3D black-titanium MuseChat phone (clean berry 'A' monogram eyebrow, olive-pine Muse bubble, neutral gray human bubble, zero row avatars) -> Beat 3 3D natural-titanium phone animating live GirlsMountainWeekendSpace UI (monogram badges only + Cabin Booked + Grocery List check-off + animated Hikes nearby module) -> Beat 4 clean human-free Shared Spaces end card (showInlinePlates: false, saved plates toggleable in Studio).",
-  "revision": 2,
+  "notes": "VP-aligned, 100% live-animated Shared Spaces deliverable (Rev 13, 16:9 en-US — zero 3D cartoon humans, zero photoreal human photos, zero static image plates): Beat 1 live Seedance 2.5 1080p two Muses firmly clasping hands & waving Pixar studio opener (plate-spaces-intro-holdhands v02: olive-pine vest + berry-plum puffer on pure #FFFFFF, continuous clasped hand-hold with shared swing) -> Beat 2 3D black-titanium MuseChat phone (clean berry 'A' monogram eyebrow, olive-pine Muse bubble, neutral gray human bubble, zero row avatars) -> Beat 3 3D natural-titanium phone dead-square macro pan animating live GirlsMountainWeekendSpace UI (monogram badges only + Cabin Booked + Grocery List check-off + animated Hikes nearby module) -> Beat 4 clean human-free Shared Spaces end card (showInlinePlates: false, saved plates toggleable in Studio).",
+  "revision": 4,
   "createdAt": "2026-12-15T00:30:00.000Z",
-  "updatedAt": "2026-12-15T14:00:00.000Z",
+  "updatedAt": "2026-12-15T15:03:00.000Z",
   "fps": 24,
   "formats": [
     "16x9",
@@ -235,6 +235,26 @@
         "originalPath": "assets/plates/stills/spaces-girls-intro-v1.png",
         "importedAt": "2026-12-15T00:30:00.000Z"
       }
+    },
+    {
+      "id": "plate-spaces-intro-holdhands",
+      "kind": "video",
+      "path": "assets/plates/mn-spaces-intro-holdhands-v02.mov",
+      "proxyPath": "cache/proxies/mn-spaces-intro-holdhands-v02.mp4",
+      "width": 1920,
+      "height": 1080,
+      "fps": 24,
+      "durationSec": 4.041667,
+      "frameCount": 97,
+      "hasAudio": false,
+      "edgeColor": "#ffffff",
+      "label": "Shared Spaces Beat 1 two Muses firmly clasping hands & waving (Seedance 2.5 1080p Pixar choreography, v02): olive-pine quilted vest (left) + berry-plum quilted puffer (right) on pure #FFFFFF; continuous locked clasped hand-hold with shared swing, 0 open mouths, 0 paw pads, 0 jumping",
+      "source": {
+        "type": "generated",
+        "originalPath": "assets/plates/stills/spaces-muses-holdhands-v2.png",
+        "sha256": "b056168f712c03f08fbcc25dd585d07a1882d3b29da399e8fbb5a1d0348f7554",
+        "importedAt": "2026-12-15T15:03:00.000Z"
+      }
     }
   ],
   "conversations": [
@@ -273,7 +293,7 @@
     {
       "id": "intro-connect",
       "label": "Intro: Your plans. Their plans. One Shared Space.",
-      "durationFrames": 76,
+      "durationFrames": 68,
       "enabled": true,
       "outTransition": {
         "kind": "lens-warp",
@@ -293,6 +313,18 @@
         "16x9": 0.62
       },
       "reveal": "words",
+      "plate": "plate-spaces-intro-holdhands",
+      "plateStyle": "full",
+      "plateTrimInFrame": 0,
+      "plateLayout": {
+        "16x9": {
+          "mode": "contain",
+          "scale": 1,
+          "offsetX": 0,
+          "offsetY": 0,
+          "fill": "#ffffff"
+        }
+      },
       "positions": {
         "9x16": {
           "x": 540,
@@ -302,50 +334,6 @@
           "x": 960,
           "y": 155
         }
-      },
-      "phone": {
-        "device": {
-          "kind": "webgl3d",
-          "finish": "natural-titanium",
-          "turn": {
-            "yawStartDeg": 18,
-            "yawEndDeg": -6,
-            "pitchStartDeg": 14,
-            "pitchEndDeg": 5,
-            "rollStartDeg": 3,
-            "rollEndDeg": -1,
-            "holdFloatDeg": 1
-          }
-        },
-        "entrance": {
-          "direction": "bottom",
-          "startFrame": 4,
-          "durationFrames": 20,
-          "easing": "easeOutQuint"
-        },
-        "layout": {
-          "9x16": {
-            "cx": 540,
-            "cy": 1460,
-            "height": 1360
-          },
-          "16x9": {
-            "cx": 960,
-            "cy": 930,
-            "height": 1260
-          }
-        },
-        "screen": [
-          {
-            "kind": "space",
-            "atFrame": 0,
-            "template": "sharedSpace",
-            "space": "muse-network",
-            "animate": true
-          }
-        ],
-        "screenStartFrame": 24,
-        "contactShadow": false
       }
     },
     {

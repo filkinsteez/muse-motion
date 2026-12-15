@@ -8,7 +8,7 @@ import { useThreadLayout } from '../useThreadLayout';
 import { HomeIndicator, Header, StatusBar, TabBar } from './Chrome';
 import { Composer } from './Composer';
 import { Keyboard } from './Keyboard';
-import { AgentRow, TYPING_ROW_HEIGHT, UserRow, type AgentEyebrow } from './Messages';
+import { AgentRow, EYEBROW_ROW_HEIGHT, TYPING_ROW_HEIGHT, UserRow, type AgentEyebrow } from './Messages';
 import {
   caretBlink,
   chatTimeline,
@@ -253,10 +253,27 @@ export function MuseChat(props: MuseChatProps): JSX.Element {
   const caretOpacity = !focused || !intro ? 0 : discreteFrame < intro.typeStart ? caretBlink(frame, intro.typeStart, fps) : 1;
   const press = showKeyboard && focused && plan && props.keyPress !== false ? keyPress(plan, frame, fps) : null;
 
+  const eyebrows = useMemo(() => {
+    const seenEyebrows = new Set<string>();
+    return lines.map((line, i) => {
+      if (lineKinds[i] !== 'agent') return undefined;
+      const resolved = resolveEyebrow(project, line, assetUrl, showEyebrow, showEyebrowAvatar);
+      if (!resolved) return undefined;
+      const key = resolved.text.trim().toLowerCase();
+      if (key && seenEyebrows.has(key)) return undefined;
+      if (key) seenEyebrows.add(key);
+      return resolved;
+    });
+  }, [lines, lineKinds, project, assetUrl, showEyebrow, showEyebrowAvatar]);
+  const typingHeights = useMemo(
+    () => eyebrows.map((eyebrow) => (eyebrow ? TYPING_ROW_HEIGHT + EYEBROW_ROW_HEIGHT : TYPING_ROW_HEIGHT)),
+    [eyebrows],
+  );
+
   const composerTop = composerBottom - COMPOSER.marginY * 2 - COMPOSER.height;
   const listBottom = composerTop - SLOT.paddingBottom;
   const heights = layout ? layout.rows.map((r) => r.height) : [];
-  const rows = rowFrames(timeline, heights, TYPING_ROW_HEIGHT, SLOT.gap, frame, fps);
+  const rows = rowFrames(timeline, heights, typingHeights, SLOT.gap, frame, fps);
 
   const pairedMuse = ownMuse(project, lines, owner, ownerParticipant, conversationParticipants);
   const muse = avatarFor(project, pairedMuse, assetUrl);
@@ -312,13 +329,14 @@ export function MuseChat(props: MuseChatProps): JSX.Element {
                   anim={anim}
                   y={y}
                   locale={locale}
+                  assetUrl={assetUrl}
                   avatarSrc={userAvatar?.src}
                   avatarCrop={userAvatar?.crop}
                 />
               );
             }
             const avatar = showChatAvatars ? avatarFor(project, line.speaker, assetUrl) : undefined;
-            const eyebrow = resolveEyebrow(project, line, assetUrl, showEyebrow, showEyebrowAvatar);
+            const eyebrow = eyebrows[i];
             return (
               <AgentRow
                 key={line.id}

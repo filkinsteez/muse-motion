@@ -229,6 +229,25 @@ describe('keyboard and rows', () => {
     expect(rowFrames(tl, [90, 66], 44, 12, 120, 24)[1]).toMatchObject({ typing: false, height: 66 });
   });
 
+  it('supports per-row typing heights so typing rows with eyebrows reserve full eyebrow + bubble height', () => {
+    const tl = chatTimeline([user(0), agent(100, true), agent(140, true)], 24);
+    // Row 1 has an eyebrow (44 + 22 = 66px during typing, 66px 1-line reply); row 2 has no eyebrow (44px during typing, 66px 2-line reply).
+    const heights = [90, 66, 66];
+    const typingHeights = [44, 66, 44];
+    // Frame 94: row 1 typing bubble fully grown in (start = 84, duration = 8 -> settled by 92, appear = 100).
+    const duringEyebrowTyping = rowFrames(tl, heights, typingHeights, 12, 94, 24);
+    expect(duringEyebrowTyping[1]).toMatchObject({ visible: true, typing: true, height: 66, offset: 0 });
+    expect(duringEyebrowTyping[0]!.offset).toBe(66 + 12);
+    // Frame 100..112: 1-line reply with eyebrow stays at 66px with zero height jump on reveal.
+    expect(rowFrames(tl, heights, typingHeights, 12, 100, 24)[1]).toMatchObject({ typing: false, height: 66 });
+    expect(rowFrames(tl, heights, typingHeights, 12, 112, 24)[1]).toMatchObject({ typing: false, height: 66 });
+    // Frame 134: row 2 (no eyebrow) typing bubble reserves 44px, then eases to 66px after frame 140.
+    const duringPlainTyping = rowFrames(tl, heights, typingHeights, 12, 134, 24);
+    expect(duringPlainTyping[2]).toMatchObject({ visible: true, typing: true, height: 44, offset: 0 });
+    expect(duringPlainTyping[1]!.offset).toBe(44 + 12);
+    expect(rowFrames(tl, heights, typingHeights, 12, 155, 24)[2]).toMatchObject({ typing: false, height: 66 });
+  });
+
   it('sends the opening bubble up from further below than replies settle', () => {
     const tl = chatTimeline([user(0), agent(90)], 24);
     const sent = rowFrames(tl, [90, 44], 44, 12, 73, 24)[0]!.riseY;

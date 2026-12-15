@@ -268,7 +268,7 @@ export interface RowFrame {
 export function rowFrames(
   timeline: ChatTimeline,
   heights: readonly number[],
-  typingHeight: number,
+  typingHeight: number | readonly number[],
   gap: number,
   frame: number,
   fps: number,
@@ -280,9 +280,13 @@ export function rowFrames(
   for (let i = timeline.rows.length - 1; i >= 0; i--) {
     const row = timeline.rows[i]!;
     const full = heights[i] ?? 0;
+    const rowTypingHeight = typeof typingHeight === 'number' ? typingHeight : (typingHeight[i] ?? 0);
     const grow = ease(revealT(frame, row.start, duration));
     const typing = row.start < row.appear && frame < row.appear;
-    const height = row.start < row.appear ? typingHeight + (full - typingHeight) * ease(revealT(frame, row.appear, duration)) : full;
+    const height =
+      row.start < row.appear
+        ? rowTypingHeight + (full - rowTypingHeight) * ease(revealT(frame, row.appear, duration))
+        : full;
     // The sent typed message rises out from behind the composer; other lines only settle into place.
     const rise = i === timeline.intro?.lineIndex ? MOTION.sendRisePx : MOTION.rowRisePx;
     frames[i] = {

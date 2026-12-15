@@ -36,6 +36,7 @@ export const TYPE = {
 } satisfies Record<string, CSSProperties>;
 
 export const LINE_HEIGHT = 22;
+export const EYEBROW_LINE_HEIGHT = 18;
 
 // Figma strokes on the buttons, composer and tab bar sit inside the box and take no layout space, so they are
 // drawn as inset rings.
@@ -115,6 +116,8 @@ export const MUSE_CHAT_ASSETS = {
   statusBar: asset('status-bar.svg'),
   // The Muse portrait Figma uses for the header and reply avatars.
   museAvatar: asset('muse-avatar.png'),
+  // Native 160x160 Apple Color Emoji 👍 artwork for smooth GPU-filtered sub-pixel scaling inside Phone3D.
+  thumbsUpIos: asset('emoji-thumbs-up-ios.png'),
   menu: asset('icons/menu.svg'),
   phone: asset('icons/phone.svg'),
   gift: asset('icons/gift.svg'),

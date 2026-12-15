@@ -2,6 +2,7 @@ import type { CSSProperties, JSX } from 'react';
 import type { Locale } from '../../../engine/schema';
 import { localeTextStyle } from '../../../styles/text';
 import { typingDot } from '../animation';
+import { ReadyImage } from '../ReadyImage';
 import { MuseAvatar } from './Chrome';
 import type { RowFrame } from './timeline';
 import {
@@ -11,7 +12,9 @@ import {
   BUBBLE_FONT_FEATURES,
   COLORS,
   EYEBROW,
+  EYEBROW_LINE_HEIGHT,
   LINE_HEIGHT,
+  MUSE_CHAT_ASSETS,
   SCREEN,
   SLOT,
   TYPE,
@@ -20,6 +23,8 @@ import {
 
 // One-line agent bubble height; the typing bubble matches it so the reveal does not jump.
 export const TYPING_ROW_HEIGHT = LINE_HEIGHT + AGENT_ROW.paddingY * 2;
+// Eyebrow height above an agent bubble (single-line 18px label + 4px bottom gap = 22px).
+export const EYEBROW_ROW_HEIGHT = Math.max(EYEBROW.avatar, EYEBROW_LINE_HEIGHT) + EYEBROW.paddingBottom;
 
 const bubbleText = (locale: Locale, color?: string): CSSProperties => ({
   margin: 0,
@@ -49,43 +54,21 @@ function rowStyle(anim: RowFrame, y: number, origin: 'left' | 'right'): CSSPrope
   };
 }
 
-// Crisp vector thumbs-up for standalone 👍 reactions so Apple Color Emoji bitmap strikes never snap or jitter
-// during Phone3D's continuous matrix3d scale/zoom animations.
-function VectorThumbsUp(props: { rawText: string }): JSX.Element {
+// Authentic 160x160 Apple Color Emoji 👍 rendered as a GPU-filtered image instead of an inline 17px
+// bitmap font strike, keeping genuine iOS artwork with smooth sub-pixel scaling inside Phone3D.
+function IosThumbsUp(props: { rawText: string; src: string }): JSX.Element {
   return (
     <span
-      data-musechat-vector-emoji="thumbs-up"
+      data-musechat-ios-emoji="thumbs-up"
       style={{
         position: 'relative',
-        display: 'inline-flex',
+        display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
         height: LINE_HEIGHT,
-        verticalAlign: 'middle',
       }}
     >
-      <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" style={{ display: 'block' }}>
-        <path
-          d="M9.6 10.2V5.6C9.6 4.16 10.56 3 11.75 3C12.5 3 13.05 3.6 13.05 4.45V7.9C13.05 8.5 13.45 9 14.05 9H18.15C19.55 9 20.6 10.2 20.38 11.58L19.45 17.4C19.22 18.88 17.95 20 16.45 20H9.6C8.6 20 7.8 19.2 7.8 18.2V11.8C7.8 10.9 8.6 10.2 9.6 10.2Z"
-          fill="#FFCA28"
-          stroke="#E59819"
-          strokeWidth="1.2"
-          strokeLinejoin="round"
-        />
-        <rect
-          x="3.6"
-          y="10.2"
-          width="4.2"
-          height="9.8"
-          rx="1.5"
-          fill="#FFE082"
-          stroke="#E59819"
-          strokeWidth="1.2"
-        />
-        <path d="M14.2 12.1H18.8" stroke="#E59819" strokeWidth="1" strokeLinecap="round" opacity="0.55" />
-        <path d="M14.2 15H18.4" stroke="#E59819" strokeWidth="1" strokeLinecap="round" opacity="0.55" />
-        <path d="M14.2 17.8H17.7" stroke="#E59819" strokeWidth="1" strokeLinecap="round" opacity="0.55" />
-      </svg>
+      <ReadyImage src={props.src} style={{ width: 21, height: 21, display: 'block', objectFit: 'contain' }} />
       <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', opacity: 0 }}>{props.rawText}</span>
     </span>
   );
@@ -97,6 +80,7 @@ export function UserRow(props: {
   anim: RowFrame;
   y: number;
   locale: Locale;
+  assetUrl: (path: string) => string;
   avatarSrc?: string;
   avatarCrop?: AvatarCrop;
 }): JSX.Element {
@@ -113,7 +97,11 @@ export function UserRow(props: {
           background: COLORS.userBubble,
         }}
       >
-        {isThumbsUp ? <VectorThumbsUp rawText={props.text} /> : <p style={bubbleText(props.locale)}>{props.text}</p>}
+        {isThumbsUp ? (
+          <IosThumbsUp rawText={props.text} src={props.assetUrl(MUSE_CHAT_ASSETS.thumbsUpIos)} />
+        ) : (
+          <p style={bubbleText(props.locale)}>{props.text}</p>
+        )}
       </div>
       {props.avatarSrc ? (
         <MuseAvatar

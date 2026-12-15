@@ -10,7 +10,9 @@ import { SkiWeekendSpace } from '../../space/skiWeekend/SkiWeekendSpace';
 import { ConversationHistory } from '../ConversationHistory';
 import { splitAtWrapBreaks } from './Composer';
 import { figmaChatProject } from './dev/figmaChat';
+import { EYEBROW_ROW_HEIGHT, TYPING_ROW_HEIGHT } from './Messages';
 import { MuseChat, type MuseChatProps } from './MuseChat';
+import { MUSE_CHAT_ASSETS, SLOT } from './tokens';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -142,7 +144,7 @@ describe('MuseChat', () => {
     expect(reply.style.opacity).toBe('1');
   });
 
-  it('matches Muse reply bubble color to the Muse participant color, renders human bubbles neutral gray with avatar, renders Figma 145:2314 eyebrows, and uses vector thumbs-up', () => {
+  it('matches Muse reply bubble color to the Muse participant color, renders human bubbles neutral gray with avatar, renders Figma 145:2314 eyebrows, and uses genuine iOS thumbs-up PNG', () => {
     const project = figmaChatProject();
     project.assets.push(
       { id: 'person-sara', kind: 'avatar', path: 'assets/avatars/pickup-person-maya.png', width: 512, height: 512, source: { type: 'generated' } },
@@ -192,8 +194,67 @@ describe('MuseChat', () => {
     expect(eyebrow.querySelector('img')?.getAttribute('src')).toBe('/assets/avatars/pickup-person-dan.png');
 
     const thumbsRow = allRows[2]!;
-    expect(thumbsRow.querySelector('[data-musechat-vector-emoji="thumbs-up"] svg')).not.toBeNull();
+    const thumbsImg = thumbsRow.querySelector<HTMLImageElement>('[data-musechat-ios-emoji="thumbs-up"] img');
+    expect(thumbsImg?.getAttribute('src')).toBe('/' + MUSE_CHAT_ASSETS.thumbsUpIos);
+    expect(thumbsRow.querySelector('svg')).toBeNull();
     expect(thumbsRow.textContent).toBe('👍');
+  });
+
+  it('reserves TYPING_ROW_HEIGHT + EYEBROW_ROW_HEIGHT for an agent typing row with an eyebrow so the bubble clears the slot bottom', () => {
+    const project = figmaChatProject();
+    project.conversations[0]!.lines = [
+      { id: 'u1', speaker: 'you', text: 'Plan date night with Ed.', inFrame: 0, typing: true },
+      {
+        id: 'a1',
+        speaker: 'muse',
+        text: 'On it!',
+        inFrame: 80,
+        typing: true,
+        eyebrow: { text: 'Date night with Ed', highlight: 'Ed', initial: 'E' },
+      },
+    ];
+    const lines = resolveLines(project, 'figma-chat', 'en-US', 0, 100000);
+    // typeSeconds 1.5 (36f) + sendPause 0.25 (6f) -> send at 42; agent typing starts at 80 - 16 = 64, settled by 72, reveals at 80.
+    const renderTyping = (showEyebrow: boolean) => {
+      act(() =>
+        root.render(
+          <MuseChat
+            lines={lines}
+            frame={74}
+            fps={24}
+            locale="en-US"
+            project={project}
+            assetUrl={(p) => '/' + p}
+            typeSeconds={1.5}
+            sendPauseSeconds={0.25}
+            showChatAvatars={false}
+            showEyebrow={showEyebrow}
+            showEyebrowAvatar={false}
+          />,
+        ),
+      );
+      return container.querySelector('[data-thread-screen="museChat"]') as HTMLElement;
+    };
+    const translateYOf = (el: HTMLElement) => {
+      const m = /translateY\(([-\d.]+)px\)/.exec(el.style.transform);
+      expect(m).not.toBeNull();
+      return Number(m![1]);
+    };
+
+    const withEyebrow = renderTyping(true);
+    const slotHeight = parseFloat(q(withEyebrow, '[data-musechat-slot]')!.style.height);
+    const typingRowWithEyebrow = rows(withEyebrow)[1]!;
+    expect(typingRowWithEyebrow.querySelector('[data-musechat-eyebrow]')).not.toBeNull();
+    const yWithEyebrow = translateYOf(typingRowWithEyebrow);
+    const renderedTypingHeight = TYPING_ROW_HEIGHT + EYEBROW_ROW_HEIGHT;
+    expect(yWithEyebrow + renderedTypingHeight).toBe(slotHeight - SLOT.paddingBottom);
+
+    const withoutEyebrow = renderTyping(false);
+    const typingRowWithoutEyebrow = rows(withoutEyebrow)[1]!;
+    expect(typingRowWithoutEyebrow.querySelector('[data-musechat-eyebrow]')).toBeNull();
+    const yWithoutEyebrow = translateYOf(typingRowWithoutEyebrow);
+    expect(yWithoutEyebrow + TYPING_ROW_HEIGHT).toBe(slotHeight - SLOT.paddingBottom);
+    expect(yWithoutEyebrow - yWithEyebrow).toBe(EYEBROW_ROW_HEIGHT);
   });
 
   it('supports showChatAvatars, showEyebrow, showEyebrowAvatar, and eyebrow.initial monogram badges', () => {
@@ -276,6 +337,81 @@ describe('MuseChat', () => {
     // 4. showEyebrow: false hides the eyebrow completely
     const noEyebrow = renderChat({ showEyebrow: false });
     expect(noEyebrow.querySelectorAll('[data-musechat-eyebrow]')).toHaveLength(0);
+  });
+
+  it('omits duplicate eyebrows on follow-up Muse messages in the same thread while preserving the first and distinct topics', () => {
+    const project = figmaChatProject();
+    project.conversations[0]!.lines = [
+      { id: 'ctx-u1', speaker: 'you', text: 'Hey Muse, help me plan a weekly date night with Ed.', inFrame: -100 },
+      {
+        id: 'ctx-a1',
+        speaker: 'muse',
+        text: 'On it!',
+        inFrame: -90,
+        eyebrow: { text: 'Date night with Ed', highlight: 'Ed', initial: 'E' },
+      },
+      {
+        id: 'a2',
+        speaker: 'muse',
+        text: 'Weds, 7pm, you and Ed. Ella’s Cafe this week. On both of your calendars.',
+        inFrame: 40,
+        typing: true,
+        eyebrow: { text: 'Date night with Ed', highlight: 'Ed', initial: 'E' },
+      },
+      {
+        id: 'a3',
+        speaker: 'muse',
+        text: 'Reminder set for 6pm.',
+        inFrame: 70,
+        eyebrow: { text: '  date night with ed  ', initial: 'E' },
+      },
+      {
+        id: 'a4',
+        speaker: 'muse',
+        text: 'Babysitter request sent.',
+        inFrame: 85,
+        eyebrow: { text: 'Babysitter with Chloe', highlight: 'Chloe', initial: 'C' },
+      },
+    ];
+    const lines = resolveLines(project, 'figma-chat', 'en-US', 0, 100000);
+    const renderAt = (frame: number) => {
+      act(() =>
+        root.render(
+          <MuseChat
+            lines={lines}
+            frame={frame}
+            fps={24}
+            locale="en-US"
+            project={project}
+            assetUrl={(p) => '/' + p}
+            typeSeconds={0}
+            showChatAvatars={false}
+            showEyebrowAvatar={false}
+          />,
+        ),
+      );
+      return container.querySelector('[data-thread-screen="museChat"]') as HTMLElement;
+    };
+
+    // While a2 is typing (starts at 40 - 16 = 24, settled by 32), its duplicate eyebrow is suppressed so it uses TYPING_ROW_HEIGHT.
+    const whileTyping = renderAt(34);
+    const slotHeight = parseFloat(q(whileTyping, '[data-musechat-slot]')!.style.height);
+    const typingFollowUp = rows(whileTyping)[2]!;
+    expect(typingFollowUp.querySelector('[data-musechat-eyebrow]')).toBeNull();
+    const match = /translateY\(([-\d.]+)px\)/.exec(typingFollowUp.style.transform);
+    expect(match).not.toBeNull();
+    expect(Number(match![1]) + TYPING_ROW_HEIGHT).toBe(slotHeight - SLOT.paddingBottom);
+
+    // Once all rows have landed: only the opening context Muse line and the distinct-topic line render eyebrows.
+    const settled = renderAt(120);
+    const allRows = rows(settled);
+    expect(allRows[1]!.querySelector('[data-musechat-eyebrow] p')?.textContent).toBe('Date night with Ed');
+    expect(allRows[1]!.querySelector('[data-musechat-eyebrow-initial]')?.textContent).toBe('E');
+    expect(allRows[2]!.querySelector('[data-musechat-eyebrow]')).toBeNull();
+    expect(allRows[3]!.querySelector('[data-musechat-eyebrow]')).toBeNull();
+    expect(allRows[4]!.querySelector('[data-musechat-eyebrow] p')?.textContent).toBe('Babysitter with Chloe');
+    expect(allRows[4]!.querySelector('[data-musechat-eyebrow-initial]')?.textContent).toBe('C');
+    expect(settled.querySelectorAll('[data-musechat-eyebrow]')).toHaveLength(2);
   });
 
   it('localizes the typed line, replies and composer placeholder', () => {
