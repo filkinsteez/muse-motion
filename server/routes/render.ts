@@ -324,7 +324,7 @@ export function renderRoutes(ctx: ServerContext): Hono {
         method,
       });
       if (!url) throw new HTTPException(404, { message: `Artifact "${artifactName}" is unavailable` });
-      c.header('cache-control', method === 'head' ? 'no-store' : 'private, max-age=300');
+      c.header('cache-control', 'no-store');
       return c.redirect(url, 307);
     }
 

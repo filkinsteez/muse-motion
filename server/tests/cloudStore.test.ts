@@ -716,7 +716,7 @@ describe('CloudStorageAdapter (Neon Postgres + Private Vercel Blob)', () => {
       const res = await openApp.request(url);
       expect(res.status).toBe(307);
       expect(res.headers.get('location')).toContain(`private.blob.vercel-storage.test/${expectedPath}?op=get`);
-      expect(res.headers.get('cache-control')).toBe('private, max-age=300');
+      expect(res.headers.get('cache-control')).toBe('no-store');
 
       const headRes = await openApp.request(url, { method: 'HEAD' });
       expect(headRes.status).toBe(307);

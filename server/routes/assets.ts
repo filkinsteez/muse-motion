@@ -577,7 +577,9 @@ export function serveAssetFile(ctx: ServerContext) {
       const method = c.req.method === 'HEAD' ? 'head' : 'get';
       const presigned = await ctx.storage.assets.getPresignedUrl(blobPathname, { ttlSeconds: 900, method });
       if (!presigned) throw new HTTPException(404, { message: `Asset "${logicalPath}" not found` });
-      c.header('cache-control', method === 'head' ? 'no-store' : 'private, max-age=300');
+      // Presigned Private Blob URLs are cryptographically bound to HTTP method (get vs head);
+      // no-store ensures browser caches never replay a GET-signed 307 for a subsequent HEAD (403).
+      c.header('cache-control', 'no-store');
       c.header('vary', 'Origin');
       return c.redirect(presigned, 307);
     }
@@ -605,9 +607,9 @@ export function serveAssetProxy(ctx: ServerContext) {
       const method = c.req.method === 'HEAD' ? 'head' : 'get';
       const presigned = await ctx.storage.assets.getPresignedUrl(logicalPath, { ttlSeconds: 900, method });
       if (!presigned) throw new HTTPException(404, { message: `Proxy "${logicalPath}" not found` });
-      // Cache GET 307 redirects privately for 5 min (well inside the 15 min presign TTL) so consecutive
-      // byte-range requests from <video> reuse the same signed Blob URL; never cache HEAD redirects.
-      c.header('cache-control', method === 'head' ? 'no-store' : 'private, max-age=300');
+      // Presigned Private Blob URLs are cryptographically bound to HTTP method (get vs head);
+      // no-store ensures browser caches never replay a GET-signed 307 for a subsequent HEAD (403).
+      c.header('cache-control', 'no-store');
       c.header('vary', 'Origin');
       return c.redirect(presigned, 307);
     }
