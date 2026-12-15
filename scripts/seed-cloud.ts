@@ -29,8 +29,22 @@ const TEMPLATE_PROJECT_IDS = [
   'hero-60s-parents-friends',
   'family-dinner-pizza',
   'family-date-night',
+  'friends-girls-mountain-weekend',
   'family-date-night-muse-network-end',
 ] as const;
+
+const PROXY_UPLOAD_CONCURRENCY = 8;
+
+async function runPool<T>(items: readonly T[], concurrency: number, worker: (item: T) => Promise<void>): Promise<void> {
+  let index = 0;
+  const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (index < items.length) {
+      const current = index++;
+      await worker(items[current]!);
+    }
+  });
+  await Promise.all(workers);
+}
 
 const MIME_BY_EXT: Record<string, string> = {
   '.png': 'image/png',
@@ -122,14 +136,14 @@ async function main(): Promise<void> {
     proxyByStem.set(stem, proxyRel);
   }
 
-  console.log(`[cloud:seed] Syncing ${proxyFiles.length} preview proxies to Private Vercel Blob...`);
-  for (const proxyRel of proxyFiles) {
+  console.log(`[cloud:seed] Syncing ${proxyFiles.length} preview proxies to Private Vercel Blob (concurrency ${PROXY_UPLOAD_CONCURRENCY})...`);
+  await runPool(proxyFiles, PROXY_UPLOAD_CONCURRENCY, async (proxyRel) => {
     const buf = await fs.readFile(path.join(repoRoot, proxyRel));
     await storage.assets.putBlob(proxyRel, buf, {
       contentType: inferContentType(proxyRel),
       allowOverwrite: true,
     });
-  }
+  });
 
   console.log(`[cloud:seed] Syncing ${assetFiles.length} assets (including OptimisticAIVF.ttf & plates) to Private Vercel Blob...`);
   let uploaded = 0;

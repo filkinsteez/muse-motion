@@ -1,5 +1,5 @@
 import { ActionButton, Picker, PickerItem } from '@react-spectrum/s2';
-import { ArrowDownToLineIcon, ArrowLeftIcon, RotateCcwIcon, Trash2Icon } from 'lucide-react';
+import { ArrowDownToLineIcon, ArrowLeftIcon, CrosshairIcon, RotateCcwIcon, Trash2Icon } from 'lucide-react';
 import { resolveTurn } from '../../compositions/device3d/specs';
 import { getPhoneRest } from '../../engine/defaults';
 import { getFormat } from '../../engine/formats';
@@ -10,59 +10,22 @@ import type {
   PhoneBeat,
   PhoneRest,
 } from '../../engine/schema';
-import { currentResolvedBeat, resolvedBeat, resolvedDeviceOverlay, seek, select, setPlaying } from '../../editor/actions';
+import { currentResolvedBeat } from '../../editor/actions';
 import { editBeat } from '../../editor/inspector/common';
 import { beatName } from '../../editor/model/beats';
 import { getState, toast, useEditor, useProject } from '../../editor/store';
-import { deletePoseById, deviceOverlayName, editDeviceOverlay, isSwapPose } from '../../editor/timeline/deviceOverlayOps';
+import {
+  deleteBeatPoseById,
+  deletePoseById,
+  deviceOverlayName,
+  editDeviceOverlay,
+  ensurePosePreviewFrame,
+  isSwapPose,
+} from '../../editor/timeline/deviceOverlayOps';
 import { DialGroup, DialScrub, DialSecondsScrub } from '../components/DialScrub';
 import { EASING_OPTIONS } from './EntranceInspectorS2';
 
-/**
- * Ensures the playhead sits on a frame where the pose parameter being scrubbed visibly reflects on the canvas 1:1.
- * - For `arc` (`arcX`/`arcY`), seeks to the mid-arc peak (`e = 0.5`, where `sin(π * e) = 1`) if not already mid-transition.
- * - For target properties (`layout`, `yaw`, `pitch`, `roll`, `depth`, `opacity`), seeks to the pose's active window.
- */
-export function ensurePosePreviewFrame(
-  beat: PhoneBeat,
-  pose: Phone3DKeyframePose,
-  mode: 'target' | 'arc' = 'target',
-  clipStartOverride?: number,
-): void {
-  const s = getState();
-  if (!s.project) return;
-  const clipStart =
-    clipStartOverride ??
-    resolvedDeviceOverlay(s.project, beat.id)?.start ??
-    resolvedBeat(s.project, beat.id)?.start;
-  if (clipStart === undefined) return;
-
-  const maxRel = Math.max(0, beat.durationFrames - 1);
-  const rel = s.frame - clipStart;
-  const start = Math.max(0, Math.min(maxRel, pose.startFrame));
-  const end = Math.max(start, Math.min(maxRel, pose.startFrame + pose.durationFrames));
-
-  if (mode === 'arc' && pose.durationFrames > 0) {
-    if (rel <= start || rel >= end) {
-      const mid = Math.max(start, Math.min(maxRel, pose.startFrame + Math.round(pose.durationFrames * 0.5)));
-      setPlaying(false);
-      seek(clipStart + mid);
-    }
-    return;
-  }
-
-  // Next pose start bounds the holding window of this pose.
-  const laterStarts = (beat.poses ?? [])
-    .filter((p) => p.id !== pose.id && p.startFrame > pose.startFrame)
-    .map((p) => p.startFrame);
-  const holdEnd = laterStarts.length > 0 ? Math.min(maxRel, Math.min(...laterStarts) - 1) : maxRel;
-  const winMin = Math.min(holdEnd, end);
-
-  if (rel < start || rel > holdEnd) {
-    setPlaying(false);
-    seek(clipStart + winMin);
-  }
-}
+export { ensurePosePreviewFrame };
 
 /**
  * Selection-driven WYSIWYG inspector for a single `Phone3DKeyframePose` on a `DeviceOverlay` or `PhoneBeat`.
@@ -169,12 +132,7 @@ export function PoseInspectorS2({
     if (overlay) {
       deletePoseById(overlay.id, pose.id);
     } else {
-      editBeat<PhoneBeat>(beat.id, (b) => {
-        if (!b.poses) return;
-        b.poses = b.poses.filter((p) => p.id !== pose.id);
-        if (b.poses.length === 0) delete b.poses;
-      });
-      select({ beatId: beat.id, poseId: undefined, lineId: undefined, punchIn: undefined, entrance: undefined });
+      deleteBeatPoseById(beat.id, pose.id);
     }
   };
 
@@ -249,10 +207,22 @@ export function PoseInspectorS2({
         <div className="s2-focus-section" data-testid="pose-layout-section">
           <div className="s2-subhead">
             <span className="s2-subhead-label">Layout · {formatLabel}</span>
-            {hasLayoutOverride && (
+            <div className="s2-subhead-actions">
               <ActionButton
                 isQuiet
                 size="XS"
+                isDisabled={currentRest.cx === format.width / 2 && currentRest.cy === format.height / 2}
+                data-testid="pose-layout-center"
+                onPress={() => setLayout({ cx: format.width / 2, cy: format.height / 2 }, 'center')}
+              >
+                <span className="s2-btn-inner" style={{ gap: 3 }}>
+                  <CrosshairIcon size={11} /> Center
+                </span>
+              </ActionButton>
+              <ActionButton
+                isQuiet
+                size="XS"
+                isDisabled={!hasLayoutOverride}
                 data-testid="pose-layout-reset"
                 onPress={() =>
                   editPose((p) => {
@@ -266,15 +236,15 @@ export function PoseInspectorS2({
                   <RotateCcwIcon size={11} /> Reset
                 </span>
               </ActionButton>
-            )}
+            </div>
           </div>
           <DialGroup testId="pose-layout-dials">
             <div className="s2-dial-grid-2">
               <DialScrub
                 label="X"
                 value={Math.round(currentRest.cx)}
-                min={0}
-                max={format.width}
+                min={-Math.round(format.width * 0.5)}
+                max={Math.round(format.width * 1.5)}
                 step={1}
                 unit="px"
                 testId="dial-pose-x"
@@ -283,8 +253,8 @@ export function PoseInspectorS2({
               <DialScrub
                 label="Y"
                 value={Math.round(currentRest.cy)}
-                min={0}
-                max={Math.round(format.height * 1.5)}
+                min={-Math.round(format.height * 0.75)}
+                max={Math.round(format.height * 1.75)}
                 step={1}
                 unit="px"
                 testId="dial-pose-y"
@@ -295,7 +265,7 @@ export function PoseInspectorS2({
               label="Height"
               value={Math.round(currentRest.height)}
               min={260}
-              max={2400}
+              max={3200}
               step={1}
               unit="px"
               testId="dial-pose-height"

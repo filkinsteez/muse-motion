@@ -2,19 +2,19 @@ import { useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEve
 import { bubbleMetrics } from '../../compositions/bubbles/metrics';
 import { deviceLayout, phoneScreenRect } from '../../compositions/device/geometry';
 import { phonePunchIn } from '../../compositions/device/motion';
-import { evaluateAndSortDeviceOverlays } from '../../compositions/device3d/motion3d';
+import { computePhone3DPose, evaluateAndSortDeviceOverlays, type Phone3DPose } from '../../compositions/device3d/motion3d';
 import { PHONE_3D_ASPECT } from '../../compositions/device3d/specs';
 import { defaultCardTextPos, getCardPlateFit, getPhoneRest, getPlateFit } from '../../engine/defaults';
 import { safeRect, type FormatSpec } from '../../engine/formats';
 import { normToRect, phoneRestRect, plateRect } from '../../engine/geometry';
-import type { CardBeat, PhoneBeat, Project, Rect, SceneBeat } from '../../engine/schema';
+import type { CardBeat, Phone3DKeyframePose, PhoneBeat, PhoneRest, Project, Rect, SceneBeat } from '../../engine/schema';
 import { activeDeviceOverlays, getAsset, localizedString, resolveLines, resolveParticipant } from '../../engine/timeline';
 import { FONT_STACK, langAttr } from '../../styles/text';
 import { currentResolvedBeat, select, setSelectedLines, toggleLineSelection, update } from '../actions';
 import { findLine, getCardHeadline, isBaseLocale, moveLines, setCardHeadline, setStringOverride, setText, stringKeys } from '../model/edit';
 import { setState, useEditor, useProject } from '../store';
 import { C } from '../theme';
-import { deviceOverlayName } from '../timeline/deviceOverlayOps';
+import { deviceOverlayName, ensurePosePreviewFrame } from '../timeline/deviceOverlayOps';
 import { trackPointerDrag, type DragEnd } from '../ui/pointerDrag';
 import { getView, setView, useView } from '../view';
 import { InlineTextEditor } from './InlineTextEditor';
@@ -38,12 +38,44 @@ const sameRect = (a: Rect, b: Rect) => Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y
 type Editing = { kind: 'card'; beatId: string } | { kind: 'line'; beatId: string; conversationId: string; lineId: string };
 
 /**
- * The phone where it's seen at `beatFrame` (punch-in zoom included): the area that grabs it, and the visual center
- * that snaps, so a punched-in or close-up phone is grabbed and centered where it shows.
+ * The phone where it's seen at `beatFrame` (3D keyframe poses and punch-in zoom included): the area that grabs it,
+ * and the visual center that snaps, so a posed, punched-in, or macro phone is grabbed and centered where it shows.
  */
-function phoneView(project: Project, beat: PhoneBeat, format: FormatSpec, beatFrame: number): { rect: Rect; center: { cx: number; cy: number } } {
+export function phoneView(
+  project: Project,
+  beat: PhoneBeat,
+  format: FormatSpec,
+  beatFrame: number,
+): { rect: Rect; center: { cx: number; cy: number }; pose?: Phone3DPose } {
   const rest = getPhoneRest(beat, format);
   const is3d = beat.device.kind === 'webgl3d';
+  if (is3d && (beat.poses?.length ?? 0) > 0) {
+    const restRect = phoneRestRect(rest, PHONE_3D_ASPECT);
+    const pose = computePhone3DPose({
+      beat,
+      frame: beatFrame,
+      fps: project.fps,
+      bounds: restRect,
+      format,
+      restRect,
+    });
+    const effectiveRest = {
+      cx: pose.cx + pose.punchOffsetX,
+      cy: pose.cy + pose.punchOffsetY,
+      height: pose.height * pose.punchScale,
+    };
+    const baseRect = phoneRestRect(effectiveRest, PHONE_3D_ASPECT);
+    return {
+      rect: {
+        x: baseRect.x + pose.txPx,
+        y: baseRect.y + pose.tyPx,
+        width: baseRect.width,
+        height: baseRect.height,
+      },
+      center: { cx: effectiveRest.cx + pose.txPx, cy: effectiveRest.cy + pose.tyPx },
+      pose,
+    };
+  }
   const body = is3d ? phoneRestRect(rest, PHONE_3D_ASPECT) : deviceLayout(project, beat, format).body;
   const r = is3d ? body : phoneScreenRect(project, beat, format);
   const p = phonePunchIn(beat, beatFrame, body, format.id);
@@ -58,6 +90,50 @@ function phoneView(project: Project, beat: PhoneBeat, format: FormatSpec, beatFr
     },
     center,
   };
+}
+
+/** Uniform centered height scaling from a bottom-right corner drag `(dx, dy)` in frame px. */
+export function scaleHeightFromCornerDrag(
+  startHeight: number,
+  rectWidth: number,
+  rectHeight: number,
+  dx: number,
+  dy: number,
+): number {
+  const hx = Math.max(1, rectWidth / 2);
+  const hy = Math.max(1, rectHeight / 2);
+  const scaleFactor = 1 + (dx * hx + dy * hy) / (hx * hx + hy * hy);
+  return Math.round(clamp(startHeight * scaleFactor, 100, Math.max(3200, startHeight)));
+}
+
+/** Clamps the bottom-right resize handle into the visible frame so macro off-frame phones stay grabbable. */
+function clampedCornerHandle(r: Rect, W: number, H: number, handleHalf: number, px: number): { x: number; y: number } {
+  const pad = handleHalf + 2 * px;
+  return {
+    x: clamp(r.x + r.width, pad, W - pad),
+    y: clamp(r.y + r.height, pad, H - pad),
+  };
+}
+
+function resolvePoseStartRest(
+  beat: PhoneBeat,
+  targetPose: Phone3DKeyframePose,
+  format: FormatSpec,
+  pose?: Phone3DPose,
+): PhoneRest {
+  const explicit = targetPose.layout?.[format.id];
+  if (explicit) return { ...explicit };
+  if (pose && pose.activePoseId === targetPose.id) {
+    return { cx: Math.round(pose.cx), cy: Math.round(pose.cy), height: Math.round(pose.height) };
+  }
+  let inherited = { ...getPhoneRest(beat, format) };
+  const prior = (beat.poses ?? [])
+    .filter((p) => p.id !== targetPose.id && p.startFrame <= targetPose.startFrame)
+    .sort((a, b) => a.startFrame - b.startFrame);
+  for (const prev of prior) {
+    if (prev.layout?.[format.id]) inherited = { ...prev.layout[format.id]! };
+  }
+  return inherited;
 }
 
 /**
@@ -300,41 +376,144 @@ export function StageOverlays({ scale, format, hideSafeArea }: { scale: number; 
     }
   }
 
-  // ---------- phone: dragged directly, nothing drawn ----------
-  if (beat?.type === 'phone') {
+  // ---------- phone: pose-aware hitbox, drag to move, subtle outline + corner handle to scale ----------
+  if (beat?.type === 'phone' && !editing) {
+    const beatFrame = frame - (resolved?.start ?? 0);
     let seen: ReturnType<typeof phoneView> | null = null;
     try {
-      seen = phoneView(project, beat, format, frame - (resolved?.start ?? 0));
+      seen = phoneView(project, beat, format, beatFrame);
     } catch {
       seen = null;
     }
     if (seen) {
-      const { rect: r, center } = seen;
+      const { rect: r, center, pose } = seen;
+      const visibleOnStage = r.x + r.width > 0 && r.x < W && r.y + r.height > 0 && r.y < H;
+      const isSelected = selection.beatId === beat.id && !selection.deviceOverlayId;
+      const selectedPose =
+        isSelected && selection.poseId ? beat.poses?.find((p) => p.id === selection.poseId) : undefined;
+      const rawActivePose = pose?.activePoseId ? beat.poses?.find((p) => p.id === pose.activePoseId) : undefined;
+      const activePose =
+        rawActivePose &&
+        (rawActivePose.durationFrames <= 0 ? beatFrame >= rawActivePose.startFrame : beatFrame > rawActivePose.startFrame)
+          ? rawActivePose
+          : undefined;
+      const targetPose = selectedPose ?? activePose;
+      const keepPoseSelection = !!targetPose && isSelected && selection.poseId === targetPose.id;
+
+      const commitLayout = (next: PhoneRest, key: string) => {
+        if (targetPose) {
+          update(
+            (d) => {
+              const b = d.beats.find((x): x is PhoneBeat => x.id === beat.id && x.type === 'phone');
+              const p = b?.poses?.find((x) => x.id === targetPose.id);
+              if (!p) return;
+              p.layout = { ...(p.layout ?? {}), [format.id]: next };
+            },
+            {
+              key,
+              select: {
+                beatId: beat.id,
+                ...(keepPoseSelection ? { poseId: targetPose.id } : {}),
+              },
+            },
+          );
+        } else {
+          update(
+            (d) => {
+              const b = d.beats.find((x): x is PhoneBeat => x.id === beat.id && x.type === 'phone');
+              if (b) b.layout[format.id] = next;
+            },
+            { key, select: { beatId: beat.id } },
+          );
+        }
+      };
+
+      const handleSize = 12 * px;
+      const handleHalf = handleSize / 2;
+      const handle = clampedCornerHandle(r, W, H, handleHalf, px);
+
       items.push(
-        <rect
-          key="phone"
-          data-testid="overlay-phone"
-          x={r.x}
-          y={r.y}
-          width={r.width}
-          height={r.height}
-          fill="transparent"
-          aria-label={`Phone: drag to move in ${format.id.replace('x', ':')}`}
-          style={{ pointerEvents: 'all', cursor: 'move' }}
-          onPointerDown={(e) => {
-            const key = `phone:${beat.id}:${++gestureSeq}`;
-            const rest = getPhoneRest(beat, format);
-            beginDrag(e, center, (dx, dy) =>
-              update(
-                (d) => {
-                  const b = d.beats.find((x): x is PhoneBeat => x.id === beat.id && x.type === 'phone');
-                  if (b) b.layout[format.id] = { cx: Math.round(rest.cx + dx), cy: Math.round(rest.cy + dy), height: rest.height };
+        <g key="phone">
+          <rect
+            data-testid="overlay-phone"
+            data-target-pose={targetPose?.id}
+            x={r.x}
+            y={r.y}
+            width={r.width}
+            height={r.height}
+            fill="transparent"
+            stroke={isSelected && visibleOnStage ? C.accent : 'none'}
+            strokeOpacity={stageDrag ? 0.9 : 0.45}
+            strokeWidth={stroke}
+            aria-label={`Phone: drag to move in ${format.id.replace('x', ':')}`}
+            style={{ pointerEvents: 'all', cursor: 'move' }}
+            onPointerDown={(e) => {
+              const key = `phone:${beat.id}:${targetPose?.id ?? 'rest'}:${++gestureSeq}`;
+              const startRest = targetPose
+                ? resolvePoseStartRest(beat, targetPose, format, pose)
+                : { ...getPhoneRest(beat, format) };
+              const snapCenter =
+                targetPose && pose?.activePoseId !== targetPose.id ? { cx: startRest.cx, cy: startRest.cy } : center;
+              let ensuredPreview = false;
+              beginDrag(
+                e,
+                snapCenter,
+                (dx, dy) => {
+                  if (targetPose && !ensuredPreview) {
+                    ensuredPreview = true;
+                    ensurePosePreviewFrame(beat, targetPose, 'target', resolved?.start);
+                  }
+                  commitLayout(
+                    { cx: Math.round(startRest.cx + dx), cy: Math.round(startRest.cy + dy), height: startRest.height },
+                    key,
+                  );
                 },
-                { key, select: { beatId: beat.id } },
-              ),
-            );
-          }}
-        />,
+                ({ moved, how }) => {
+                  if (!moved && how === 'up' && !isSelected) {
+                    select({ beatId: beat.id, lineId: undefined, punchIn: undefined, entrance: undefined, poseId: undefined });
+                  }
+                },
+              );
+            }}
+          />
+          {isSelected && visibleOnStage && (
+            <rect
+              data-testid="overlay-phone-resize"
+              data-target-pose={targetPose?.id}
+              x={handle.x - handleHalf}
+              y={handle.y - handleHalf}
+              width={handleSize}
+              height={handleSize}
+              rx={2.5 * px}
+              fill="#ffffff"
+              stroke={C.accent}
+              strokeWidth={stroke}
+              aria-label={`Phone corner: drag to scale height in ${format.id.replace('x', ':')}`}
+              style={{ pointerEvents: 'all', cursor: 'nwse-resize' }}
+              onPointerDown={(e) => {
+                const key = `phone-resize:${beat.id}:${targetPose?.id ?? 'rest'}:${++gestureSeq}`;
+                const startRest = targetPose
+                  ? resolvePoseStartRest(beat, targetPose, format, pose)
+                  : { ...getPhoneRest(beat, format) };
+                let ensuredPreview = false;
+                beginDrag(e, null, (dx, dy) => {
+                  if (targetPose && !ensuredPreview) {
+                    ensuredPreview = true;
+                    ensurePosePreviewFrame(beat, targetPose, 'target', resolved?.start);
+                  }
+                  commitLayout(
+                    {
+                      cx: startRest.cx,
+                      cy: startRest.cy,
+                      height: scaleHeightFromCornerDrag(startRest.height, r.width, r.height, dx, dy),
+                    },
+                    key,
+                  );
+                });
+              }}
+            />
+          )}
+        </g>,
       );
     }
   }
@@ -579,77 +758,132 @@ export function StageOverlays({ scale, format, hideSafeArea }: { scale: number; 
       // Skip hit box while completely off-screen during entrance/exit so underlying card/scene stays interactive.
       if (r.x + r.width <= 0 || r.x >= W || r.y + r.height <= 0 || r.y >= H) continue;
       const isSelected = selection.deviceOverlayId === overlay.id;
-      items.push(
-        <rect
-          key={`device-overlay-${overlay.id}`}
-          data-testid={`overlay-device-${overlay.id}`}
-          data-z-index={zIndex}
-          x={r.x}
-          y={r.y}
-          width={r.width}
-          height={r.height}
-          fill="transparent"
-          stroke={isSelected && stageDrag ? C.accent : 'none'}
-          strokeWidth={stroke}
-          aria-label={`${deviceOverlayName(overlay)}: drag to move in ${format.id.replace('x', ':')}`}
-          style={{ pointerEvents: 'all', cursor: 'move' }}
-          onPointerDown={(e) => {
-            const key = `device-overlay:${overlay.id}:${++gestureSeq}`;
-            const activePoseId = pose.activePoseId;
-            const targetPose = activePoseId ? overlay.poses?.find((p) => p.id === activePoseId) : undefined;
-            const keepPoseSelection = targetPose && selection.deviceOverlayId === overlay.id && selection.poseId === targetPose.id;
-            select({
-              deviceOverlayId: overlay.id,
-              lineId: undefined,
-              punchIn: undefined,
-              entrance: undefined,
-              poseId: keepPoseSelection ? targetPose.id : undefined,
-            });
+      const selectedPose =
+        isSelected && selection.poseId ? overlay.poses?.find((p) => p.id === selection.poseId) : undefined;
+      const rawActivePose = pose.activePoseId ? overlay.poses?.find((p) => p.id === pose.activePoseId) : undefined;
+      const activePose =
+        rawActivePose &&
+        (rawActivePose.durationFrames <= 0
+          ? item.localFrame >= rawActivePose.startFrame
+          : item.localFrame > rawActivePose.startFrame)
+          ? rawActivePose
+          : undefined;
+      const targetPose = selectedPose ?? activePose;
+      const keepPoseSelection = !!targetPose && isSelected && selection.poseId === targetPose.id;
 
-            if (targetPose) {
-              const startPoseRest = targetPose.layout?.[format.id] ?? {
-                cx: Math.round(pose.cx),
-                cy: Math.round(pose.cy),
-                height: Math.round(pose.height),
-              };
-              beginDrag(e, center, (dx, dy) =>
-                update(
-                  (d) => {
-                    const o = d.deviceOverlays?.find((x) => x.id === overlay.id);
-                    const p = o?.poses?.find((x) => x.id === targetPose.id);
-                    if (!p) return;
-                    p.layout = {
-                      ...(p.layout ?? {}),
-                      [format.id]: {
-                        cx: Math.round(startPoseRest.cx + dx),
-                        cy: Math.round(startPoseRest.cy + dy),
-                        height: startPoseRest.height,
-                      },
-                    };
-                  },
-                  {
-                    key,
-                    select: {
-                      deviceOverlayId: overlay.id,
-                      ...(keepPoseSelection ? { poseId: targetPose.id } : {}),
+      const commitOverlayLayout = (next: PhoneRest, key: string) => {
+        if (targetPose) {
+          update(
+            (d) => {
+              const o = d.deviceOverlays?.find((x) => x.id === overlay.id);
+              const p = o?.poses?.find((x) => x.id === targetPose.id);
+              if (!p) return;
+              p.layout = { ...(p.layout ?? {}), [format.id]: next };
+            },
+            {
+              key,
+              select: {
+                deviceOverlayId: overlay.id,
+                ...(keepPoseSelection ? { poseId: targetPose.id } : {}),
+              },
+            },
+          );
+        } else {
+          update(
+            (d) => {
+              const o = d.deviceOverlays?.find((x) => x.id === overlay.id);
+              if (o) o.layout[format.id] = next;
+            },
+            { key, select: { deviceOverlayId: overlay.id } },
+          );
+        }
+      };
+
+      const handleSize = 12 * px;
+      const handleHalf = handleSize / 2;
+      const handle = clampedCornerHandle(r, W, H, handleHalf, px);
+
+      items.push(
+        <g key={`device-overlay-${overlay.id}`}>
+          <rect
+            data-testid={`overlay-device-${overlay.id}`}
+            data-z-index={zIndex}
+            data-target-pose={targetPose?.id}
+            x={r.x}
+            y={r.y}
+            width={r.width}
+            height={r.height}
+            fill="transparent"
+            stroke={isSelected ? C.accent : 'none'}
+            strokeOpacity={stageDrag ? 0.9 : 0.45}
+            strokeWidth={stroke}
+            aria-label={`${deviceOverlayName(overlay)}: drag to move in ${format.id.replace('x', ':')}`}
+            style={{ pointerEvents: 'all', cursor: 'move' }}
+            onPointerDown={(e) => {
+              const key = `device-overlay:${overlay.id}:${targetPose?.id ?? 'rest'}:${++gestureSeq}`;
+              select({
+                deviceOverlayId: overlay.id,
+                lineId: undefined,
+                punchIn: undefined,
+                entrance: undefined,
+                poseId: keepPoseSelection && targetPose ? targetPose.id : undefined,
+              });
+              const startRest = targetPose
+                ? resolvePoseStartRest(phoneBeat, targetPose, format, pose)
+                : { ...getPhoneRest(phoneBeat, format) };
+              const snapCenter =
+                targetPose && pose.activePoseId !== targetPose.id ? { cx: startRest.cx, cy: startRest.cy } : center;
+              let ensuredPreview = false;
+              beginDrag(e, snapCenter, (dx, dy) => {
+                if (targetPose && !ensuredPreview) {
+                  ensuredPreview = true;
+                  ensurePosePreviewFrame(phoneBeat, targetPose, 'target', overlay.startFrame);
+                }
+                commitOverlayLayout(
+                  { cx: Math.round(startRest.cx + dx), cy: Math.round(startRest.cy + dy), height: startRest.height },
+                  key,
+                );
+              });
+            }}
+          />
+          {isSelected && (
+            <rect
+              data-testid={`overlay-device-${overlay.id}-resize`}
+              data-target-pose={targetPose?.id}
+              x={handle.x - handleHalf}
+              y={handle.y - handleHalf}
+              width={handleSize}
+              height={handleSize}
+              rx={2.5 * px}
+              fill="#ffffff"
+              stroke={C.accent}
+              strokeWidth={stroke}
+              aria-label={`${deviceOverlayName(overlay)} corner: drag to scale height in ${format.id.replace('x', ':')}`}
+              style={{ pointerEvents: 'all', cursor: 'nwse-resize' }}
+              onPointerDown={(e) => {
+                const key = `device-overlay-resize:${overlay.id}:${targetPose?.id ?? 'rest'}:${++gestureSeq}`;
+                const startRest = targetPose
+                  ? resolvePoseStartRest(phoneBeat, targetPose, format, pose)
+                  : { ...getPhoneRest(phoneBeat, format) };
+                let ensuredPreview = false;
+                beginDrag(e, null, (dx, dy) => {
+                  if (targetPose && !ensuredPreview) {
+                    ensuredPreview = true;
+                    ensurePosePreviewFrame(phoneBeat, targetPose, 'target', overlay.startFrame);
+                  }
+                  commitOverlayLayout(
+                    {
+                      cx: startRest.cx,
+                      cy: startRest.cy,
+                      height: scaleHeightFromCornerDrag(startRest.height, r.width, r.height, dx, dy),
                     },
-                  },
-                ),
-              );
-            } else {
-              const rest = getPhoneRest(phoneBeat, format);
-              beginDrag(e, center, (dx, dy) =>
-                update(
-                  (d) => {
-                    const o = d.deviceOverlays?.find((x) => x.id === overlay.id);
-                    if (o) o.layout[format.id] = { cx: Math.round(rest.cx + dx), cy: Math.round(rest.cy + dy), height: rest.height };
-                  },
-                  { key, select: { deviceOverlayId: overlay.id } },
-                ),
-              );
-            }
-          }}
-        />,
+                    key,
+                  );
+                });
+              }}
+            />
+          )}
+        </g>,
       );
     }
   }

@@ -44,6 +44,7 @@ import {
   addDeviceOverlayAtPlayhead,
   addFocusSwapPairAtPlayhead,
   addSideBySidePairAtPlayhead,
+  deleteBeatPoseById,
   deleteDeviceOverlayById,
   deletePoseById,
   deviceOverlayName,
@@ -115,13 +116,17 @@ export function Timeline() {
   }, [deviceLaneCount, packedDevices]);
   const deviceTrackBottom = laneMetrics.bottom;
 
-  // Phone entrance/punch-in pills and beat edge transition pills share one compact sub-pill rail under the beats.
+  // Phone entrance/punch-in/pose pills and beat edge transition pills share one compact sub-pill rail under the beats.
   const beatTop = deviceTrackBottom + 5;
   const phoneBeats = layout.beats.filter((eb): eb is EditBeat & { beat: PhoneBeat } => !!eb.resolved && eb.beat.type === 'phone');
   const transitionBeats = layout.beats.filter((eb) => !!eb.resolved && hasActiveBeatTransition(eb.beat));
   const hasSubPills =
-    phoneBeats.some((eb) => eb.beat.punchIn || (eb.beat.entrance.direction !== 'none' && eb.beat.entrance.durationFrames > 0)) ||
-    transitionBeats.length > 0;
+    phoneBeats.some(
+      (eb) =>
+        eb.beat.punchIn ||
+        (eb.beat.entrance.direction !== 'none' && eb.beat.entrance.durationFrames > 0) ||
+        (eb.beat.poses && eb.beat.poses.length > 0),
+    ) || transitionBeats.length > 0;
   const rowH = hasSubPills ? PUNCH_H + 4 : 0;
   const subPillTop = beatTop + BEAT_H + 5 + Math.max(0, (rowH - PUNCH_H) / 2);
   const beatsTrackH = BEAT_H + 10 + (rowH ? rowH + 4 : 0);
@@ -182,7 +187,8 @@ export function Timeline() {
     if (!beatId) return;
     if (e.key === 'Backspace' || e.key === 'Delete') {
       e.preventDefault();
-      deleteBeatById(beatId);
+      if (sel.poseId) deleteBeatPoseById(beatId, sel.poseId);
+      else deleteBeatById(beatId);
     } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'd') {
       e.preventDefault();
       duplicateBeatById(beatId);
@@ -343,6 +349,7 @@ export function Timeline() {
                     selected={eb.beat.id === selection.beatId}
                     entranceSelected={eb.beat.id === selection.beatId && !!selection.entrance}
                     punchInSelected={eb.beat.id === selection.beatId && !!selection.punchIn}
+                    selectedPoseId={eb.beat.id === selection.beatId ? selection.poseId : undefined}
                   />
                 ))}
               {rowH > 0 &&
@@ -747,11 +754,10 @@ function DeviceOverlaySubTrack({
         />
       )}
       {(overlay.poses ?? []).map((pose) => (
-        <DeviceOverlayPoseBar
+        <PoseBar
           key={pose.id}
-          overlay={overlay}
+          target={{ kind: 'overlay', overlay, leftBase }}
           pose={pose}
-          leftBase={leftBase}
           ppf={layout.ppf}
           top={top}
           selected={selected}
@@ -762,41 +768,104 @@ function DeviceOverlaySubTrack({
   );
 }
 
-function DeviceOverlayPoseBar({
-  overlay,
+type PoseBarTarget =
+  | { kind: 'overlay'; overlay: DeviceOverlay; leftBase: number }
+  | { kind: 'beat'; eb: EditBeat & { beat: PhoneBeat } };
+
+function PoseBar({
+  target,
   pose,
-  leftBase,
   ppf,
   top,
   selected,
   active,
 }: {
-  overlay: DeviceOverlay;
+  target: PoseBarTarget;
   pose: Phone3DKeyframePose;
-  leftBase: number;
   ppf: number;
   top: number;
   selected: boolean;
   active: boolean;
 }) {
-  const dur = Math.max(1, overlay.durationFrames);
+  let ownerId: string;
+  let dur: number;
+  let leftBase: number;
+  let clipStart: number | undefined;
+  let selectPatch: {
+    deviceOverlayId?: string;
+    beatId?: string;
+    poseId: string;
+    lineId: undefined;
+    punchIn: undefined;
+    entrance: undefined;
+  };
+  switch (target.kind) {
+    case 'overlay':
+      ownerId = target.overlay.id;
+      dur = Math.max(1, target.overlay.durationFrames);
+      leftBase = target.leftBase;
+      clipStart = target.overlay.startFrame;
+      selectPatch = {
+        deviceOverlayId: target.overlay.id,
+        poseId: pose.id,
+        lineId: undefined,
+        punchIn: undefined,
+        entrance: undefined,
+      };
+      break;
+    case 'beat':
+      ownerId = target.eb.beat.id;
+      dur = Math.max(1, target.eb.beat.durationFrames);
+      leftBase = target.eb.left;
+      clipStart = target.eb.resolved?.start;
+      selectPatch = {
+        beatId: target.eb.beat.id,
+        poseId: pose.id,
+        lineId: undefined,
+        punchIn: undefined,
+        entrance: undefined,
+      };
+      break;
+    default: {
+      const unhandled: never = target;
+      throw new Error(`Unknown pose bar target: ${String(unhandled)}`);
+    }
+  }
+
+  const findPoseInProject = (p: Project | null): Phone3DKeyframePose | undefined => {
+    if (!p) return undefined;
+    switch (target.kind) {
+      case 'overlay':
+        return p.deviceOverlays?.find((o) => o.id === target.overlay.id)?.poses?.find((x) => x.id === pose.id);
+      case 'beat':
+        return p.beats
+          .find((b): b is PhoneBeat => b.id === target.eb.beat.id && b.type === 'phone')
+          ?.poses?.find((x) => x.id === pose.id);
+      default: {
+        const unhandled: never = target;
+        throw new Error(`Unknown pose bar target: ${String(unhandled)}`);
+      }
+    }
+  };
+
   const start = Math.max(0, Math.min(dur - 1, pose.startFrame));
   const isPoint = pose.durationFrames <= 0;
   const len = isPoint ? 0 : Math.max(1, Math.min(dur - start, pose.durationFrames));
   const width = isPoint ? 0 : Math.max(18, len * ppf);
   const swap = isSwapPose(pose);
   const label = swap ? 'Swap' : 'Pose';
+  const customName = pose.id && !/^pose-[a-z0-9]{8}$/.test(pose.id) ? ` “${pose.id}”` : '';
 
   const begin = (e: ReactPointerEvent<HTMLDivElement>, mode: 'move' | 'in' | 'out') => {
     if (e.button !== 0) return;
     e.stopPropagation();
     e.preventDefault();
-    const p0 = getState().project?.deviceOverlays?.find((o) => o.id === overlay.id)?.poses?.find((p) => p.id === pose.id);
+    const p0 = findPoseInProject(getState().project);
     if (!p0) return;
     setPlaying(false);
-    select({ deviceOverlayId: overlay.id, poseId: pose.id, lineId: undefined, punchIn: undefined, entrance: undefined });
+    select(selectPatch);
     const end0 = p0.startFrame + p0.durationFrames;
-    const key = `pose:${overlay.id}:${pose.id}:${++gestureSeq}`;
+    const key = `pose:${ownerId}:${pose.id}:${++gestureSeq}`;
     const sx = e.clientX;
     let moved = false;
 
@@ -817,21 +886,24 @@ function DeviceOverlayPoseBar({
         }
         update(
           (d) => {
-            const target = d.deviceOverlays?.find((x) => x.id === overlay.id)?.poses?.find((p) => p.id === pose.id);
-            if (!target) return;
-            target.startFrame = startFrame;
-            target.durationFrames = durationFrames;
+            const live = findPoseInProject(d);
+            if (!live) return;
+            live.startFrame = startFrame;
+            live.durationFrames = durationFrames;
           },
-          {
-            key,
-            select: { deviceOverlayId: overlay.id, poseId: pose.id, lineId: undefined, punchIn: undefined, entrance: undefined },
-          },
+          { key, select: selectPatch },
         );
       },
       onEnd: (how) => {
         if (moved || how !== 'up') return;
-        select({ deviceOverlayId: overlay.id, poseId: pose.id, lineId: undefined, punchIn: undefined, entrance: undefined });
-        seek(overlay.startFrame + Math.min(dur - 1, p0.startFrame + Math.round(p0.durationFrames * 0.5)));
+        select(selectPatch);
+        if (clipStart !== undefined) {
+          const targetRel =
+            target.kind === 'overlay' && swap
+              ? Math.min(dur - 1, p0.startFrame + Math.round(p0.durationFrames * 0.5))
+              : Math.min(dur - 1, p0.startFrame + p0.durationFrames);
+          seek(clipStart + targetRel);
+        }
       },
     });
   };
@@ -850,9 +922,9 @@ function DeviceOverlayPoseBar({
   if (isPoint) {
     return (
       <div
-        data-testid={`pose-${overlay.id}-${pose.id}`}
+        data-testid={`pose-${ownerId}-${pose.id}`}
         data-selected={active || undefined}
-        title={`${label} at f${pose.startFrame}: click to inspect, drag to move`}
+        title={`${label}${customName} at f${pose.startFrame}: click to inspect, drag to move`}
         onPointerDown={(e) => begin(e, 'move')}
         className={cn(
           'absolute flex cursor-grab items-center select-none hover:brightness-125',
@@ -873,9 +945,9 @@ function DeviceOverlayPoseBar({
 
   return (
     <div
-      data-testid={`pose-${overlay.id}-${pose.id}`}
+      data-testid={`pose-${ownerId}-${pose.id}`}
       data-selected={active || undefined}
-      title={`${label} (f${pose.startFrame}–f${pose.startFrame + pose.durationFrames}): click to edit, drag to move or resize`}
+      title={`${label}${customName} (f${pose.startFrame}–f${pose.startFrame + pose.durationFrames}): click to edit, drag to move or resize`}
       onPointerDown={(e) => begin(e, 'move')}
       className={cn(
         'absolute flex cursor-grab items-center justify-center overflow-hidden rounded-sm px-1 text-[9px] font-medium whitespace-nowrap text-[#e0f2fe] select-none hover:brightness-125',
@@ -887,12 +959,12 @@ function DeviceOverlayPoseBar({
       <div
         className="absolute top-0 bottom-0 -left-px z-[2] w-1.5 cursor-ew-resize hover:bg-white/35"
         onPointerDown={(e) => begin(e, 'in')}
-        data-testid={`pose-${overlay.id}-${pose.id}-in`}
+        data-testid={`pose-${ownerId}-${pose.id}-in`}
       />
       <div
         className="absolute top-0 right-0 bottom-0 z-[2] w-1.5 cursor-ew-resize hover:bg-white/35"
         onPointerDown={(e) => begin(e, 'out')}
-        data-testid={`pose-${overlay.id}-${pose.id}-out`}
+        data-testid={`pose-${ownerId}-${pose.id}-out`}
       />
     </div>
   );
@@ -1176,7 +1248,7 @@ function BeatBlock({
           return;
         }
         const conv = beatConversationId(beat);
-        select({ beatId: beat.id, ...(conv ? { conversationId: conv } : {}), lineId: undefined, punchIn: undefined, entrance: undefined });
+        select({ beatId: beat.id, ...(conv ? { conversationId: conv } : {}), lineId: undefined, punchIn: undefined, entrance: undefined, poseId: undefined });
         if (eb.resolved) {
           const rel = Math.floor((ev.clientX - el.getBoundingClientRect().left) / layout.ppf);
           setPlaying(false);
@@ -1424,6 +1496,7 @@ function TransitionPill({
       lineId: undefined,
       punchIn: undefined,
       entrance: undefined,
+      poseId: undefined,
     });
     setView({ transitionFocus: { beatId: beat.id, seq: ++transitionFocusSeq } });
     if (eb.resolved) {
@@ -1462,7 +1535,7 @@ function SplitMenuItem({ beatId }: { beatId: string }) {
   );
 }
 
-// ---------- phone: entrance and punch in ----------
+// ---------- phone: entrance, punch in, and poses ----------
 
 function PhoneTrack({
   eb,
@@ -1471,6 +1544,7 @@ function PhoneTrack({
   selected,
   entranceSelected,
   punchInSelected,
+  selectedPoseId,
 }: {
   eb: EditBeat & { beat: PhoneBeat };
   ppf: number;
@@ -1478,6 +1552,7 @@ function PhoneTrack({
   selected: boolean;
   entranceSelected: boolean;
   punchInSelected: boolean;
+  selectedPoseId?: string;
 }) {
   const { beat } = eb;
   const dur = beat.durationFrames;
@@ -1490,6 +1565,17 @@ function PhoneTrack({
         <EntranceBar eb={eb} ppf={ppf} top={top} selected={selected} active={entranceSelected} />
       )}
       {beat.punchIn && <PunchInBar eb={eb} punchIn={beat.punchIn} ppf={ppf} top={top} selected={selected} active={punchInSelected} />}
+      {(beat.poses ?? []).map((pose) => (
+        <PoseBar
+          key={pose.id}
+          target={{ kind: 'beat', eb }}
+          pose={pose}
+          ppf={ppf}
+          top={top}
+          selected={selected}
+          active={selectedPoseId === pose.id}
+        />
+      ))}
     </>
   );
 }

@@ -1,18 +1,19 @@
-import { evaluateAndSortDeviceOverlays } from '../../compositions/device3d/motion3d';
-import { DEFAULT_FINISH } from '../../compositions/device3d/specs';
+import { evaluateAndSortDeviceOverlays, evaluateKeyframePoses } from '../../compositions/device3d/motion3d';
+import { DEFAULT_FINISH, resolveTurn } from '../../compositions/device3d/specs';
 import { DUAL_FOCUS_SWAP_LAYOUTS, DUAL_SIDE_BY_SIDE_LAYOUTS, newId } from '../../engine/defaults';
-import { getFormat } from '../../engine/formats';
+import { getFormat, type FormatSpec } from '../../engine/formats';
 import type {
   DeviceOverlay,
   FormatId,
   Phone3DFinish,
   Phone3DKeyframePose,
+  PhoneBeat,
   PhoneRest,
   Project,
   ScreenState,
 } from '../../engine/schema';
-import { activeDeviceOverlays, beatAt } from '../../engine/timeline';
-import { getTimeline, seek, update } from '../actions';
+import { activeDeviceOverlays, beatAt, deviceOverlayAsPhoneBeat } from '../../engine/timeline';
+import { getTimeline, resolvedBeat, resolvedDeviceOverlay, seek, setPlaying, update } from '../actions';
 import { copyBeatStrings } from '../model/edit';
 import { getState, setState, toast } from '../store';
 
@@ -685,26 +686,151 @@ export function swapFocusAtPlayhead(selectedOverlayId?: string): void {
   seek(s.frame + Math.round(Math.min(frontSwapDur, backSwapDur) * 0.5));
 }
 
+function buildSeededPoseAtLocalFrame(
+  beat: PhoneBeat,
+  localStart: number,
+  durationFrames: number,
+  format: FormatSpec,
+): Phone3DKeyframePose {
+  const turn = resolveTurn(beat.device.kind === 'webgl3d' ? beat.device.turn : undefined);
+  const evaluated = evaluateKeyframePoses({
+    beat,
+    frame: localStart,
+    format,
+    wideYaw: turn.yawEndDeg,
+    widePitch: turn.pitchEndDeg,
+    wideRoll: turn.rollEndDeg,
+  });
+  return {
+    id: newId('pose'),
+    startFrame: localStart,
+    durationFrames,
+    easing: 'easeInOutCubic',
+    layout: {
+      [format.id]: {
+        cx: Math.round(evaluated.cx),
+        cy: Math.round(evaluated.cy),
+        height: Math.max(100, Math.round(evaluated.height)),
+      },
+    },
+    yawDeg: Math.round(evaluated.yawDeg * 2) / 2 + 0,
+    pitchDeg: Math.round(evaluated.pitchDeg * 2) / 2 + 0,
+    rollDeg: Math.round(evaluated.rollDeg * 2) / 2 + 0,
+    ...(Math.abs(evaluated.depth) > 1e-4 ? { depth: Math.round(evaluated.depth * 20) / 20 + 0 } : {}),
+    ...(Math.abs(evaluated.opacity - 1) > 1e-4 ? { opacity: Math.round(evaluated.opacity * 100) / 100 } : {}),
+  };
+}
+
+/**
+ * Ensures the playhead sits on a frame where the pose parameter being scrubbed visibly reflects on the canvas 1:1.
+ * - For `arc` (`arcX`/`arcY`), seeks to the mid-arc peak (`e = 0.5`, where `sin(π * e) = 1`) if not already mid-transition.
+ * - For target properties (`layout`, `yaw`, `pitch`, `roll`, `depth`, `opacity`), seeks to the pose's active window.
+ */
+export function ensurePosePreviewFrame(
+  beat: PhoneBeat,
+  pose: Phone3DKeyframePose,
+  mode: 'target' | 'arc' = 'target',
+  clipStartOverride?: number,
+): void {
+  const s = getState();
+  if (!s.project) return;
+  const clipStart =
+    clipStartOverride ??
+    resolvedDeviceOverlay(s.project, beat.id)?.start ??
+    resolvedBeat(s.project, beat.id)?.start;
+  if (clipStart === undefined) return;
+
+  const maxRel = Math.max(0, beat.durationFrames - 1);
+  const rel = s.frame - clipStart;
+  const start = Math.max(0, Math.min(maxRel, pose.startFrame));
+  const end = Math.max(start, Math.min(maxRel, pose.startFrame + pose.durationFrames));
+
+  if (mode === 'arc' && pose.durationFrames > 0) {
+    if (rel <= start || rel >= end) {
+      const mid = Math.max(start, Math.min(maxRel, pose.startFrame + Math.round(pose.durationFrames * 0.5)));
+      setPlaying(false);
+      seek(clipStart + mid);
+    }
+    return;
+  }
+
+  // Next pose start bounds the holding window of this pose.
+  const laterStarts = (beat.poses ?? [])
+    .filter((p) => p.id !== pose.id && p.startFrame > pose.startFrame)
+    .map((p) => p.startFrame);
+  const holdEnd = laterStarts.length > 0 ? Math.min(maxRel, Math.min(...laterStarts) - 1) : maxRel;
+  const winMin = Math.min(holdEnd, end);
+  // At rel === start with durationFrames > 0, e = 0 (zero target weight), so seek to the settled target.
+  const activeMin = pose.durationFrames > 0 ? Math.min(holdEnd, start + 1) : start;
+
+  if (rel < activeMin || rel > holdEnd) {
+    setPlaying(false);
+    seek(clipStart + winMin);
+  }
+}
+
+/**
+ * Ensures the playhead sits on a frame where the clip's base `layout[formatId]` visibly affects the canvas 1:1.
+ * Leaves the playhead untouched whenever it is already inside the clip and before a pose completely overrides that format.
+ */
+export function ensurePhoneBaseLayoutPreviewFrame(
+  beat: PhoneBeat,
+  formatId: FormatId,
+  clipStartOverride?: number,
+): void {
+  const s = getState();
+  if (!s.project) return;
+  const clipStart =
+    clipStartOverride ??
+    resolvedDeviceOverlay(s.project, beat.id)?.start ??
+    resolvedBeat(s.project, beat.id)?.start;
+  if (clipStart === undefined) return;
+
+  const maxRel = Math.max(0, beat.durationFrames - 1);
+  const rel = s.frame - clipStart;
+  const settle =
+    beat.entrance.direction === 'none'
+      ? 0
+      : Math.min(maxRel, beat.entrance.startFrame + beat.entrance.durationFrames);
+
+  const firstLayoutPose = (beat.poses ?? [])
+    .filter((p) => !!p.layout?.[formatId])
+    .sort((a, b) => a.startFrame - b.startFrame)[0];
+
+  if (firstLayoutPose) {
+    if (firstLayoutPose.startFrame === 0 && firstLayoutPose.durationFrames <= 0) return;
+    const overrideAt = Math.min(maxRel, firstLayoutPose.startFrame + firstLayoutPose.durationFrames);
+    const activeMax =
+      firstLayoutPose.durationFrames > 0
+        ? Math.max(0, overrideAt - 1)
+        : Math.max(0, firstLayoutPose.startFrame - 1);
+    if (rel < 0 || rel > activeMax) {
+      const target = firstLayoutPose.startFrame > 0 ? Math.min(settle, firstLayoutPose.startFrame - 1) : 0;
+      setPlaying(false);
+      seek(clipStart + Math.max(0, Math.min(maxRel, target)));
+    }
+    return;
+  }
+
+  if (rel < 0 || rel > maxRel) {
+    setPlaying(false);
+    seek(clipStart + settle);
+  }
+}
+
 export function addPoseAtPlayhead(overlayId: string): void {
   const s = getState();
   const project = s.project;
   if (!project) return;
   const overlay = project.deviceOverlays?.find((o) => o.id === overlayId);
   if (!overlay) return;
+  const maxRel = Math.max(0, overlay.durationFrames - 1);
   const inside = s.frame >= overlay.startFrame && s.frame < overlay.startFrame + overlay.durationFrames;
   const localStart = inside
-    ? s.frame - overlay.startFrame
-    : Math.min(Math.max(0, overlay.durationFrames - 1), Math.round(overlay.durationFrames * 0.45));
+    ? Math.max(0, Math.min(maxRel, s.frame - overlay.startFrame))
+    : Math.min(maxRel, Math.round(overlay.durationFrames * 0.45));
   const dur = Math.min(20, Math.max(1, overlay.durationFrames - localStart));
-  const poseId = newId('pose');
-  const pose: Phone3DKeyframePose = {
-    id: poseId,
-    startFrame: localStart,
-    durationFrames: dur,
-    easing: 'easeInOutCubic',
-    depth: 0,
-    opacity: 1,
-  };
+  const pose = buildSeededPoseAtLocalFrame(deviceOverlayAsPhoneBeat(overlay), localStart, dur, getFormat(s.format));
   setState({ playing: false });
   update(
     (d) => {
@@ -712,9 +838,37 @@ export function addPoseAtPlayhead(overlayId: string): void {
       if (!o) return;
       o.poses = [...(o.poses ?? []), pose].sort((a, b) => a.startFrame - b.startFrame);
     },
-    { select: { deviceOverlayId: overlayId, poseId, lineId: undefined, punchIn: undefined, entrance: undefined } },
+    { select: { deviceOverlayId: overlayId, poseId: pose.id, lineId: undefined, punchIn: undefined, entrance: undefined } },
   );
-  seek(overlay.startFrame + Math.min(overlay.durationFrames - 1, localStart + dur));
+  seek(overlay.startFrame + Math.min(maxRel, localStart + dur));
+}
+
+export function addBeatPoseAtPlayhead(beatId: string): void {
+  const s = getState();
+  const project = s.project;
+  if (!project) return;
+  const beat = project.beats.find((b): b is PhoneBeat => b.id === beatId && b.type === 'phone');
+  if (!beat) return;
+  const rb = resolvedBeat(project, beatId);
+  const maxRel = Math.max(0, beat.durationFrames - 1);
+  const inside = rb !== undefined && s.frame >= rb.start && s.frame < rb.end;
+  const localStart = inside
+    ? Math.max(0, Math.min(maxRel, s.frame - rb.start))
+    : Math.min(maxRel, Math.round(beat.durationFrames * 0.45));
+  const dur = Math.min(20, Math.max(1, beat.durationFrames - localStart));
+  const pose = buildSeededPoseAtLocalFrame(beat, localStart, dur, getFormat(s.format));
+  setState({ playing: false });
+  update(
+    (d) => {
+      const b = d.beats.find((x): x is PhoneBeat => x.id === beatId && x.type === 'phone');
+      if (!b) return;
+      b.poses = [...(b.poses ?? []), pose].sort((a, bPose) => a.startFrame - bPose.startFrame);
+    },
+    { select: { beatId, poseId: pose.id, lineId: undefined, punchIn: undefined, entrance: undefined } },
+  );
+  if (rb) {
+    seek(rb.start + Math.min(maxRel, localStart + dur));
+  }
 }
 
 export function deletePoseById(overlayId: string, poseId: string): void {
@@ -726,6 +880,18 @@ export function deletePoseById(overlayId: string, poseId: string): void {
       if (o.poses.length === 0) delete o.poses;
     },
     { select: { deviceOverlayId: overlayId, poseId: undefined, lineId: undefined, punchIn: undefined, entrance: undefined } },
+  );
+}
+
+export function deleteBeatPoseById(beatId: string, poseId: string): void {
+  update(
+    (d) => {
+      const b = d.beats.find((x): x is PhoneBeat => x.id === beatId && x.type === 'phone');
+      if (!b?.poses) return;
+      b.poses = b.poses.filter((p) => p.id !== poseId);
+      if (b.poses.length === 0) delete b.poses;
+    },
+    { select: { beatId, poseId: undefined, lineId: undefined, punchIn: undefined, entrance: undefined } },
   );
 }
 

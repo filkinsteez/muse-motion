@@ -28,7 +28,7 @@ import {
   RotateCcwIcon,
   XIcon,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { resolvePunchInForFormat } from '../../compositions/device/motion';
 import {
   DEFAULT_FINISH,
@@ -59,15 +59,17 @@ import type {
   WebGL3DDevice,
 } from '../../engine/schema';
 import { activeDeviceOverlays } from '../../engine/timeline';
-import { currentResolvedBeat, seek, select, setPlaying, update, useTimeline } from '../../editor/actions';
+import { currentResolvedBeat, resolvedBeat, seek, select, setPlaying, update, useTimeline } from '../../editor/actions';
 import { editBeat } from '../../editor/inspector/common';
 import { MediaSlot } from '../../editor/inspector/MediaSlot';
 import { isModelAsset, remapScreenStrings, sortScreenStates } from '../../editor/model/edit';
 import { assetName } from '../../editor/panels/AssetsPanel';
 import { getState, toast, useEditor, useProject } from '../../editor/store';
 import {
+  addBeatPoseAtPlayhead,
   addPoseAtPlayhead,
   editDeviceOverlay,
+  ensurePhoneBaseLayoutPreviewFrame,
   isSwapPose,
   swapFocusAtPlayhead,
 } from '../../editor/timeline/deviceOverlayOps';
@@ -126,13 +128,25 @@ export function PhoneClipS2({
     }
   };
 
-  // Screen, Transform, Device open by default (plus Timing & Motion on DeviceOverlay, or Transitions if active on PhoneBeat).
+  // Screen, Transform, Device open by default (plus Timing & Motion on DeviceOverlay,
+  // Motion when PhoneBeat has poses, or Transitions if active on PhoneBeat).
+  const hasPoses = (beat.poses?.length ?? 0) > 0;
   const [expandedKeys, setExpandedKeys] = useState<Set<Key>>(() => {
     if (overlay) return new Set<Key>(['timing', 'screen', 'transform', 'device', 'motion']);
     const keys: Key[] = ['screen', 'transform', 'device'];
+    if (hasPoses) keys.push('motion');
     if (hasActiveBeatTransition(beat)) keys.push('transitions');
     return new Set(keys);
   });
+  useEffect(() => {
+    if (!hasPoses) return;
+    setExpandedKeys((prev) => {
+      if (prev.has('motion')) return prev;
+      const next = new Set(prev);
+      next.add('motion');
+      return next;
+    });
+  }, [beat.id, hasPoses]);
   useTransitionSectionFocus(beat.id, setExpandedKeys);
 
   const addScreen = (kind: 'image' | 'thread' | 'space') => {
@@ -734,10 +748,12 @@ function PhoneTransformS2({
   const centered = rest.cx === format.width / 2 && rest.cy === format.height / 2;
   const hasOverride = !!beat.layout[formatId];
 
-  const set = (patch: Partial<PhoneRest>, key: string) =>
+  const set = (patch: Partial<PhoneRest>, key: string) => {
+    ensurePhoneBaseLayoutPreviewFrame(beat, formatId, overlay?.startFrame);
     edit((b) => {
       b.layout[formatId] = { ...getPhoneRest(b, format), ...patch };
     }, `framing:${formatId}:${key}`);
+  };
 
   return (
     <div className="s2-section-body" data-testid="phone-framing">
@@ -751,7 +767,7 @@ function PhoneTransformS2({
             onPress={() => set({ cx: format.width / 2, cy: format.height / 2 }, 'center')}
             data-testid="phone-framing-center"
           >
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+            <span className="s2-btn-inner" style={{ gap: 3 }}>
               <CrosshairIcon size={11} /> Center
             </span>
           </ActionButton>
@@ -759,10 +775,13 @@ function PhoneTransformS2({
             isQuiet
             size="XS"
             isDisabled={!hasOverride}
-            onPress={() => edit((b) => void delete b.layout[formatId])}
+            onPress={() => {
+              ensurePhoneBaseLayoutPreviewFrame(beat, formatId, overlay?.startFrame);
+              edit((b) => void delete b.layout[formatId]);
+            }}
             data-testid="phone-framing-reset"
           >
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+            <span className="s2-btn-inner" style={{ gap: 3 }}>
               <RotateCcwIcon size={11} /> Reset
             </span>
           </ActionButton>
@@ -773,8 +792,8 @@ function PhoneTransformS2({
         <DialScrub
           label="X"
           value={Math.round(rest.cx)}
-          min={0}
-          max={format.width}
+          min={-Math.round(format.width * 0.5)}
+          max={Math.round(format.width * 1.5)}
           step={1}
           unit="px"
           testId="dial-phone-x"
@@ -783,8 +802,8 @@ function PhoneTransformS2({
         <DialScrub
           label="Y"
           value={Math.round(rest.cy)}
-          min={0}
-          max={overlay ? Math.round(format.height * 1.5) : format.height}
+          min={-Math.round(format.height * 0.75)}
+          max={Math.round(format.height * 1.75)}
           step={1}
           unit="px"
           testId="dial-phone-y"
@@ -794,8 +813,8 @@ function PhoneTransformS2({
           <DialScrub
             label="Height"
             value={Math.round(rest.height)}
-            min={300}
-            max={2400}
+            min={260}
+            max={3200}
             step={1}
             unit="px"
             testId="dial-phone-height"
@@ -805,12 +824,12 @@ function PhoneTransformS2({
           <DialScrub
             label="Scale"
             value={scalePct}
-            min={30}
-            max={300}
+            min={25}
+            max={400}
             step={1}
             unit="%"
             testId="dial-phone-scale"
-            onChange={(pct) => set({ height: Math.round((base * pct) / 100) }, 'scale')}
+            onChange={(pct) => set({ height: Math.max(100, Math.round((base * pct) / 100)) }, 'scale')}
           />
         )}
       </DialGroup>
@@ -1229,7 +1248,7 @@ function PhoneMotionS2({ beat, overlay, edit }: { beat: PhoneBeat; overlay?: Dev
       </div>
 
       {/* 3D Keyframe Poses & Dual-Phone Focus Swap */}
-      {(overlay || poses.length > 0) && (
+      {(overlay || beat.device.kind === 'webgl3d' || poses.length > 0) && (
         <div className="s2-subsection" data-testid="poses-section">
           <div className="s2-subhead">
             <span className="s2-subhead-label">Poses</span>
@@ -1246,12 +1265,12 @@ function PhoneMotionS2({ beat, overlay, edit }: { beat: PhoneBeat; overlay?: Dev
                   </span>
                 </ActionButton>
               )}
-              {overlay && (
+              {(overlay || beat.device.kind === 'webgl3d') && (
                 <ActionButton
                   isQuiet
                   size="XS"
                   data-testid="add-pose-btn"
-                  onPress={() => addPoseAtPlayhead(overlay.id)}
+                  onPress={() => (overlay ? addPoseAtPlayhead(overlay.id) : addBeatPoseAtPlayhead(beat.id))}
                 >
                   <span className="s2-btn-inner" style={{ gap: 3 }}>
                     <PlusIcon size={11} /> Pose
@@ -1272,6 +1291,7 @@ function PhoneMotionS2({ beat, overlay, edit }: { beat: PhoneBeat; overlay?: Dev
                   <button
                     key={pose.id}
                     type="button"
+                    title={pose.id}
                     data-testid={`pose-row-${pose.id}`}
                     onClick={() => {
                       select(
@@ -1279,15 +1299,15 @@ function PhoneMotionS2({ beat, overlay, edit }: { beat: PhoneBeat; overlay?: Dev
                           ? { deviceOverlayId: overlay.id, poseId: pose.id, lineId: undefined, punchIn: undefined, entrance: undefined }
                           : { beatId: beat.id, poseId: pose.id, lineId: undefined, punchIn: undefined, entrance: undefined },
                       );
-                      if (overlay) {
+                      const clipStart = overlay ? overlay.startFrame : resolvedBeat(project, beat.id)?.start;
+                      if (clipStart !== undefined) {
+                        const maxRel = Math.max(0, beat.durationFrames - 1);
+                        const targetRel =
+                          overlay && swap
+                            ? Math.min(maxRel, pose.startFrame + Math.round(pose.durationFrames * 0.5))
+                            : Math.min(maxRel, pose.startFrame + pose.durationFrames);
                         setPlaying(false);
-                        seek(
-                          overlay.startFrame +
-                            Math.min(
-                              Math.max(0, overlay.durationFrames - 1),
-                              pose.startFrame + Math.round(pose.durationFrames * 0.5),
-                            ),
-                        );
+                        seek(clipStart + targetRel);
                       }
                     }}
                     style={{
