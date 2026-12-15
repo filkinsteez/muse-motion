@@ -9,6 +9,7 @@ import {
   PickerItem,
   SegmentedControl,
   SegmentedControlItem,
+  Switch,
 } from '@react-spectrum/s2';
 import type { Key } from '@react-types/shared';
 import { CrosshairIcon, RotateCcwIcon, XIcon } from 'lucide-react';
@@ -16,13 +17,22 @@ import { useState } from 'react';
 import { CARD_DEFAULT_MARK_SIZE, CARD_DEFAULT_REVEAL_SEC } from '../../compositions/beats/CardBeat';
 import { DEFAULT_CARD_PLATE_TEXT_POS, defaultCardTextPos, getCardPlateCrop, getCardPlateFit } from '../../engine/defaults';
 import { getFormat } from '../../engine/formats';
-import type { CardBeat, CardPlateCrop, CardPlateStyle, CardReveal, PlateFit, Project } from '../../engine/schema';
+import type {
+  CardBeat,
+  CardPlateAspect,
+  CardPlateCrop,
+  CardPlateStyle,
+  CardPlateTreatment,
+  CardReveal,
+  PlateFit,
+  Project,
+} from '../../engine/schema';
 import { getAsset } from '../../engine/timeline';
 import { update } from '../../editor/actions';
 import { editBeat } from '../../editor/inspector/common';
 import { MediaSlot } from '../../editor/inspector/MediaSlot';
 import { setCardPlate } from '../../editor/model/drop';
-import { isBaseLocale, setStringOverride, stringKeys, stringOverride } from '../../editor/model/edit';
+import { getCardHeadline, isBaseLocale, setCardHeadline, setStringOverride, stringKeys, stringOverride } from '../../editor/model/edit';
 import { assetName } from '../../editor/panels/AssetsPanel';
 import { useEditor, useProject } from '../../editor/store';
 import { AutoTextArea, DialGroup, DialScrub, DialSecondsScrub } from '../components/DialScrub';
@@ -76,15 +86,19 @@ export function CardClipS2({ beat }: { beat: CardBeat }) {
   const baseLocale = isBaseLocale(project, locale);
   const strKey = stringKeys.card(beat.id);
   const override = stringOverride(project, locale, strKey) ?? '';
+  const headline = getCardHeadline(beat, formatId);
 
   const plate = getAsset(project, beat.plate);
   const plateStyle: CardPlateStyle = beat.plateStyle ?? 'full';
+  const inlinePlatesHidden = plateStyle === 'inline' && beat.showInlinePlates === false;
+  const plateTreatment: CardPlateTreatment = beat.plateTreatment ?? 'borderless';
+  const plateAspect: CardPlateAspect = beat.plateAspect ?? 'pill';
   const plateFit = getCardPlateFit(beat, format);
   const plateCentered = plateFit.offsetX === 0 && plateFit.offsetY === 0;
   const hasPlateFitOverride = !!beat.plateLayout?.[formatId];
   const pillStyle: 'bubble' | 'inline' = plateStyle === 'inline' ? 'inline' : 'bubble';
   const plateCrop = getCardPlateCrop(beat, pillStyle);
-  const hasPillOverride = !!beat.plateCrop || beat.plateSize !== undefined;
+  const hasPillOverride = !!beat.plateCrop || beat.plateSize !== undefined || !!beat.plateTreatment || !!beat.plateAspect;
   const maxTrimFrames = plate?.frameCount ? Math.max(beat.durationFrames, plate.frameCount - 1) : Math.max(beat.durationFrames, fps * 15);
   const setPlateFit = (patch: Partial<PlateFit>, key: string) =>
     edit((b) => {
@@ -178,7 +192,7 @@ export function CardClipS2({ beat }: { beat: CardBeat }) {
             {!baseLocale && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                 <span className="s2-base-ref" style={{ flex: 1 }}>
-                  {project.defaultLocale} · {beat.text || '—'}
+                  {project.defaultLocale} · {headline || '—'}
                 </span>
                 {override && (
                   <button
@@ -195,13 +209,13 @@ export function CardClipS2({ beat }: { beat: CardBeat }) {
 
             <AutoTextArea
               ariaLabel="Card copy"
-              value={baseLocale ? beat.text : override}
-              placeholder={baseLocale ? 'Card copy…' : beat.text}
+              value={baseLocale ? headline : override}
+              placeholder={baseLocale ? 'Card copy…' : headline}
               lang={locale}
               override={!baseLocale && override !== ''}
               minRows={3}
               onChange={(v) => {
-                if (baseLocale) edit((b) => (b.text = v), 'text');
+                if (baseLocale) edit((b) => setCardHeadline(b, formatId, v), 'text');
                 else update((d) => setStringOverride(d, locale, strKey, v), { key: `str:${locale}:card:${beat.id}` });
               }}
             />
@@ -414,8 +428,8 @@ export function CardClipS2({ beat }: { beat: CardBeat }) {
                   testId="card-plate-slot"
                   assetId={beat.plate}
                   kinds={['video', 'image']}
-                  emptyLabel="Drop a closing video"
-                  detail={plate?.placeholder ? 'Placeholder · drop approved video' : plate ? undefined : 'Video or image behind headline'}
+                  emptyLabel="Choose or drop closing video"
+                  detail={plate?.placeholder ? 'Placeholder · click or drop video' : plate ? undefined : 'Click to pick from project or drop'}
                   onAssign={(a) => update((d) => void setCardPlate(d, beat.id, a))}
                 />
               </div>
@@ -429,6 +443,9 @@ export function CardClipS2({ beat }: { beat: CardBeat }) {
                     edit((b) => {
                       delete b.plate;
                       delete b.plateStyle;
+                      delete b.showInlinePlates;
+                      delete b.plateTreatment;
+                      delete b.plateAspect;
                       delete b.plateCrop;
                       delete b.plateSize;
                       delete b.plateTrimInFrame;
@@ -483,7 +500,25 @@ export function CardClipS2({ beat }: { beat: CardBeat }) {
               </div>
             )}
 
-            {plate?.kind === 'video' && (
+            {plateStyle === 'inline' && (
+              <div className="s2-row" data-testid="card-show-inline-plates-row">
+                <span className="s2-row-label">Show inline pills</span>
+                <Switch
+                  size="S"
+                  aria-label="Show inline pills"
+                  isSelected={beat.showInlinePlates !== false}
+                  data-testid="toggle-card-show-inline-plates"
+                  onChange={(on) =>
+                    edit((b) => {
+                      if (on) delete b.showInlinePlates;
+                      else b.showInlinePlates = false;
+                    })
+                  }
+                />
+              </div>
+            )}
+
+            {plate?.kind === 'video' && !inlinePlatesHidden && (
               <DialGroup>
                 <DialSecondsScrub
                   label="Trim in"
@@ -580,7 +615,7 @@ export function CardClipS2({ beat }: { beat: CardBeat }) {
               </div>
             )}
 
-            {beat.plate && plateStyle !== 'full' && (
+            {beat.plate && plateStyle !== 'full' && !inlinePlatesHidden && (
               <div className="s2-subsection" data-testid="card-plate-crop">
                 <div className="s2-subhead">
                   <span className="s2-subhead-label">Pill framing</span>
@@ -592,6 +627,8 @@ export function CardClipS2({ beat }: { beat: CardBeat }) {
                       edit((b) => {
                         delete b.plateCrop;
                         delete b.plateSize;
+                        delete b.plateTreatment;
+                        delete b.plateAspect;
                       })
                     }
                     data-testid="card-plate-crop-reset"
@@ -600,6 +637,57 @@ export function CardClipS2({ beat }: { beat: CardBeat }) {
                       <RotateCcwIcon size={11} /> Reset
                     </span>
                   </ActionButton>
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <span className="s2-row-label" style={{ fontSize: 11 }}>
+                    Treatment
+                  </span>
+                  <SegmentedControl
+                    aria-label="Inline pill treatment"
+                    isJustified
+                    UNSAFE_className="s2-seg-compact"
+                    UNSAFE_style={{ width: '100%' }}
+                    selectedKey={plateTreatment}
+                    data-testid="card-plate-treatment"
+                    onSelectionChange={(k) => {
+                      const next = String(k) as CardPlateTreatment;
+                      edit((b) => {
+                        if (next === 'borderless') delete b.plateTreatment;
+                        else b.plateTreatment = next;
+                      });
+                    }}
+                  >
+                    <SegmentedControlItem id="borderless">Clean</SegmentedControlItem>
+                    <SegmentedControlItem id="soft">Soft</SegmentedControlItem>
+                    <SegmentedControlItem id="framed">Frame</SegmentedControlItem>
+                    <SegmentedControlItem id="card">Card</SegmentedControlItem>
+                  </SegmentedControl>
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <span className="s2-row-label" style={{ fontSize: 11 }}>
+                    Shape
+                  </span>
+                  <SegmentedControl
+                    aria-label="Inline pill shape"
+                    isJustified
+                    UNSAFE_className="s2-seg-compact"
+                    UNSAFE_style={{ width: '100%' }}
+                    selectedKey={plateAspect}
+                    data-testid="card-plate-aspect"
+                    onSelectionChange={(k) => {
+                      const next = String(k) as CardPlateAspect;
+                      edit((b) => {
+                        if (next === 'pill') delete b.plateAspect;
+                        else b.plateAspect = next;
+                      });
+                    }}
+                  >
+                    <SegmentedControlItem id="pill">Pill</SegmentedControlItem>
+                    <SegmentedControlItem id="wide">Wide</SegmentedControlItem>
+                    <SegmentedControlItem id="square">Square</SegmentedControlItem>
+                  </SegmentedControl>
                 </div>
 
                 <DialGroup testId="card-plate-crop-dials">

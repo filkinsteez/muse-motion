@@ -16,7 +16,7 @@ export const COLORS = {
   textSecondary: 'rgba(0, 4, 9, 0.59)',
   divider: 'rgba(0, 0, 0, 0.1)',
   surface: '#ffffff',
-  userBubble: '#cbe5ff',
+  userBubble: '#e9eaeb',
   agentBubble: '#e9eaeb',
   sendFill: '#cbe5ff',
   tabSelected: '#eeeff0',
@@ -32,6 +32,7 @@ export const BUBBLE_FONT_FEATURES = '"frac" 1';
 export const TYPE = {
   body: { fontSize: 17, lineHeight: '22px', fontWeight: 400 },
   name: { fontSize: 15, lineHeight: '20px', fontWeight: 600 },
+  eyebrow: { fontSize: 13, lineHeight: '18px', fontWeight: 400 },
 } satisfies Record<string, CSSProperties>;
 
 export const LINE_HEIGHT = 22;
@@ -75,10 +76,13 @@ export const COMPOSER = {
 // Bottom edge of the composer block (container plus its 10px margins): on the keyboard, or on the tab bar.
 export const COMPOSER_BOTTOM = { keyboard: 515, rest: 764 } as const;
 
-export const BUBBLE = { maxWidth: 280, paddingX: 16, paddingY: 12, radius: 22 } as const;
+export const BUBBLE = { maxWidth: 280, maxWidthWithAvatar: 252, paddingX: 16, paddingY: 12, radius: 22 } as const;
 
 // The agent bubble is 44px for one line (Figma caps it there), so its text padding is 11px, not 12px.
 export const AGENT_ROW = { gap: 8, avatar: 28, paddingY: 11, maxWidth: 325 } as const;
+
+// Figma 145:2314 eyebrow above an agent bubble: 16px circular human avatar + 13/18 secondary text (Medium person name).
+export const EYEBROW = { avatar: 16, gap: 6, paddingX: 12, paddingBottom: 4 } as const;
 
 export const TYPING_BUBBLE = { dotSize: 6, dotGap: 4 } as const;
 
@@ -134,7 +138,6 @@ export interface AvatarCrop {
   y: number;
 }
 export const AVATAR_CROPS: Record<string, AvatarCrop> = {
-  'assets/avatars/plush-cap.png': { zoom: 2.1, x: 0.53, y: 0.3 },
   'assets/avatars/plush-sunglasses.png': { zoom: 2.1, x: 0.5, y: 0.32 },
 };
 

@@ -11,7 +11,7 @@ describe('schema', () => {
     expect(project.id).toBe('parents-school-pickup');
     expect(project.fps).toBe(24);
     expect(project.formats).toEqual(['9x16', '16x9', '4x5']);
-    expect(project.beats.map((b) => b.id)).toEqual(['request-phone', 'agents-scene', 'payoff-phone', 'end-card']);
+    expect(project.beats.map((b) => b.id)).toEqual(['intro-connect', 'request-phone', 'agents-scene', 'payoff-phone', 'end-card']);
     const plate = project.assets.find((a) => a.id === 'plate-hamster-dog');
     expect(plate).toMatchObject({ kind: 'video', width: 3852, height: 2152, fps: 24, frameCount: 241, hasAudio: true });
   });
@@ -49,7 +49,7 @@ describe('schema', () => {
     expect(project.locales['ja-JP']).toEqual({ text: {}, timing: {}, participants: {}, strings: {} });
     expect(project.readingSpeed).toEqual({ latinCps: 15, cjkCps: 6, minSeconds: 1.2, leadSeconds: 0.4 });
     const [scene, phone, off] = project.beats;
-    expect(scene).toMatchObject({ enabled: true, speakerLabels: true, plateLayout: {}, characterZones: [] });
+    expect(scene).toMatchObject({ enabled: true, speakerLabels: true, speakerAvatars: true, plateLayout: {}, characterZones: [] });
     expect(phone).toMatchObject({ enabled: true, device: { kind: 'placeholder' }, screen: [], background: { kind: 'transparent' } });
     expect(off).toMatchObject({ enabled: false });
   });
@@ -146,6 +146,16 @@ describe('schema', () => {
     expect(safeParseProject({ id: 'bad', name: 'Bad', beats: [{ ...inlineCard, plateStyle: 'floating' }] }).ok).toBe(false);
     expect(safeParseProject({ id: 'bad', name: 'Bad', beats: [{ ...inlineCard, plateCrop: { zoom: 10 } }] }).ok).toBe(false);
     expect(safeParseProject({ id: 'bad', name: 'Bad', beats: [{ ...inlineCard, plateSize: 0.1 }] }).ok).toBe(false);
+
+    for (const plateTreatment of ['borderless', 'soft', 'framed', 'card'] as const) {
+      for (const plateAspect of ['pill', 'wide', 'square'] as const) {
+        expect(
+          parseProject({ id: 'ok', name: 'OK', beats: [{ ...inlineCard, plateTreatment, plateAspect }] }).beats[0],
+        ).toMatchObject({ plateTreatment, plateAspect });
+      }
+    }
+    expect(safeParseProject({ id: 'bad', name: 'Bad', beats: [{ ...inlineCard, plateTreatment: 'neon' }] }).ok).toBe(false);
+    expect(safeParseProject({ id: 'bad', name: 'Bad', beats: [{ ...inlineCard, plateAspect: 'tall' }] }).ok).toBe(false);
   });
 
   it('parses CardBeat.phone overlay with webgl3d + muse-network space and rejects invalid phone fields', () => {
@@ -502,5 +512,77 @@ describe('schema', () => {
     expect(migrateProject({ id: 'x' })).toEqual({ id: 'x', schemaVersion: 1 });
     expect(migrateProject({ schemaVersion: 1, id: 'x' })).toEqual({ schemaVersion: 1, id: 'x' });
     expect(migrateProject(null)).toBe(null);
+  });
+
+  it('parses non-destructive visibility toggles (showChatAvatars, showEyebrow, showEyebrowAvatar, eyebrow.initial, showHumanPhotos, showInlinePlates)', () => {
+    const parsed = parseProject({
+      id: 'toggles',
+      name: 'Toggles',
+      conversations: [
+        {
+          id: 'chat',
+          variant: 'agent-user',
+          participants: ['you', 'muse'],
+          lines: [
+            {
+              id: 'l1',
+              speaker: 'muse',
+              text: 'Dan confirmed!',
+              inFrame: 0,
+              eyebrow: { text: 'School pick-up', highlight: 'School', avatar: 'av-dan', initial: 'D' },
+            },
+          ],
+        },
+      ],
+      beats: [
+        {
+          id: 'p1',
+          type: 'phone',
+          durationFrames: 48,
+          entrance: { direction: 'none', startFrame: 0, durationFrames: 0, easing: 'linear' },
+          screen: [
+            {
+              kind: 'thread',
+              atFrame: 0,
+              conversation: 'chat',
+              template: 'museChat',
+              showChatAvatars: false,
+              showEyebrow: true,
+              showEyebrowAvatar: false,
+            },
+            {
+              kind: 'space',
+              atFrame: 24,
+              space: 'girls-mountain-weekend',
+              showHumanPhotos: false,
+            },
+          ],
+        },
+        {
+          id: 'c1',
+          type: 'card',
+          durationFrames: 48,
+          text: 'Bring your people {{plate}} together.',
+          background: '#FFFFFF',
+          color: '#111112',
+          plate: 'closing-clip',
+          plateStyle: 'inline',
+          showInlinePlates: false,
+        },
+      ],
+    });
+    expect(parsed.conversations[0]?.lines[0]?.eyebrow).toEqual({
+      text: 'School pick-up',
+      highlight: 'School',
+      avatar: 'av-dan',
+      initial: 'D',
+    });
+    expect(parsed.beats[0]).toMatchObject({
+      screen: [
+        { kind: 'thread', showChatAvatars: false, showEyebrow: true, showEyebrowAvatar: false },
+        { kind: 'space', space: 'girls-mountain-weekend', showHumanPhotos: false },
+      ],
+    });
+    expect(parsed.beats[1]).toMatchObject({ plateStyle: 'inline', showInlinePlates: false });
   });
 });

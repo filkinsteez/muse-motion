@@ -218,4 +218,97 @@ describe('Phone3D SSR/validation integration', () => {
     expect(post).toContain('data-depth-shadow="true"');
     expect(post).not.toContain('blur(');
   });
+
+  it('overscans the Phone3D WebGL canvas host during pull-out / dive-in (<1x) transitions and keeps settled/zoom-in frames exact', () => {
+    const project = make3DProject({
+      durationFrames: 97,
+      entrance: { direction: 'none', startFrame: 0, durationFrames: 0, easing: 'linear' },
+      layout: { '16x9': { cx: 960, cy: -10, height: 2060 } },
+      inTransition: { kind: 'lens-warp', direction: 'in', durationFrames: 8, zoom: 1.55, warp: 0.65 },
+      outTransition: { kind: 'lens-warp', direction: 'out', durationFrames: 10, zoom: 1.8, warp: 0.72 },
+    });
+
+    const render16x9Sequence = (proj: Project, frame: number) => {
+      const timeline = buildTimeline(proj);
+      const ctx: FrameContextValue = {
+        project: proj,
+        timeline,
+        frame,
+        fps: proj.fps,
+        format: FORMATS['16x9'],
+        locale: proj.defaultLocale,
+        mode: 'render',
+        playing: false,
+        layers: layerVisibility('combined'),
+        assetUrl: (p) => '/' + encodeURI(p),
+        showPlaceholderLabels: false,
+      };
+      return renderToStaticMarkup(
+        <FrameContext.Provider value={ctx}>
+          <Sequence />
+        </FrameContext.Provider>,
+      );
+    };
+
+    const extractHostStyle = (html: string) => {
+      const m = /data-phone3d-canvas-host="" style="([^"]+)"/.exec(html);
+      expect(m).not.toBeNull();
+      const s = m![1]!;
+      const num = (prop: string) => {
+        const pm = new RegExp(`(?:^|;)${prop}:(-?[0-9.]+)(?:px)?(?:;|$)`).exec(s);
+        expect(pm).not.toBeNull();
+        return Number(pm![1]);
+      };
+      return { left: num('left'), top: num('top'), width: num('width'), height: num('height') };
+    };
+
+    // Settled frame: exact 1920x1080 canvas host at (0, 0)
+    expect(extractHostStyle(render16x9Sequence(project, 40))).toEqual({
+      left: 0,
+      top: 0,
+      width: 1920,
+      height: 1080,
+    });
+
+    // Pull-out lens-warp tail (effectiveScale < 1): canvas host overscans past all 4 edges!
+    const pullOut = extractHostStyle(render16x9Sequence(project, 96));
+    expect(pullOut.left).toBeLessThan(-200);
+    expect(pullOut.top).toBeLessThan(-100);
+    expect(pullOut.width).toBeGreaterThan(2400);
+    expect(pullOut.height).toBeGreaterThan(1350);
+    expect(pullOut.width / pullOut.height).toBeCloseTo(16 / 9, 3);
+
+    // Dive-in lens-warp entry (effectiveScale < 1): canvas host overscans so rising bottom bezel never clips!
+    const diveIn = extractHostStyle(render16x9Sequence(project, 0));
+    expect(diveIn.left).toBeLessThan(-200);
+    expect(diveIn.top).toBeLessThan(-100);
+    expect(diveIn.width).toBeGreaterThan(2400);
+    expect(diveIn.height).toBeGreaterThan(1350);
+
+    // Zoom-in transition (effectiveScale > 1): stays exact 1920x1080 at (0, 0).
+    const zoomInProject = make3DProject({
+      durationFrames: 97,
+      entrance: { direction: 'none', startFrame: 0, durationFrames: 0, easing: 'linear' },
+      layout: { '16x9': { cx: 960, cy: -10, height: 2060 } },
+      outTransition: { kind: 'lens-warp', direction: 'in', durationFrames: 10, zoom: 1.8, warp: 0.72 },
+    });
+    expect(extractHostStyle(render16x9Sequence(zoomInProject, 96))).toEqual({
+      left: 0,
+      top: 0,
+      width: 1920,
+      height: 1080,
+    });
+
+    // Velocity pull-out (scale < 1, no SVG filter) also overscans cleanly.
+    const velPullOutProject = make3DProject({
+      durationFrames: 48,
+      entrance: { direction: 'none', startFrame: 0, durationFrames: 0, easing: 'linear' },
+      layout: { '16x9': { cx: 960, cy: -10, height: 2060 } },
+      outTransition: { kind: 'velocity', direction: 'out', durationFrames: 10, zoom: 1.8 },
+    });
+    const velPullOut = extractHostStyle(render16x9Sequence(velPullOutProject, 47));
+    expect(velPullOut.left).toBeLessThan(-200);
+    expect(velPullOut.top).toBeLessThan(-100);
+    expect(velPullOut.width).toBeGreaterThan(2400);
+  });
 });

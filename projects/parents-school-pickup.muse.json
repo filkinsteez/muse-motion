@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "id": "parents-school-pickup",
   "name": "Parents: school pickup",
-  "notes": "Family V1 Rev 4: proactive Muse Chat alert on wife's phone, 4-beat plushduo coordination on plate-plush-duo-v6 (1080p v04) with distinct speaker bubbles, live chat confirmation payoff on wife's phone, and action-accomplished car pickup inline video-pill end card on plate-parents-closing-car (1080p v03).",
-  "revision": 252,
+  "notes": "VP-aligned School Pickup Rev 11 (16:9 en-US): Live Figma 41:840 MuseNetworkSpace monogram phone intro (zero human photos) -> lens-warp IN to 3D phone MuseChat proactive pickup alert (monogram eyebrow, zero row avatars) -> 4-beat pin-free plushduo coordination on plate-plush-duo-v7 (larger speaker labels, zero human avatars) -> lens-warp OUT to 3D phone chat confirmation (monogram eyebrow, vector thumbs-up, zero row avatars) -> clean human-free end card (inline plates toggled OFF non-destructively).",
+  "revision": 320,
   "createdAt": "2026-12-04T19:00:00.000Z",
-  "updatedAt": "2026-12-10T19:08:00.000Z",
+  "updatedAt": "2026-12-15T14:05:00.000Z",
   "fps": 24,
   "formats": [
     "9x16",
@@ -18,7 +18,28 @@
       "text": {},
       "timing": {},
       "participants": {},
-      "strings": {}
+      "strings": {
+        "space:intro-connect:avatarMode": "monogram",
+        "space:intro-connect:botName": "Your Muse",
+        "space:intro-connect:connection1": "Dan",
+        "space:intro-connect:connection2": "Mom",
+        "space:intro-connect:connection3": "",
+        "space:intro-connect:requestName": "Sam",
+        "space:intro-connect:requestTime": "18m",
+        "space:intro-connect:requestBody": "Sent you a connection request.",
+        "space:intro-connect:spaceName": "Dan",
+        "space:intro-connect:spaceTime": "2h",
+        "space:intro-connect:spaceBody": "Updated the shared family calendar.",
+        "space:intro-connect:spaceCardTitle": "Family Pickup Hub",
+        "space:intro-connect:spaceCardKind": "Space",
+        "space:intro-connect:spaceImageAsset": "calendar",
+        "space:intro-connect:fileName": "",
+        "space:intro-connect:connectedName": "Dan",
+        "space:intro-connect:connectedTime": "3d",
+        "space:intro-connect:connectedBody": "You are connected on Muse.",
+        "space:intro-connect:jollyName": "Your Muse",
+        "space:intro-connect:jollyTime": "1d"
+      }
     },
     "ja-JP": {
       "text": {
@@ -46,6 +67,11 @@
         }
       },
       "strings": {
+        "card:intro-connect": "大切な人のMuseと、\nあなたのMuseをつなごう。",
+        "card:intro-connect:left:person": "あなた",
+        "card:intro-connect:left:muse": "あなたのMuse",
+        "card:intro-connect:right:person": "ダン",
+        "card:intro-connect:right:muse": "ダンのMuse",
         "card:end-card": "Muse Networkで、\n大切な人と予定を {{plate}} ひとつに。",
         "thread:request-phone:0:title": "Muse",
         "thread:payoff-phone:0:title": "Muse",
@@ -79,6 +105,11 @@
         }
       },
       "strings": {
+        "card:intro-connect": "Verbinde deine Muse mit\nden Menschen, die dir nahestehen.",
+        "card:intro-connect:left:person": "Du",
+        "card:intro-connect:left:muse": "Deine Muse",
+        "card:intro-connect:right:person": "Dan",
+        "card:intro-connect:right:muse": "Dans Muse",
         "card:end-card": "Gemeinsam mehr erledigen – mit Muse.",
         "thread:request-phone:0:title": "Muse",
         "thread:payoff-phone:0:title": "Muse",
@@ -99,10 +130,11 @@
       "kind": "user",
       "displayName": "Maya",
       "ownerLabel": "You",
+      "avatar": "avatar-pickup-maya",
       "color": {
-        "bubbleFill": "#E3EBFF",
-        "bubbleText": "#0B1B33",
-        "label": "#3A5BD9"
+        "bubbleFill": "#E9EAEB",
+        "bubbleText": "#111112",
+        "label": "#116B4B"
       },
       "sceneAnchors": {
         "9x16": {
@@ -132,10 +164,11 @@
       "ownerLabel": "Your Muse",
       "isOwnMuse": true,
       "avatar": "avatar-plush-cap",
+      "ownerAvatar": "avatar-pickup-maya",
       "color": {
-        "bubbleFill": "#DCEBFF",
-        "bubbleText": "#0F1E33",
-        "label": "#1E4B8F"
+        "bubbleFill": "#CFF5E4",
+        "bubbleText": "#0B2E22",
+        "label": "#116B4B"
       },
       "sceneAnchors": {
         "9x16": {
@@ -145,10 +178,10 @@
           "maxWidth": 680
         },
         "16x9": {
-          "x": 528,
-          "y": 78,
+          "x": 482,
+          "y": 76,
           "align": "right",
-          "maxWidth": 468
+          "maxWidth": 386
         },
         "4x5": {
           "x": 96,
@@ -164,23 +197,24 @@
       "displayName": "Nomos",
       "ownerLabel": "Dan's Muse",
       "avatar": "avatar-plush-sunglasses",
+      "ownerAvatar": "avatar-pickup-dan",
       "color": {
-        "bubbleFill": "#FCE4C8",
-        "bubbleText": "#2D1C0B",
-        "label": "#8C4A0E"
+        "bubbleFill": "#E8DCFF",
+        "bubbleText": "#231442",
+        "label": "#5D34B8"
       },
       "sceneAnchors": {
         "9x16": {
           "x": 910,
-          "y": 270,
+          "y": 250,
           "align": "right",
           "maxWidth": 680
         },
         "16x9": {
-          "x": 1364,
-          "y": 152,
+          "x": 1446,
+          "y": 140,
           "align": "left",
-          "maxWidth": 454
+          "maxWidth": 378
         },
         "4x5": {
           "x": 984,
@@ -628,6 +662,94 @@
         "sha256": "d4521b0978ea53879b103d967cb431cf38885018212151c0e534b5ac0527723f",
         "importedAt": "2026-12-10T14:25:00.000Z"
       }
+    },
+    {
+      "id": "avatar-pickup-maya",
+      "kind": "avatar",
+      "path": "assets/avatars/pickup-person-maya.png",
+      "width": 512,
+      "height": 512,
+      "label": "Maya human owner avatar (Jolly-DNA 3D bust portrait, denim jacket + mint top): Weave M0DZTw3H87fEkiOIom80BP#dd064b94",
+      "source": {
+        "type": "generated",
+        "originalPath": "https://app.weavy.ai/flow/M0DZTw3H87fEkiOIom80BP#dd064b94-32c9-4c86-b006-3f20e373fa2e",
+        "sha256": "1659f6e4ebe366789837d8173541894c31e73cb901680bc17eb373782d22fd54",
+        "importedAt": "2026-12-11T15:30:00.000Z"
+      }
+    },
+    {
+      "id": "avatar-pickup-dan",
+      "kind": "avatar",
+      "path": "assets/avatars/pickup-person-dan.png",
+      "width": 512,
+      "height": 512,
+      "label": "Dan human owner avatar (Jolly-DNA 3D bust portrait, lavender hoodie + black retro sunglasses on head): Weave M0DZTw3H87fEkiOIom80BP#c6a7764e",
+      "source": {
+        "type": "generated",
+        "originalPath": "https://app.weavy.ai/flow/M0DZTw3H87fEkiOIom80BP#c6a7764e-4686-4e4a-ab33-fb6e950f2598",
+        "sha256": "e1cc92fa6e9d1d43564d4505ab052280ab0cc8c0f2ceb7a6db5dc537502168b3",
+        "importedAt": "2026-12-11T15:30:00.000Z"
+      }
+    },
+    {
+      "id": "plate-plush-duo-v7",
+      "kind": "video",
+      "path": "assets/plates/mn-parents-pickup-plushduo-v05.mov",
+      "proxyPath": "cache/proxies/mn-parents-pickup-plushduo-v05.mp4",
+      "width": 1920,
+      "height": 1080,
+      "fps": 24,
+      "durationSec": 10.041667,
+      "frameCount": 241,
+      "hasAudio": false,
+      "edgeColor": "#ffffff",
+      "label": "Parents plushduo v05 pin-free canonical non-verbal 4-beat (Seedance 2.5 1080p, 1920x1080, 10s 24fps): plain pin-free blue denim jacket, 0 open mouths, 0 paw pads, pure #FFFFFF edges",
+      "source": {
+        "type": "generated",
+        "originalPath": "assets/plates/stills/pickup-table-pinfree-v1.png",
+        "sha256": "6083cee6b9a020e851549475f39abdcc37c7ffc6468f8625498af9d72c0f9b11",
+        "importedAt": "2026-12-15T00:15:00.000Z"
+      }
+    },
+    {
+      "id": "plate-parents-closing-people-car",
+      "kind": "video",
+      "path": "assets/plates/mn-parents-closing-people-car-v03.mov",
+      "proxyPath": "cache/proxies/mn-parents-closing-people-car-v03.mp4",
+      "width": 1920,
+      "height": 1080,
+      "fps": 24,
+      "durationSec": 5.041667,
+      "frameCount": 121,
+      "hasAudio": false,
+      "edgeColor": "#ffffff",
+      "label": "Parents school pickup happy cruising car reveal v03 (Seedance 2.5 1080p, 1920x1080, 5s 24fps): Dan & beaming kid cruising happily home in sky-blue open-top car with carefree kid wave & Dan nodding (0 fist bumps, 0 open mouths, pure #FFFFFF margins)",
+      "source": {
+        "type": "generated",
+        "originalPath": "assets/plates/stills/pickup-people-car-v2.png",
+        "sha256": "44496f4f1d3641d1f2a661de4228174c0115a742d820b8a2067b732102c4a0bb",
+        "importedAt": "2026-12-15T00:15:00.000Z"
+      }
+    },
+    {
+      "id": "plate-parents-intro-lineup",
+      "kind": "video",
+      "path": "assets/plates/mn-parents-intro-lineup-v03.mov",
+      "proxyPath": "cache/proxies/mn-parents-intro-lineup-v03.mp4",
+      "width": 1920,
+      "height": 1080,
+      "fps": 24,
+      "durationSec": 4.041667,
+      "frameCount": 97,
+      "hasAudio": false,
+      "edgeColor": "#ffffff",
+      "label": "Parents pin-free Pixar 4-character intro lineup v03 (Seedance 2.5 1080p, 1920x1080, 4s 24fps): plain pin-free blue denim jacket, grounded feet, ONE chest-level mitten fist bump, 0 paw pads, 0 open mouths, pure #FFFFFF",
+      "source": {
+        "type": "generated",
+        "originalPath": "assets/plates/stills/pickup-intro-lineup-v3.png",
+        "sha256": "a4dcc624bc382ad1cb1a7be823118d21978f2e186d0e48aaf550f6a490995613",
+        "importedAt": "2026-12-15T00:15:00.000Z"
+      }
     }
   ],
   "conversations": [
@@ -643,14 +765,19 @@
         {
           "id": "request-1",
           "speaker": "muse-a",
-          "text": "Your boss just booked a meeting Thursday during school pickup. Want me to see if Dan can pick up the kids?",
-          "inFrame": 0
+          "text": "A big meeting just landed during school pickup. Want me to ask if Dan can get the kids?",
+          "inFrame": 0,
+          "eyebrow": {
+            "text": "School pick-up",
+            "initial": "D",
+            "avatar": "avatar-pickup-dan"
+          }
         },
         {
           "id": "request-2",
           "speaker": "you",
           "text": "Yes!",
-          "inFrame": 73,
+          "inFrame": 67,
           "typing": true
         }
       ]
@@ -667,8 +794,14 @@
         {
           "id": "pickup-1",
           "speaker": "muse-a",
-          "text": "Can Dan cover Thursday’s 3PM school pickup?",
-          "inFrame": 5
+          "text": "Can Dan cover Thursday’s school pickup?",
+          "inFrame": 5,
+          "positions": {
+            "16x9": {
+              "x": 96,
+              "y": 72
+            }
+          }
         },
         {
           "id": "pickup-2",
@@ -679,14 +812,26 @@
         {
           "id": "pickup-3",
           "speaker": "muse-b",
-          "text": "Yes, he’ll get the kids!",
-          "inFrame": 76
+          "text": "He said yes, he’ll get the kids!",
+          "inFrame": 76,
+          "positions": {
+            "16x9": {
+              "x": 1436,
+              "y": 420
+            }
+          }
         },
         {
           "id": "pickup-4",
           "speaker": "muse-a",
           "text": "Great. Updating the family calendar.",
-          "inFrame": 105
+          "inFrame": 105,
+          "positions": {
+            "16x9": {
+              "x": 96,
+              "y": 438
+            }
+          }
         }
       ]
     },
@@ -702,8 +847,13 @@
         {
           "id": "payoff-ctx-1",
           "speaker": "muse-a",
-          "text": "Your boss just booked a meeting Thursday during school pickup. Want me to see if Dan can pick up the kids?",
-          "inFrame": -100
+          "text": "A big meeting just landed during school pickup. Want me to ask if Dan can get the kids?",
+          "inFrame": -100,
+          "eyebrow": {
+            "text": "School pick-up",
+            "initial": "D",
+            "avatar": "avatar-pickup-dan"
+          }
         },
         {
           "id": "payoff-ctx-2",
@@ -714,9 +864,14 @@
         {
           "id": "payoff-1",
           "speaker": "muse-a",
-          "text": "Dan confirmed he’ll pick up the kids Thursday. I updated the family calendar.",
+          "text": "Dan confirmed he’ll pick up the kids. I updated the family calendar.",
           "inFrame": 14,
-          "typing": false
+          "typing": false,
+          "eyebrow": {
+            "text": "School pick-up",
+            "initial": "D",
+            "avatar": "avatar-pickup-dan"
+          }
         },
         {
           "id": "payoff-2",
@@ -730,10 +885,105 @@
   ],
   "beats": [
     {
+      "id": "intro-connect",
+      "label": "Intro: Muse Network (41:840 phone)",
+      "durationFrames": 76,
+      "enabled": true,
+      "outTransition": {
+        "kind": "lens-warp",
+        "direction": "in",
+        "durationFrames": 10,
+        "zoom": 1.75,
+        "warp": 0.7
+      },
+      "type": "card",
+      "text": "Your Muse. Their Muse.\nConnected.",
+      "background": "#FFFFFF",
+      "color": "#111112",
+      "fadeInFrames": 16,
+      "fontScale": 0.76,
+      "fontScales": {
+        "9x16": 0.8,
+        "16x9": 0.62,
+        "4x5": 0.76
+      },
+      "reveal": "words",
+      "positions": {
+        "9x16": {
+          "x": 540,
+          "y": 540
+        },
+        "16x9": {
+          "x": 960,
+          "y": 155
+        },
+        "4x5": {
+          "x": 540,
+          "y": 290
+        }
+      },
+      "phone": {
+        "device": {
+          "kind": "webgl3d",
+          "finish": "natural-titanium",
+          "turn": {
+            "yawStartDeg": 18,
+            "yawEndDeg": -6,
+            "pitchStartDeg": 14,
+            "pitchEndDeg": 5,
+            "rollStartDeg": 3,
+            "rollEndDeg": -1,
+            "holdFloatDeg": 1
+          }
+        },
+        "entrance": {
+          "direction": "bottom",
+          "startFrame": 4,
+          "durationFrames": 20,
+          "easing": "easeOutQuint"
+        },
+        "layout": {
+          "9x16": {
+            "cx": 540,
+            "cy": 1480,
+            "height": 1500
+          },
+          "16x9": {
+            "cx": 960,
+            "cy": 930,
+            "height": 1260
+          },
+          "4x5": {
+            "cx": 540,
+            "cy": 1080,
+            "height": 1260
+          }
+        },
+        "screen": [
+          {
+            "kind": "space",
+            "atFrame": 0,
+            "template": "sharedSpace",
+            "space": "muse-network",
+            "animate": true
+          }
+        ],
+        "screenStartFrame": 24,
+        "contactShadow": false
+      }
+    },
+    {
       "id": "request-phone",
       "label": "User request (phone)",
-      "durationFrames": 134,
+      "durationFrames": 127,
       "enabled": true,
+      "inTransition": {
+        "kind": "lens-warp",
+        "direction": "in",
+        "durationFrames": 8,
+        "zoom": 1.55,
+        "warp": 0.65
+      },
       "outTransition": {
         "kind": "lens-warp",
         "direction": "in",
@@ -810,7 +1060,10 @@
           "template": "museChat",
           "typeSeconds": 0.1,
           "sendPauseSeconds": 0.4,
-          "typeVariation": 1
+          "typeVariation": 1,
+          "showChatAvatars": false,
+          "showEyebrow": true,
+          "showEyebrowAvatar": false
         }
       ],
       "screenStartFrame": 24,
@@ -823,17 +1076,31 @@
     {
       "id": "agents-scene",
       "label": "Muses coordinate (scene)",
-      "durationFrames": 183,
+      "durationFrames": 176,
       "enabled": true,
+      "inTransition": {
+        "kind": "lens-warp",
+        "direction": "in",
+        "durationFrames": 8,
+        "zoom": 1.75,
+        "warp": 1
+      },
+      "outTransition": {
+        "kind": "lens-warp",
+        "direction": "out",
+        "durationFrames": 8,
+        "zoom": 1.55,
+        "warp": 0.6
+      },
       "type": "scene",
-      "plate": "plate-plush-duo-v6",
-      "plateTrimInFrame": 28,
+      "plate": "plate-plush-duo-v7",
+      "plateTrimInFrame": 18,
       "plateLayout": {
         "9x16": {
           "mode": "contain",
           "scale": 1.75,
           "offsetX": 39,
-          "offsetY": 435,
+          "offsetY": 605,
           "fill": "#ffffff"
         },
         "16x9": {
@@ -854,6 +1121,7 @@
       "conversation": "pickup",
       "conversationStart": 0,
       "speakerLabels": true,
+      "speakerAvatars": false,
       "characterZones": [
         {
           "x": 0.28,
@@ -910,6 +1178,20 @@
       "label": "Chat confirmation payoff (phone)",
       "durationFrames": 97,
       "enabled": true,
+      "inTransition": {
+        "kind": "lens-warp",
+        "direction": "out",
+        "durationFrames": 12,
+        "zoom": 1.95,
+        "warp": 0.67
+      },
+      "outTransition": {
+        "kind": "lens-warp",
+        "direction": "out",
+        "durationFrames": 10,
+        "zoom": 1.8,
+        "warp": 0.72
+      },
       "type": "phone",
       "device": {
         "kind": "webgl3d",
@@ -953,7 +1235,10 @@
           "atFrame": 0,
           "conversation": "payoff",
           "template": "museChat",
-          "typeSeconds": 0
+          "typeSeconds": 0,
+          "showChatAvatars": false,
+          "showEyebrow": true,
+          "showEyebrowAvatar": false
         }
       ],
       "screenStartFrame": 0,
@@ -968,12 +1253,19 @@
       "label": "End card",
       "durationFrames": 90,
       "enabled": true,
+      "inTransition": {
+        "kind": "lens-warp",
+        "direction": "out",
+        "durationFrames": 10,
+        "zoom": 1.65,
+        "warp": 0.65
+      },
       "type": "card",
-      "text": "Bring your people {{plate}} and plans together, with Muse Network.",
+      "text": "Bring your people {{plate}} and plans together, with Muse Network. {{plate2}}",
       "headlinesByFormat": {
-        "9x16": "Bring your people\n{{plate}} and plans\ntogether, with\nMuse Network.",
-        "16x9": "Bring your people {{plate}} and plans\ntogether, with Muse Network.",
-        "4x5": "Bring your people\n{{plate}} and plans\ntogether, with Muse Network."
+        "9x16": "Bring your people\n{{plate}} and plans\ntogether, with\nMuse Network. {{plate2}}",
+        "16x9": "Bring your people {{plate}} and plans\ntogether, with Muse Network. {{plate2}}",
+        "4x5": "Bring your people\n{{plate}} and plans\ntogether, with Muse Network. {{plate2}}"
       },
       "background": "#FFFFFF",
       "color": "#111112",
@@ -985,15 +1277,24 @@
         "4x5": 0.88
       },
       "reveal": "words",
-      "plate": "plate-parents-closing-car",
+      "plate": "plate-parents-closing-people-car",
       "plateStyle": "inline",
+      "showInlinePlates": false,
       "plateCrop": {
-        "zoom": 1.52,
-        "x": 0.498,
-        "y": 0.495
+        "zoom": 1.2,
+        "x": 0.5,
+        "y": 0.48
       },
-      "plateSize": 1.24,
-      "plateTrimInFrame": 0
+      "plateSize": 1.48,
+      "plateTrimInFrame": 8,
+      "secondaryPlate": "plate-plush-duo-v7",
+      "secondaryPlateCrop": {
+        "zoom": 1.65,
+        "x": 0.49,
+        "y": 0.44
+      },
+      "secondaryPlateSize": 1.42,
+      "secondaryPlateTrimInFrame": 150
     }
   ],
   "deviceOverlays": []

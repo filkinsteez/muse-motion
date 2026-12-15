@@ -4,7 +4,13 @@ import { continueRender, delayRender } from '../../engine/readiness';
 import type { FormatId, Locale } from '../../engine/schema';
 import { langAttr } from '../../styles/text';
 import type { BubbleSize } from '../layout/bubbleLayout';
-import { blockStyle, labelStyle, pillStyle } from './bubbleStyle';
+import {
+  blockStyle,
+  labelStyle,
+  notchedBadgeGeometry,
+  notchedLabelStyle,
+  pillStyle,
+} from './bubbleStyle';
 import { bubbleMetrics, type BubbleMetrics } from './metrics';
 import type { BubbleSpec } from './specs';
 
@@ -98,23 +104,49 @@ export const BubbleMeasureLayer = memo(function BubbleMeasureLayer(props: Props)
       style={{ position: 'absolute', left: 0, top: 0, width: 0, height: 0, overflow: 'visible', visibility: 'hidden', pointerEvents: 'none' }}
     >
       <div data-part="ruler" style={{ position: 'absolute', left: 0, top: 0, width: RULER_PX, height: 0 }} />
-      {specs.map((spec) => (
-        <div
-          key={spec.id}
-          data-bubble-id={spec.id}
-          lang={langAttr(locale)}
-          style={{ ...blockStyle(spec.align), position: 'absolute', left: 0, top: 0, width: 'max-content', maxWidth: spec.maxWidth }}
-        >
-          {spec.label ? (
-            <div data-part="label" style={labelStyle(m, spec.align, spec.labelColor)}>
-              {spec.label}
+      {specs.map((spec) => {
+        const notched = Boolean(spec.label && spec.ownerAvatar);
+        const geom = notched ? notchedBadgeGeometry(m) : null;
+        return (
+          <div
+            key={spec.id}
+            data-bubble-id={spec.id}
+            data-notched={notched ? '1' : undefined}
+            lang={langAttr(locale)}
+            style={{
+              ...blockStyle(notched ? 'left' : spec.align),
+              position: 'absolute',
+              left: 0,
+              top: 0,
+              width: 'max-content',
+              maxWidth: spec.maxWidth,
+            }}
+          >
+            {spec.label ? (
+              <div
+                data-part="label"
+                style={notched ? notchedLabelStyle(m, spec.labelColor) : labelStyle(m, spec.align, spec.labelColor)}
+              >
+                <span>{spec.label}</span>
+              </div>
+            ) : null}
+            <div
+              data-part="pill"
+              style={pillStyle(
+                m,
+                locale,
+                spec.fill,
+                spec.textColor,
+                undefined,
+                undefined,
+                geom ? { top: geom.pillPadTop, bottom: geom.pillPadBottom } : undefined,
+              )}
+            >
+              <span data-part="text">{spec.text}</span>
             </div>
-          ) : null}
-          <div data-part="pill" style={pillStyle(m, locale, spec.fill, spec.textColor)}>
-            <span data-part="text">{spec.text}</span>
           </div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 });
@@ -134,15 +166,32 @@ function measureBlocks(root: HTMLElement, m: BubbleMetrics): MeasuredBubbles {
     for (const r of Array.from(text.getClientRects())) textWidth = Math.max(textWidth, r.width / scale);
     // Snap to Chromium's 1/64 px layout unit (drops scale float noise), then round up (+1px) so the
     // explicit width never re-wraps the text.
-    const pillWidth = Math.ceil(Math.round(textWidth * 64) / 64) + 1 + 2 * m.padX;
+    const rawPillWidth = Math.ceil(Math.round(textWidth * 64) / 64) + 1 + 2 * m.padX;
     const pillHeight = pill.getBoundingClientRect().height / scale;
     const labelWidth = label ? label.getBoundingClientRect().width / scale : 0;
-    const labelHeight = label ? m.labelLineHeight + m.labelGap : 0;
+
+    if (node.dataset.notched === '1') {
+      const geom = notchedBadgeGeometry(m);
+      const pillWidth = Math.max(geom.minPillWidth, rawPillWidth);
+      const headerRight = label ? geom.labelLeft + Math.ceil(labelWidth) : geom.badgeRight;
+      out[id] = {
+        lineId: id,
+        width: Math.max(pillWidth, headerRight),
+        height: geom.pillTop + pillHeight,
+        pillWidth,
+        pillHeight,
+        labelHeight: geom.pillTop,
+      };
+      continue;
+    }
+
+    const measuredLabelH = label ? label.getBoundingClientRect().height / scale : 0;
+    const labelHeight = label ? Math.max(m.labelLineHeight, Math.ceil(measuredLabelH)) + m.labelGap : 0;
     out[id] = {
       lineId: id,
-      width: Math.max(pillWidth, labelWidth),
+      width: Math.max(rawPillWidth, labelWidth),
       height: labelHeight + pillHeight,
-      pillWidth,
+      pillWidth: rawPillWidth,
       pillHeight,
       labelHeight,
     };

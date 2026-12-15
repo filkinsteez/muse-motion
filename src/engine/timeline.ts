@@ -1,4 +1,4 @@
-import type { Asset, Beat, CardBeat, DeviceOverlay, FormatId, Frame, Locale, Participant, PhoneBeat, Point, Project, SceneBeat } from './schema';
+import type { Asset, Beat, CardBeat, DeviceOverlay, FormatId, Frame, LineEyebrow, Locale, Participant, PhoneBeat, Point, Project, SceneBeat } from './schema';
 
 /** Absolute [start, end) span of one beat; `index` is the beat's position in project.beats. */
 export interface ResolvedBeat { beat: Beat; index: number; start: Frame; end: Frame }
@@ -78,7 +78,7 @@ export interface ResolvedLine {
   id: string; index: number; speaker: Participant; // speaker with locale overrides applied
   text: string; // locale text, falls back to base
   inFrame: Frame; outFrame: Frame; // offset applied; locale timing applied; outFrame defaults to beatDuration
-  timestamp?: string; typing: boolean; positions?: Partial<Record<FormatId, Point>>;
+  timestamp?: string; typing: boolean; showAvatar?: boolean; eyebrow?: LineEyebrow; positions?: Partial<Record<FormatId, Point>>;
 }
 
 function nonEmpty(value: string | undefined): value is string {
@@ -94,6 +94,12 @@ export function resolveLines(project: Project, conversationId: string, locale: L
     const inFrame = (retime ? retime.inFrame : line.inFrame) + offset;
     const out = retime ? retime.outFrame : line.outFrame;
     const localized = overrides?.text[line.id];
+    const eyebrowText = line.eyebrow ? overrides?.strings[`eyebrow:${line.id}`] : undefined;
+    const eyebrow = line.eyebrow
+      ? nonEmpty(eyebrowText)
+        ? { ...line.eyebrow, text: eyebrowText }
+        : line.eyebrow
+      : undefined;
     return {
       id: line.id,
       index,
@@ -103,6 +109,8 @@ export function resolveLines(project: Project, conversationId: string, locale: L
       outFrame: out === undefined ? beatDuration : out + offset,
       timestamp: line.timestamp,
       typing: line.typing ?? false,
+      showAvatar: line.showAvatar,
+      eyebrow,
       positions: line.positions,
     };
   });
@@ -151,6 +159,19 @@ export function resolveCardPlate(beat: CardBeat, locale: Locale): { assetId: str
     assetId: beat.localePlates?.[locale] ?? beat.plate,
     trimInFrame: beat.localePlateTrims?.[locale] ?? beat.plateTrimInFrame ?? 0,
   };
+}
+
+/** Optional second inline plate (`{{plate2}}`) and its trim on a CardBeat. */
+export function resolveCardSecondaryPlate(beat: CardBeat): { assetId: string | undefined; trimInFrame: Frame } {
+  return {
+    assetId: beat.secondaryPlate,
+    trimInFrame: beat.secondaryPlateTrimInFrame ?? 0,
+  };
+}
+
+/** Base-locale headline actually rendered for `formatId` (per-format override when present, else `beat.text`). */
+export function getCardHeadline(beat: Pick<CardBeat, 'text' | 'headlinesByFormat'>, formatId: FormatId): string {
+  return beat.headlinesByFormat?.[formatId] ?? beat.text;
 }
 
 export function secondsToFrames(seconds: number, fps: number): Frame {

@@ -318,16 +318,24 @@ export function collectReferencedAvatarAssets(project: Project): ReferencedAvata
   };
 
   for (const participant of project.participants) {
-    if (!participant.avatar) continue;
     const who = participant.displayName || participant.id;
-    addRef(participant.avatar, `participant "${who}"`);
+    if (participant.avatar) addRef(participant.avatar, `participant "${who}"`);
+    if (participant.ownerAvatar) addRef(participant.ownerAvatar, `participant "${who}" owner`);
   }
 
   for (const beat of project.beats) {
     if (beat.enabled === false) continue;
-    if (beat.type === 'card' && beat.mark?.assets?.length) {
-      for (const assetId of beat.mark.assets) {
-        addRef(assetId, `card "${beat.id}" mark`);
+    if (beat.type === 'card') {
+      if (beat.mark?.assets?.length) {
+        for (const assetId of beat.mark.assets) {
+          addRef(assetId, `card "${beat.id}" mark`);
+        }
+      }
+      if (beat.connection) {
+        addRef(beat.connection.left.personAvatar, `card "${beat.id}" connection left person`);
+        addRef(beat.connection.left.museAvatar, `card "${beat.id}" connection left Muse`);
+        addRef(beat.connection.right.personAvatar, `card "${beat.id}" connection right person`);
+        addRef(beat.connection.right.museAvatar, `card "${beat.id}" connection right Muse`);
       }
     }
   }

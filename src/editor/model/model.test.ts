@@ -3,7 +3,7 @@ import { createEmptyProject } from '../../engine/defaults';
 import type { CardBeat, PhoneBeat, Project, SceneBeat } from '../../engine/schema';
 import { buildTimeline, resolveLines } from '../../engine/timeline';
 import { conversationDisplays, findDisplay, makeBeat, splitBeat } from './beats';
-import { clearLineOverrides, copyBeatStrings, effectiveTiming, remapScreenStrings, setText, setTiming } from './edit';
+import { clearLineOverrides, copyBeatStrings, effectiveTiming, getCardHeadline, remapScreenStrings, setCardHeadline, setText, setTiming } from './edit';
 import { buildEditLayout, fitPpf, rulerStep, seqToX, STUB_PX, xToSeq } from './editTime';
 
 function fixture(): Project {
@@ -224,5 +224,85 @@ describe('splitBeat (split at playhead)', () => {
     expect(splitBeat(p, 'p1', 120)).toBeNull();
     expect(splitBeat(p, 'nope', 10)).toBeNull();
     expect(p.beats).toHaveLength(3);
+  });
+});
+
+describe('card headline editing (getCardHeadline / setCardHeadline)', () => {
+  function makeCard(overrides: Partial<CardBeat> = {}): CardBeat {
+    return {
+      id: 'intro-connect',
+      type: 'card',
+      durationFrames: 57,
+      text: 'Connect your Muse with the people close to you.',
+      headlinesByFormat: {
+        '9x16': 'Connect your Muse\nwith the people\nclose to you.',
+        '16x9': 'Connect your Muse with\nthe people close to you.',
+        '4x5': 'Connect your Muse\nwith the people\nclose to you.',
+      },
+      background: '#FFFFFF',
+      color: '#111112',
+      ...overrides,
+    };
+  }
+
+  it('reads per-format headlinesByFormat when present and falls back to beat.text', () => {
+    const card = makeCard();
+    expect(getCardHeadline(card, '16x9')).toBe('Connect your Muse with\nthe people close to you.');
+    expect(getCardHeadline(card, '9x16')).toBe('Connect your Muse\nwith the people\nclose to you.');
+
+    const plain = makeCard({ headlinesByFormat: undefined });
+    expect(getCardHeadline(plain, '16x9')).toBe('Connect your Muse with the people close to you.');
+  });
+
+  it('updates beat.text and clears stale headlinesByFormat when wording changes', () => {
+    const card = makeCard();
+    setCardHeadline(card, '16x9', 'Your Muse. Their Muse.\nConnected.');
+
+    expect(card.text).toBe('Your Muse. Their Muse.\nConnected.');
+    expect(card.headlinesByFormat).toBeUndefined();
+    expect(getCardHeadline(card, '16x9')).toBe('Your Muse. Their Muse.\nConnected.');
+    expect(getCardHeadline(card, '9x16')).toBe('Your Muse. Their Muse.\nConnected.');
+    expect(getCardHeadline(card, '4x5')).toBe('Your Muse. Their Muse.\nConnected.');
+  });
+
+  it('clears stale headlinesByFormat even when editing a format that had no override entry', () => {
+    const card = makeCard({
+      headlinesByFormat: { '9x16': 'Connect your Muse\nwith the people\nclose to you.' },
+    });
+    setCardHeadline(card, '16x9', 'Your Muse. Their Muse.\nConnected.');
+
+    expect(card.text).toBe('Your Muse. Their Muse.\nConnected.');
+    expect(card.headlinesByFormat).toBeUndefined();
+    expect(getCardHeadline(card, '9x16')).toBe('Your Muse. Their Muse.\nConnected.');
+  });
+
+  it('preserves other formats when only line breaks change in the active format', () => {
+    const card = makeCard();
+    setCardHeadline(card, '16x9', 'Connect your Muse\nwith the people close to you.');
+
+    expect(card.headlinesByFormat).toEqual({
+      '9x16': 'Connect your Muse\nwith the people\nclose to you.',
+      '16x9': 'Connect your Muse\nwith the people close to you.',
+      '4x5': 'Connect your Muse\nwith the people\nclose to you.',
+    });
+    expect(card.text).toBe('Connect your Muse with the people close to you.');
+  });
+
+  it('drops the active format override when line breaks are reverted to match beat.text', () => {
+    const card = makeCard({
+      headlinesByFormat: { '16x9': 'Connect your Muse with\nthe people close to you.' },
+    });
+    setCardHeadline(card, '16x9', 'Connect your Muse with the people close to you.');
+
+    expect(card.headlinesByFormat).toBeUndefined();
+    expect(card.text).toBe('Connect your Muse with the people close to you.');
+  });
+
+  it('writes directly to beat.text when no headlinesByFormat exists', () => {
+    const card = makeCard({ headlinesByFormat: undefined });
+    setCardHeadline(card, '16x9', 'Connect your Muse\nwith the people close to you.');
+
+    expect(card.text).toBe('Connect your Muse\nwith the people close to you.');
+    expect(card.headlinesByFormat).toBeUndefined();
   });
 });

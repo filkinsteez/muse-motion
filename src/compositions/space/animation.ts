@@ -1,6 +1,7 @@
 import { EASINGS } from '../../engine/easing.js';
 import { revealT } from '../thread/animation.js';
 import { familyHubEndFrame } from './familyHub/timeline.js';
+import { girlsMountainWeekendEndFrame } from './girlsMountainWeekend/timeline.js';
 import { invoicesEndFrame } from './invoices/timeline.js';
 import { museNetworkEndFrame } from './museNetwork/timeline.js';
 import { skiLiftTicketsEndFrame } from './skiLiftTickets/timeline.js';
@@ -35,6 +36,8 @@ export function buildEndFrame(fps: number, order: readonly string[] = BUILD_ORDE
 // Space-clock frame at which a space's payoff animation has fully landed.
 export function spaceBuildEndFrame(space: SpaceId, fps: number): number {
   switch (space) {
+    case 'girls-mountain-weekend':
+      return girlsMountainWeekendEndFrame(fps);
     case 'muse-network':
       return museNetworkEndFrame(fps);
     case 'family-hub':

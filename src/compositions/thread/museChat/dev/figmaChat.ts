@@ -1,12 +1,13 @@
 import type { Asset, Participant, Project } from '../../../../engine/schema';
-import { MUSE_CHAT_ASSETS, MUSE_CHAT_FIGMA } from '../tokens';
+import { COLORS, MUSE_CHAT_ASSETS, MUSE_CHAT_FIGMA } from '../tokens';
 
 // Dev-only copy of the Figma Page 1 chat (56:927 / 54:3475 / 56:1599), used to compare the harness against the
 // Figma renders. Verbatim design copy, never exported to fixtures.
 
 export const FIGMA_TYPED_PREFIX = "Check who can cover Thursday's";
 
-const color = { bubbleFill: '#cbe5ff', bubbleText: '#111112', label: '#111112' };
+const userColor = { bubbleFill: COLORS.userBubble, bubbleText: COLORS.textPrimary, label: COLORS.textPrimary };
+const museColor = { bubbleFill: COLORS.agentBubble, bubbleText: COLORS.textPrimary, label: COLORS.textPrimary };
 
 const MUSE_ASSET: Asset = {
   id: 'figma-muse-avatar',
@@ -28,7 +29,7 @@ const MUSE_ASSET: Asset = {
 };
 
 const PARTICIPANTS: Participant[] = [
-  { id: 'you', kind: 'user', displayName: 'You', ownerLabel: 'You', color, sceneAnchors: {} },
+  { id: 'you', kind: 'user', displayName: 'You', ownerLabel: 'You', color: userColor, sceneAnchors: {} },
   {
     id: 'muse',
     kind: 'agent',
@@ -36,7 +37,7 @@ const PARTICIPANTS: Participant[] = [
     ownerLabel: 'Your Muse',
     isOwnMuse: true,
     avatar: MUSE_ASSET.id,
-    color,
+    color: museColor,
     sceneAnchors: {},
   },
 ];

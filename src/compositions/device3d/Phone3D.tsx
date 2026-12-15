@@ -13,7 +13,7 @@ import { deviceBounds, deviceLayout } from '../device/geometry';
 import { PlaceholderAssetTag } from '../screens/PlaceholderScreen';
 import { ScreenStack } from '../screens/ScreenStack';
 import { activeScreenIndex, screenClock, videoSourceFrame } from '../screens/screenState';
-import { calibrateStudioCamera } from './camera';
+import { calibrateStudioCamera, computeScaledViewportRect } from './camera';
 import type { NormalizedGlbModel } from './glbLoader';
 import { projectScreenHomography } from './homography';
 import { computePhone3DPose, type Phone3DPose } from './motion3d';
@@ -21,6 +21,7 @@ import type { ScreenImageFit } from './phoneModel';
 import { acquireRendererSlot, releaseRendererSlot, type RendererSlot } from './rendererPool';
 import { DEFAULT_FINISH, PHONE_3D_ASPECT, PHONE_DIMS } from './specs';
 import { contourToCssPolygon, offsetContour, squircleContour } from './squircle';
+import { useTransitionTransform } from '../transitions/TransitionWrap';
 
 const DEFAULT_SCREEN_CORNERS_LOCAL: [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3] = [
   new THREE.Vector3(-PHONE_DIMS.screenWidth / 2, PHONE_DIMS.screenHeight / 2, PHONE_DIMS.zOled),
@@ -246,6 +247,47 @@ export function Phone3D({
     [format, effectiveRest.cx, effectiveRest.cy, effectiveRest.height, modelHeight, zSilhouetteRef],
   );
 
+  // When TransitionWrap scales the beat subtree below 1.0 (pull-out exit or dive-in entry),
+  // off-screen phone geometry enters the visible viewport. Widen the WebGL camera frustum and
+  // canvas host to cover the exact visible child-space region around the same optical axis so the
+  // 3D titanium bezel extends seamlessly to every frame edge while staying sub-pixel locked to DOM.
+  const transitionTransform = useTransitionTransform();
+  const overscanRect = useMemo(
+    () =>
+      transitionTransform
+        ? computeScaledViewportRect({
+            width: format.width,
+            height: format.height,
+            scale: transitionTransform.scale,
+            focusX: transitionTransform.focusX,
+            focusY: transitionTransform.focusY,
+          })
+        : null,
+    [transitionTransform, format.width, format.height],
+  );
+  const renderCamera = useMemo(
+    () =>
+      overscanRect
+        ? calibrateStudioCamera({
+            format,
+            rest: effectiveRest,
+            modelHeight,
+            zSilhouetteRef,
+            viewportRect: overscanRect,
+          }).camera
+        : camera,
+    [
+      overscanRect,
+      format,
+      effectiveRest.cx,
+      effectiveRest.cy,
+      effectiveRest.height,
+      modelHeight,
+      zSilhouetteRef,
+      camera,
+    ],
+  );
+
   // Compute phone world transform purely on CPU so DOM homography matches WebGL 100% synchronously!
   const modelTransform = useMemo(() => {
     const obj = new THREE.Object3D();
@@ -318,16 +360,16 @@ export function Phone3D({
     targetRoot.rotation.copy(modelTransform.rotation);
     targetRoot.updateMatrixWorld(true);
 
-    // Apply exact calibrated camera to slot.camera
-    slot.camera.copy(camera);
-    if (camera.view) {
+    // Apply exact calibrated camera to slot.camera (overscanned during pull-out transitions)
+    slot.camera.copy(renderCamera);
+    if (renderCamera.view?.enabled) {
       slot.camera.setViewOffset(
-        camera.view.fullWidth,
-        camera.view.fullHeight,
-        camera.view.offsetX,
-        camera.view.offsetY,
-        camera.view.width,
-        camera.view.height,
+        renderCamera.view.fullWidth,
+        renderCamera.view.fullHeight,
+        renderCamera.view.offsetX,
+        renderCamera.view.offsetY,
+        renderCamera.view.width,
+        renderCamera.view.height,
       );
     } else {
       slot.camera.clearViewOffset();
@@ -501,6 +543,7 @@ export function Phone3D({
     format.height,
     modelTransform,
     camera,
+    renderCamera,
     screenPlan.mode,
   ]);
 
@@ -602,7 +645,22 @@ export function Phone3D({
       )}
 
       {/* Layer 3: 2x supersampled WebGL canvas (titanium chassis, bezel, Dynamic Island, Fresnel cover glass) */}
-      <div ref={hostRef} style={{ ...frameBox, pointerEvents: 'none' }} />
+      <div
+        ref={hostRef}
+        data-phone3d-canvas-host=""
+        style={
+          overscanRect
+            ? {
+                position: 'absolute',
+                left: overscanRect.x,
+                top: overscanRect.y,
+                width: overscanRect.width,
+                height: overscanRect.height,
+                pointerEvents: 'none',
+              }
+            : { ...frameBox, pointerEvents: 'none' }
+        }
+      />
 
       {/* Crisp perspective-locked placeholder tag for unapproved image/video captures */}
       {screenPlan.mode === 'texture' && screenPlan.placeholderTag && projection.frontFacing && (

@@ -63,16 +63,20 @@ export const CANONICAL_END_TAGLINES: Record<string, string> = {
   'de-DE': 'Gemeinsam mehr erledigen – mit Muse.',
 };
 
+export const CANONICAL_SHARED_SPACES_END_TAGLINES: Record<string, string> = {
+  'en-US': 'Bring your people and your plans together with Muse Shared Spaces.',
+};
+
 function normalizeTagline(text: string, locale: Locale): string {
   if (isCJKLocale(locale)) {
     return text
-      .replace(/[ \t]*\{\{plate\}\}[ \t]*/g, '')
+      .replace(/[ \t]*\{\{plate2?\}\}[ \t]*/g, '')
       .replace(/\r?\n/g, '')
       .replace(/\s+/g, ' ')
       .trim();
   }
   return text
-    .replace(/[ \t]*\{\{plate\}\}[ \t]*/g, ' ')
+    .replace(/[ \t]*\{\{plate2?\}\}[ \t]*/g, ' ')
     .replace(/\s+/g, ' ')
     .replace(/\s+([,.;:!?])/g, '$1')
     .trim();
@@ -372,8 +376,11 @@ function auditEndCardAndTagline(project: Project, formats: FormatId[], locales: 
   const endCard = cards.find((c) => c.id === 'end-card') ?? cards[cards.length - 1];
   if (!endCard) return;
 
+  const usesSharedSpace = tl.beats.some(
+    (b) => b.beat.type === 'phone' && b.beat.screen.some((s) => s.kind === 'space' && s.space !== 'muse-network'),
+  );
   for (const locale of locales) {
-    const expected = CANONICAL_END_TAGLINES[locale];
+    const expected = (usesSharedSpace ? CANONICAL_SHARED_SPACES_END_TAGLINES[locale] : undefined) ?? CANONICAL_END_TAGLINES[locale];
     if (!expected) continue;
     const actual = localizedString(project, locale, `card:${endCard.id}`, endCard.text);
     if (normalizeTagline(actual, locale) !== normalizeTagline(expected, locale)) {
@@ -406,8 +413,10 @@ function auditEndCardAndTagline(project: Project, formats: FormatId[], locales: 
 
   const hasInlineVideoPill =
     endCard.plateStyle === 'inline' &&
+    endCard.showInlinePlates !== false &&
     (Boolean(endCard.plate) || Object.values(endCard.localePlates ?? {}).some(Boolean));
-  if (!hasInlineVideoPill && (!endCard.mark?.assets || endCard.mark.assets.length < 2)) {
+  const isTextOnlyInlineToggle = endCard.plateStyle === 'inline' && endCard.showInlinePlates === false;
+  if (!hasInlineVideoPill && !isTextOnlyInlineToggle && (!endCard.mark?.assets || endCard.mark.assets.length < 2)) {
     findings.push({
       severity: 'warning',
       category: 'tagline',

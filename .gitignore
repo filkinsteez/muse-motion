@@ -25,15 +25,18 @@ STATUS.md
 .editor-fixes-done
 projects/versions/
 projects/dev/
+*.preview.png
 
-# Scope tracked projects & heavy video plates to the single playable demo (parents-school-pickup)
+# Scope tracked projects & heavy video plates to the playable demos
 projects/*.muse.json
 !projects/parents-school-pickup.muse.json
+!projects/friends-girls-mountain-weekend.muse.json
 
 assets/plates/*
 !assets/plates/seedance-hamster-dog-21-14-02.mov
 !assets/plates/seedance-muse-network-2026-12-04-21-31-05.mov
 !assets/plates/seedance-muse-network-2026-12-05-20-49-31.mov
+!assets/plates/mn-parents-pickup-plushduo-v05.mov
 
 assets/videos/*
 !assets/videos/muse-network-seedance-2-5-2026-12-05-17-14-45-3a23f9a7.mov

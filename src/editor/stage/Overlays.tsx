@@ -11,7 +11,7 @@ import type { CardBeat, PhoneBeat, Project, Rect, SceneBeat } from '../../engine
 import { activeDeviceOverlays, getAsset, localizedString, resolveLines, resolveParticipant } from '../../engine/timeline';
 import { FONT_STACK, langAttr } from '../../styles/text';
 import { currentResolvedBeat, select, setSelectedLines, toggleLineSelection, update } from '../actions';
-import { findLine, isBaseLocale, moveLines, setStringOverride, setText, stringKeys } from '../model/edit';
+import { findLine, getCardHeadline, isBaseLocale, moveLines, setCardHeadline, setStringOverride, setText, stringKeys } from '../model/edit';
 import { setState, useEditor, useProject } from '../store';
 import { C } from '../theme';
 import { deviceOverlayName } from '../timeline/deviceOverlayOps';
@@ -732,18 +732,19 @@ function StageTextEditor({ editing, scale, format, cardRect, onDone }: { editing
     const width = Math.max(cardRect.width, fontSize * 6);
     const rect = { x: cardRect.x + cardRect.width / 2 - width / 2, y: cardRect.y, width, height: cardRect.height };
     const key = stringKeys.card(beat.id);
+    const baseText = getCardHeadline(beat, format.id);
     return (
       <InlineTextEditor
         rect={rect}
         scale={scale}
         lang={langAttr(locale)}
-        initial={localizedString(project, locale, key, beat.text)}
+        initial={localizedString(project, locale, key, baseText)}
         type={{ fontFamily: FONT_STACK, fontSize, lineHeight: 1.12, fontWeight: 600, letterSpacing: '-0.015em', textAlign: 'center', color: beat.color, background: beat.background }}
         onCommit={(text) => {
           update((d) => {
             if (!base) return setStringOverride(d, locale, key, text);
             const b = d.beats.find((x): x is CardBeat => x.id === beat.id && x.type === 'card');
-            if (b) b.text = text;
+            if (b) setCardHeadline(b, format.id, text);
           });
           onDone();
         }}

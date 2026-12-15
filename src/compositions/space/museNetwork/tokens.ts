@@ -53,7 +53,59 @@ export const MN_TYPE = {
   buttonLabel: font(15, 20, 500),
   attachmentTitle: font(15, 20, 500),
   attachmentMeta: font(13, 18, 400),
+  monogram: { ...font(18, 18, 600), letterSpacing: '-0.02em' },
 } as const satisfies Record<string, CSSProperties>;
+
+export interface MonogramTone {
+  readonly bg: string;
+  readonly text: string;
+}
+
+export const MN_MONOGRAM_TONES = {
+  lavender: { bg: '#E8DCFF', text: '#4E27A6' },
+  mint: { bg: '#CFF5E4', text: '#116B4B' },
+  berry: { bg: '#F2DCE7', text: '#8C2C5C' },
+  sand: { bg: '#FFEBC0', text: '#734D00' },
+  sky: { bg: '#DCEBFF', text: '#1E4B8F' },
+  peach: { bg: '#FFE3D3', text: '#8F3A14' },
+  sage: { bg: '#DCEEE0', text: '#1F4A2A' },
+  slate: { bg: '#E6EAF0', text: '#354357' },
+} as const satisfies Record<string, MonogramTone>;
+
+export const MN_NAMED_MONOGRAM_TONES: Readonly<Record<string, MonogramTone>> = {
+  dan: MN_MONOGRAM_TONES.lavender,
+  maya: MN_MONOGRAM_TONES.mint,
+  you: MN_MONOGRAM_TONES.mint,
+  ally: MN_MONOGRAM_TONES.berry,
+  sam: MN_MONOGRAM_TONES.sand,
+  mom: MN_MONOGRAM_TONES.peach,
+  paul: MN_MONOGRAM_TONES.sky,
+  ed: MN_MONOGRAM_TONES.sky,
+};
+
+export const MN_MONOGRAM_FALLBACK_TONES: readonly MonogramTone[] = [
+  MN_MONOGRAM_TONES.lavender,
+  MN_MONOGRAM_TONES.mint,
+  MN_MONOGRAM_TONES.berry,
+  MN_MONOGRAM_TONES.sand,
+  MN_MONOGRAM_TONES.sky,
+  MN_MONOGRAM_TONES.peach,
+  MN_MONOGRAM_TONES.sage,
+  MN_MONOGRAM_TONES.slate,
+];
+
+export const MN_MONOGRAM = {
+  ringWidth: 2,
+  ringColor: '#ffffff',
+  outerShadow: '0 0 0 1px rgba(0, 0, 0, 0.06)',
+} as const;
+
+export const MN_SPACE_ICON_TONES = {
+  icon: { bg: '#E8F1FF', stroke: '#1E4B8F' },
+  calendar: { bg: '#E7F5EC', stroke: '#1D6B43' },
+  home: { bg: '#EFE8FF', stroke: '#4E27A6' },
+  mountain: { bg: '#E3F0E5', stroke: '#265432' },
+} as const;
 
 export const MN_NAV = {
   paddingTop: 60,
@@ -113,6 +165,8 @@ export const MN_ACTIVITY = {
   attachmentGap: 12,
   attachmentRadius: 12,
   attachmentThumbSize: 40,
+  attachmentThumbRadius: 8,
+  attachmentIconRadius: 10,
 } as const;
 
 export const MN_TAB_BAR = {

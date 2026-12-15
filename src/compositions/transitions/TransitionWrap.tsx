@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, type CSSProperties, type ReactNode } from 'react';
+import { createContext, useContext, useId, useLayoutEffect, useMemo, type CSSProperties, type ReactNode } from 'react';
 import { getCardPlateFit, getPlateFit } from '../../engine/defaults';
 import { useFrameContext } from '../../engine/FrameContext';
 import type { FormatSpec } from '../../engine/formats';
@@ -12,6 +12,20 @@ import {
   sampleBeatTransition,
 } from './lensWarp';
 import { getOpticalWarpMap, resolveOpticalWarpFilter, type OpticalWarpMap } from './warpMap';
+
+export interface TransitionTransformInfo {
+  /** Effective CSS scale applied to the beat subtree around `(focusX, focusY)`. */
+  scale: number;
+  focusX: number;
+  focusY: number;
+}
+
+const TransitionTransformContext = createContext<TransitionTransformInfo | null>(null);
+
+/** Reads the active TransitionWrap scale/origin so raster children (like Phone3D's WebGL canvas) can overscan when scaled < 1. */
+export function useTransitionTransform(): TransitionTransformInfo | null {
+  return useContext(TransitionTransformContext);
+}
 
 export interface TransitionWrapProps {
   beat: Beat;
@@ -186,12 +200,20 @@ export function TransitionWrap({ beat, frame, durationFrames, children }: Transi
     };
   }, [warmUrl, mode]);
 
+  const effectiveScale = sample.active ? (activeFilter ? activeFilter.preScale : sample.scale) : 1;
+  const transitionTransform = useMemo<TransitionTransformInfo | null>(
+    () =>
+      sample.active && Math.abs(effectiveScale - 1) > 1e-6
+        ? { scale: effectiveScale, focusX: sample.focusX, focusY: sample.focusY }
+        : null,
+    [sample.active, effectiveScale, sample.focusX, sample.focusY],
+  );
+
   let outerStyle: CSSProperties = FILL;
   let filterStyle: CSSProperties = FILL;
   let transformStyle: CSSProperties = FILL;
 
   if (sample.active) {
-    const effectiveScale = activeFilter ? activeFilter.preScale : sample.scale;
     const transformCss = Math.abs(effectiveScale - 1) > 1e-6 ? `scale(${effectiveScale})` : undefined;
     const originCss = `${sample.focusX * 100}% ${sample.focusY * 100}%`;
 
@@ -312,7 +334,9 @@ export function TransitionWrap({ beat, frame, durationFrames, children }: Transi
       style={outerStyle}
     >
       <div style={filterStyle}>
-        <div style={transformStyle}>{children}</div>
+        <div style={transformStyle}>
+          <TransitionTransformContext.Provider value={transitionTransform}>{children}</TransitionTransformContext.Provider>
+        </div>
       </div>
       {warpFilterDefs}
     </div>

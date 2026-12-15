@@ -8,7 +8,7 @@ import { useThreadLayout } from '../useThreadLayout';
 import { HomeIndicator, Header, StatusBar, TabBar } from './Chrome';
 import { Composer } from './Composer';
 import { Keyboard } from './Keyboard';
-import { AgentRow, TYPING_ROW_HEIGHT, UserRow } from './Messages';
+import { AgentRow, TYPING_ROW_HEIGHT, UserRow, type AgentEyebrow } from './Messages';
 import {
   caretBlink,
   chatTimeline,
@@ -59,6 +59,12 @@ export interface MuseChatProps {
   showKeyboard?: boolean;
   // With the keyboard shown, light up the newest typed key (default true).
   keyPress?: boolean;
+  // Show 28px avatars beside both user and Muse message bubbles (default true).
+  showChatAvatars?: boolean;
+  // Show Figma 145:2314 eyebrows above Muse bubbles when present on a line (default true).
+  showEyebrow?: boolean;
+  // Show the human portrait photo inside the eyebrow (default true; false renders a crisp 16px circular initial monogram badge instead).
+  showEyebrowAvatar?: boolean;
 }
 
 interface AvatarSource {
@@ -70,6 +76,52 @@ function avatarFor(project: Project, participant: Participant | undefined, asset
   const asset = getAsset(project, participant?.avatar);
   const path = asset?.path ?? MUSE_CHAT_ASSETS.museAvatar;
   return { src: assetUrl(path), crop: AVATAR_CROPS[path] };
+}
+
+function optionalAvatarFor(project: Project, assetId: string | undefined, assetUrl: (path: string) => string): AvatarSource | undefined {
+  const asset = getAsset(project, assetId);
+  if (!asset) return undefined;
+  return { src: assetUrl(asset.path), crop: AVATAR_CROPS[asset.path] };
+}
+
+function deriveEyebrowInitial(project: Project, eyebrow: NonNullable<ResolvedLine['eyebrow']>): string | undefined {
+  const explicit = eyebrow.initial?.trim();
+  if (explicit) return explicit.slice(0, 2).toUpperCase();
+  const highlight = eyebrow.highlight?.trim();
+  if (highlight) return highlight[0]!.toUpperCase();
+  if (eyebrow.avatar) {
+    const byOwner = project.participants.find((p) => p.ownerAvatar === eyebrow.avatar && p.ownerLabel.trim());
+    if (byOwner) return byOwner.ownerLabel.trim()[0]!.toUpperCase();
+    const byUser = project.participants.find((p) => p.kind === 'user' && p.avatar === eyebrow.avatar && p.displayName.trim());
+    if (byUser) return byUser.displayName.trim()[0]!.toUpperCase();
+  }
+  return undefined;
+}
+
+function resolveEyebrow(
+  project: Project,
+  line: ResolvedLine,
+  assetUrl: (path: string) => string,
+  showEyebrow: boolean,
+  showEyebrowAvatar: boolean,
+): AgentEyebrow | undefined {
+  if (!showEyebrow || !line.eyebrow) return undefined;
+  const av = showEyebrowAvatar ? optionalAvatarFor(project, line.eyebrow.avatar, assetUrl) : undefined;
+  const explicitInitial = line.eyebrow.initial?.trim();
+  const initial = av
+    ? undefined
+    : explicitInitial
+      ? explicitInitial.slice(0, 2).toUpperCase()
+      : !showEyebrowAvatar && line.eyebrow.avatar
+        ? deriveEyebrowInitial(project, line.eyebrow)
+        : undefined;
+  return {
+    text: line.eyebrow.text,
+    highlight: line.eyebrow.highlight,
+    avatarSrc: av?.src,
+    avatarCrop: av?.crop,
+    initial,
+  };
 }
 
 /**
@@ -145,9 +197,13 @@ function perspectiveKind(
 // lands at its inFrame and pushes the history up.
 export function MuseChat(props: MuseChatProps): JSX.Element {
   const { lines, frame, fps, locale, project, assetUrl, owner, conversationParticipants } = props;
+  const showChatAvatars = props.showChatAvatars !== false;
+  const showEyebrow = props.showEyebrow !== false;
+  const showEyebrowAvatar = props.showEyebrowAvatar !== false;
   const holdsReadiness = useHoldsReadiness();
   const listRef = useRef<HTMLDivElement>(null);
-  const layout = useThreadLayout(listRef, holdsReadiness, lines.map((l) => l.id).join('\n'));
+  const layoutKey = `${lines.map((l) => l.id).join('\n')}|${showChatAvatars ? 1 : 0}${showEyebrow ? 1 : 0}${showEyebrowAvatar ? 1 : 0}`;
+  const layout = useThreadLayout(listRef, holdsReadiness, layoutKey);
 
   const ownerParticipant = useMemo(
     () => (owner ? project.participants.find((p) => p.id === owner) : undefined),
@@ -246,9 +302,23 @@ export function MuseChat(props: MuseChatProps): JSX.Element {
             const anim = rows[i]!;
             const y = listBottom - anim.offset - anim.height - SLOT.top;
             if (lineKinds[i] === 'user') {
-              return <UserRow key={line.id} text={line.text} anim={anim} y={y} locale={locale} />;
+              const userAvatar = showChatAvatars
+                ? optionalAvatarFor(project, line.speaker.avatar ?? line.speaker.ownerAvatar, assetUrl)
+                : undefined;
+              return (
+                <UserRow
+                  key={line.id}
+                  text={line.text}
+                  anim={anim}
+                  y={y}
+                  locale={locale}
+                  avatarSrc={userAvatar?.src}
+                  avatarCrop={userAvatar?.crop}
+                />
+              );
             }
-            const avatar = avatarFor(project, line.speaker, assetUrl);
+            const avatar = showChatAvatars ? avatarFor(project, line.speaker, assetUrl) : undefined;
+            const eyebrow = resolveEyebrow(project, line, assetUrl, showEyebrow, showEyebrowAvatar);
             return (
               <AgentRow
                 key={line.id}
@@ -257,8 +327,11 @@ export function MuseChat(props: MuseChatProps): JSX.Element {
                 y={y}
                 locale={locale}
                 fps={fps}
-                avatarSrc={avatar.src}
-                avatarCrop={avatar.crop}
+                avatarSrc={avatar?.src}
+                avatarCrop={avatar?.crop}
+                bubbleFill={line.speaker.color?.bubbleFill}
+                bubbleText={line.speaker.color?.bubbleText}
+                eyebrow={eyebrow}
               />
             );
           })}

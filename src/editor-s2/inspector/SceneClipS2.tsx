@@ -128,6 +128,23 @@ export function SceneClipS2({ beat }: { beat: SceneBeat }) {
                 onChange={(v) => edit((b) => (b.speakerLabels = v))}
               />
             </div>
+
+            <div className="s2-row">
+              <span
+                className="s2-row-label"
+                style={{ opacity: beat.speakerLabels === false ? 0.45 : undefined }}
+              >
+                Speaker avatars
+              </span>
+              <Switch
+                size="S"
+                aria-label="Speaker avatars"
+                isSelected={beat.speakerAvatars !== false}
+                isDisabled={beat.speakerLabels === false}
+                data-testid="toggle-scene-speaker-avatars"
+                onChange={(v) => edit((b) => (b.speakerAvatars = v))}
+              />
+            </div>
           </div>
         </AccordionItemPanel>
       </AccordionItem>

@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { getFormat } from '../../engine/formats';
 import { listLocales } from '../../engine/locale';
 import type { Beat, Conversation, Line, Project } from '../../engine/schema';
+import { getAsset } from '../../engine/timeline';
 import { select, update } from '../../editor/actions';
 import { deleteLine, duplicateLine } from '../../editor/dialogue/ops';
 import { SpeakersDialog } from '../../editor/inspector/SpeakersDialog';
@@ -11,6 +12,7 @@ import { beatName } from '../../editor/model/beats';
 import { clearLineOverrides, effectiveTiming, isBaseLocale, overrideText, setText, setTiming } from '../../editor/model/edit';
 import { languageName } from '../../editor/model/language';
 import { findMuseChatThread, resolveMuseChatTiming } from '../../editor/model/museChatCue';
+import { seekToLine } from '../../editor/navigation';
 import { useEditor, useProject } from '../../editor/store';
 import { SPEAKER_COLORS } from '../../editor/theme';
 import { AutoTextArea, DialGroup, DialScrub, DialSecondsScrub } from '../components/DialScrub';
@@ -73,7 +75,13 @@ export function MessageInspectorS2({
     isMuseChat && speaker?.kind === 'user' && lineIndex > 0 && firstSpeaker?.kind !== 'user';
 
   const isAgent = speaker?.kind === 'agent';
-  const isScene = beat.type === 'scene';
+  const sceneBeat = beat.type === 'scene' ? beat : null;
+  const isScene = sceneBeat !== null;
+  const hasOwnerAvatar = Boolean(speaker?.ownerAvatar && getAsset(project, speaker.ownerAvatar));
+  const sceneSpeakerLabels = sceneBeat ? sceneBeat.speakerLabels !== false : true;
+  const sceneSpeakerAvatars = sceneBeat ? sceneBeat.speakerAvatars !== false : true;
+  const effectiveShowAvatar = line.showAvatar ?? sceneSpeakerAvatars;
+  const canShowAvatar = sceneSpeakerLabels && Boolean(speaker?.ownerLabel.trim());
 
   const format = getFormat(formatId);
   const pinned = line.positions?.[formatId];
@@ -329,6 +337,31 @@ export function MessageInspectorS2({
                   isSelected={!!line.typing}
                   data-testid="message-typing-dots"
                   onChange={(on) => editLine((l) => (l.typing = on ? true : undefined))}
+                />
+              </div>
+            )}
+
+            {sceneBeat && base && hasOwnerAvatar && (
+              <div className="s2-row">
+                <span
+                  className="s2-row-label"
+                  style={{ opacity: canShowAvatar ? undefined : 0.45 }}
+                >
+                  Avatar
+                </span>
+                <Switch
+                  size="S"
+                  aria-label="Show avatar in speech bubble"
+                  isSelected={effectiveShowAvatar}
+                  isDisabled={!canShowAvatar}
+                  data-testid="toggle-bubble-avatar"
+                  onChange={(on) => {
+                    editLine((l) => {
+                      if (on === sceneSpeakerAvatars) delete l.showAvatar;
+                      else l.showAvatar = on;
+                    });
+                    seekToLine(conversation.id, line.id, true);
+                  }}
                 />
               </div>
             )}

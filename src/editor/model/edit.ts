@@ -1,4 +1,7 @@
-import type { Asset, Conversation, FormatId, Line, Locale, LocaleOverrides, Participant, Project } from '../../engine/schema';
+import type { Asset, CardBeat, Conversation, FormatId, Line, Locale, LocaleOverrides, Participant, Project } from '../../engine/schema';
+import { getCardHeadline } from '../../engine/timeline';
+
+export { getCardHeadline };
 
 export interface Timing {
   inFrame: number;
@@ -82,6 +85,40 @@ export function setText(project: Project, locale: Locale, conversationId: string
   const overrides = ensureLocale(project, locale);
   if (text === '') delete overrides.text[lineId];
   else overrides.text[lineId] = text;
+}
+
+function normalizeCardHeadlineWords(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Writes a base-locale CardBeat headline edit for `formatId`.
+ * - If `beat.headlinesByFormat` exists and only line breaks / whitespace changed, updates just that format's
+ *   override so other formats keep their tailored wraps (dropping the override if it matches `beat.text`).
+ * - If the wording itself changed (or no per-format overrides exist), writes `beat.text` and clears stale
+ *   `headlinesByFormat` overrides so the new copy applies everywhere immediately.
+ */
+export function setCardHeadline(beat: CardBeat, formatId: FormatId, nextText: string): void {
+  const byFormat = beat.headlinesByFormat;
+  if (!byFormat || Object.keys(byFormat).length === 0) {
+    beat.text = nextText;
+    if (byFormat) delete beat.headlinesByFormat;
+    return;
+  }
+
+  const prevText = getCardHeadline(beat, formatId);
+  if (normalizeCardHeadlineWords(nextText) === normalizeCardHeadlineWords(prevText)) {
+    if (nextText === beat.text) {
+      delete byFormat[formatId];
+      if (Object.keys(byFormat).length === 0) delete beat.headlinesByFormat;
+    } else {
+      byFormat[formatId] = nextText;
+    }
+    return;
+  }
+
+  beat.text = nextText;
+  delete beat.headlinesByFormat;
 }
 
 // ---------- bubble positions ----------

@@ -21,6 +21,20 @@ export interface BubbleMetrics {
   labelGap: number;
   /** Label offset from the bubble's aligned edge (lines up with the text). */
   labelInset: number;
+  /** Circular owner portrait diameter shown inline inside the speaker label chip. */
+  labelAvatarSize: number;
+  /** Horizontal gap between the inline owner portrait and the speaker label text. */
+  labelAvatarGap: number;
+  /** Circular human-owner portrait diameter in the notched top-left corner badge. */
+  notchOwnerSize: number;
+  /** Pure-white cutout halo thickness around the circular owner badge. */
+  notchRing: number;
+  /** How deep the inner owner portrait circle dips into the top-left corner of the speech pill. */
+  notchDip: number;
+  /** Horizontal breathing room between the owner badge's outer white halo and the inline speaker label. */
+  notchLabelGapX: number;
+  /** Vertical clearance between the inline speaker label and the speech pill's top edge. */
+  notchLabelGapY: number;
   typingWidth: number;
   typingHeight: number;
   dotSize: number;
@@ -32,7 +46,11 @@ export function bubbleMetrics(format: FormatId): BubbleMetrics {
   const lineHeight = fontSize * BUBBLE_LINE_HEIGHT;
   const padX = fontSize * 0.95;
   const padY = fontSize * 0.55;
-  const labelFontSize = Math.round(fontSize * 0.6);
+  const labelFontSize = Math.round(fontSize * 0.78);
+  const labelLineHeight = Math.round(labelFontSize * 1.2);
+  const notchOwnerSize = Math.round(fontSize * 1.85);
+  const notchRing = Math.max(4, Math.round(fontSize * 0.145));
+  const notchDip = Math.round(notchOwnerSize * 0.36);
   const dotSize = fontSize * 0.26;
   const dotGap = fontSize * 0.2;
   return {
@@ -44,9 +62,16 @@ export function bubbleMetrics(format: FormatId): BubbleMetrics {
     stackGap: Math.round(fontSize * 0.45),
     rise: fontSize * 0.5,
     labelFontSize,
-    labelLineHeight: Math.round(labelFontSize * 1.25),
+    labelLineHeight,
     labelGap: Math.round(fontSize * 0.18),
     labelInset: padX,
+    labelAvatarSize: Math.round(labelLineHeight * 1.44),
+    labelAvatarGap: Math.round(labelFontSize * 0.36),
+    notchOwnerSize,
+    notchRing,
+    notchDip,
+    notchLabelGapX: Math.round(fontSize * 0.14),
+    notchLabelGapY: Math.round(fontSize * 0.14),
     typingWidth: 2 * fontSize * 0.7 + 3 * dotSize + 2 * dotGap,
     typingHeight: lineHeight + 2 * padY,
     dotSize,

@@ -69,6 +69,7 @@ export function makeBeat(project: Project, type: BeatType, conversationHint?: st
         conversation: conversationId,
         conversationStart: 0,
         speakerLabels: prev?.speakerLabels ?? true,
+        speakerAvatars: prev?.speakerAvatars ?? true,
         characterZones: prev ? structuredClone(prev.characterZones) : [],
       };
       if (beat.plateTrimInFrame === undefined) delete beat.plateTrimInFrame;

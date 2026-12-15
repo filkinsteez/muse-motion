@@ -1,4 +1,4 @@
-import { ImageIcon, LinkIcon, UploadIcon, VideoIcon } from 'lucide-react';
+import { CheckIcon, ChevronsUpDownIcon, ImageIcon, LinkIcon, UploadIcon, VideoIcon } from 'lucide-react';
 import { useRef, useState, type ClipboardEvent, type DragEvent, type ReactNode } from 'react';
 import { Input } from '../../components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '../../components/ui/popover';
@@ -8,6 +8,7 @@ import { cn } from '../../lib/utils';
 import { assetUrl } from '../api';
 import { droppedAsset, endAssetDrag, isMediaDrag } from '../assetDrop';
 import { importFigmaLink, isFigmaUrl, uploadFiles } from '../media';
+import { newestFirst } from '../model/edit';
 import { assetName } from '../panels/AssetsPanel';
 import { toast, useProject } from '../store';
 
@@ -64,7 +65,7 @@ export function MediaSlot({
 }) {
   const project = useProject();
   const asset = project.assets.find((a) => a.id === assetId);
-  const choices = project.assets.filter((a) => kinds.includes(a.kind));
+  const choices = newestFirst(project.assets.filter((a) => kinds.includes(a.kind)));
   const [open, setOpen] = useState(false);
   const [over, setOver] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -132,28 +133,40 @@ export function MediaSlot({
           )}
           title="Drop a file, paste a Figma link, or click to choose"
         >
-          <SlotThumb asset={asset} />
+          <SlotThumb key={asset?.id ?? 'empty'} asset={asset} />
           <span className="flex min-w-0 flex-1 flex-col">
             <span className={cn('truncate', !asset && 'text-muted-foreground')}>{asset ? assetName(asset) : emptyLabel}</span>
-            <span className="truncate text-[11px] text-muted-foreground">{busy ? 'Importing…' : (detail ?? 'Drop to replace')}</span>
+            <span className="truncate text-[11px] text-muted-foreground">{busy ? 'Importing…' : (detail ?? 'Click to choose or drop')}</span>
           </span>
-          {busy && <Spinner className="text-muted-foreground" />}
+          {busy ? <Spinner className="text-muted-foreground" /> : <ChevronsUpDownIcon className="size-3.5 shrink-0 text-muted-foreground" />}
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="flex w-[280px] flex-col gap-1 p-1.5">
-        <div className="max-h-[240px] overflow-y-auto">
+      <PopoverContent align="start" className="flex w-[320px] flex-col gap-1 p-1.5">
+        <div className="max-h-[280px] overflow-y-auto" style={{ scrollbarGutter: 'stable' }}>
           {choices.length === 0 && <div className="px-2 py-3 text-center text-muted-foreground">Nothing in the bin yet</div>}
-          {choices.map((a) => (
-            <button
-              key={a.id}
-              type="button"
-              className={cn('flex w-full items-center gap-2 rounded-md p-1 text-left hover:bg-muted', a.id === assetId && 'bg-selection/15')}
-              onClick={() => accept(a)}
-            >
-              <SlotThumb asset={a} />
-              <span className="min-w-0 flex-1 truncate">{assetName(a)}</span>
-            </button>
-          ))}
+          {choices.map((a) => {
+            const meta = a.durationSec
+              ? `${a.id} · ${a.durationSec.toFixed(1)}s`
+              : a.width && a.height
+                ? `${a.id} · ${a.width}×${a.height}`
+                : a.id;
+            return (
+              <button
+                key={a.id}
+                type="button"
+                title={assetName(a)}
+                className={cn('flex w-full items-center gap-2 rounded-md p-1 text-left hover:bg-muted', a.id === assetId && 'bg-selection/15')}
+                onClick={() => accept(a)}
+              >
+                <SlotThumb asset={a} />
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate text-xs font-medium">{assetName(a)}</span>
+                  <span className="truncate font-mono text-[10px] text-muted-foreground tabular-nums">{meta}</span>
+                </span>
+                {a.id === assetId && <CheckIcon className="size-3.5 shrink-0 text-selection" />}
+              </button>
+            );
+          })}
         </div>
         <div className="flex items-center gap-1 border-t pt-1.5">
           <div className="relative flex-1">

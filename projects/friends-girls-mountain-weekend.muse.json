@@ -1,0 +1,572 @@
+{
+  "schemaVersion": 1,
+  "id": "friends-girls-mountain-weekend",
+  "name": "Friends: Girls' Mountain Weekend 2027 (Shared Spaces)",
+  "notes": "VP-aligned, 100% live-animated Shared Spaces deliverable (Rev 11, 16:9 en-US — zero 3D cartoon humans, zero photoreal human photos, zero static image plates): Beat 1 live Figma 41:840 MuseNetworkSpace 3D phone opener (monogram mode + Pinecrest cabin thumbnail) -> Beat 2 3D black-titanium MuseChat phone (clean berry 'A' monogram eyebrow, olive-pine Muse bubble, neutral gray human bubble, zero row avatars) -> Beat 3 3D natural-titanium phone animating live GirlsMountainWeekendSpace UI (monogram badges only + Cabin Booked + Grocery List check-off + animated Hikes nearby module) -> Beat 4 clean human-free Shared Spaces end card (showInlinePlates: false, saved plates toggleable in Studio).",
+  "revision": 2,
+  "createdAt": "2026-12-15T00:30:00.000Z",
+  "updatedAt": "2026-12-15T14:00:00.000Z",
+  "fps": 24,
+  "formats": [
+    "16x9",
+    "9x16"
+  ],
+  "defaultLocale": "en-US",
+  "locales": {
+    "en-US": {
+      "text": {},
+      "timing": {},
+      "participants": {},
+      "strings": {
+        "space:intro-connect:avatarMode": "monogram",
+        "space:intro-connect:botName": "Your Muse",
+        "space:intro-connect:connection1": "Ally",
+        "space:intro-connect:connection2": "Sam",
+        "space:intro-connect:connection3": "",
+        "space:intro-connect:requestName": "",
+        "space:intro-connect:spaceName": "Ally",
+        "space:intro-connect:spaceTime": "1h",
+        "space:intro-connect:spaceBody": "Shared a space with you and Sam.",
+        "space:intro-connect:spaceCardTitle": "Girls’ Mountain Weekend",
+        "space:intro-connect:spaceCardKind": "Space",
+        "space:intro-connect:spaceImageAsset": "space-girls-cabin",
+        "space:intro-connect:fileName": "",
+        "space:intro-connect:connectedName": "Ally",
+        "space:intro-connect:connectedTime": "2d",
+        "space:intro-connect:connectedBody": "You are connected on Muse.",
+        "space:intro-connect:jollyName": "Your Muse",
+        "space:intro-connect:jollyTime": "1d"
+      }
+    }
+  },
+  "readingSpeed": {
+    "latinCps": 15,
+    "cjkCps": 6,
+    "minSeconds": 1.2,
+    "leadSeconds": 0.4
+  },
+  "participants": [
+    {
+      "id": "you",
+      "kind": "user",
+      "displayName": "Maya",
+      "ownerLabel": "Maya",
+      "avatar": "avatar-spaces-maya",
+      "color": {
+        "bubbleFill": "#E9EAEB",
+        "bubbleText": "#111112",
+        "label": "#336942"
+      },
+      "sceneAnchors": {
+        "16x9": {
+          "x": 1824,
+          "y": 110,
+          "align": "right",
+          "maxWidth": 440
+        },
+        "9x16": {
+          "x": 910,
+          "y": 260,
+          "align": "right",
+          "maxWidth": 680
+        }
+      }
+    },
+    {
+      "id": "muse-a",
+      "kind": "agent",
+      "displayName": "Your Muse",
+      "ownerLabel": "Your Muse",
+      "isOwnMuse": true,
+      "avatar": "avatar-spaces-muse-left",
+      "ownerAvatar": "avatar-spaces-maya",
+      "color": {
+        "bubbleFill": "#DCEBE0",
+        "bubbleText": "#193521",
+        "label": "#336942"
+      },
+      "sceneAnchors": {
+        "16x9": {
+          "x": 480,
+          "y": 152,
+          "align": "right",
+          "maxWidth": 384
+        },
+        "9x16": {
+          "x": 65,
+          "y": 250,
+          "align": "left",
+          "maxWidth": 680
+        }
+      }
+    },
+    {
+      "id": "muse-b",
+      "kind": "agent",
+      "displayName": "Ally’s Muse",
+      "ownerLabel": "Ally’s Muse",
+      "avatar": "avatar-spaces-muse-right",
+      "ownerAvatar": "avatar-spaces-ally",
+      "color": {
+        "bubbleFill": "#F2DCE7",
+        "bubbleText": "#3E1128",
+        "label": "#8C2C5C"
+      },
+      "sceneAnchors": {
+        "16x9": {
+          "x": 1412,
+          "y": 238,
+          "align": "left",
+          "maxWidth": 412
+        },
+        "9x16": {
+          "x": 910,
+          "y": 250,
+          "align": "right",
+          "maxWidth": 680
+        }
+      }
+    }
+  ],
+  "assets": [
+    {
+      "id": "plate-spaces-girls-intro",
+      "kind": "image",
+      "path": "assets/plates/stills/spaces-girls-intro-v1.png",
+      "width": 1920,
+      "height": 1080,
+      "edgeColor": "#ffffff",
+      "label": "Girls' Mountain Weekend 4-character Beat-0 intro still (ready to animate via Seedance 2.5 once Figma/Weave MCP reconnects)",
+      "source": {
+        "type": "generated",
+        "originalPath": "assets/plates/stills/spaces-girls-intro-v1.png",
+        "importedAt": "2026-12-15T00:30:00.000Z"
+      }
+    },
+    {
+      "id": "plate-spaces-girls-hike",
+      "kind": "image",
+      "path": "assets/plates/stills/spaces-girls-hike-v1.png",
+      "width": 1920,
+      "height": 1080,
+      "edgeColor": "#ffffff",
+      "label": "Girls' Mountain Weekend tight Maya & Ally hiking still (ready to animate via Seedance 2.5 once Figma/Weave MCP reconnects)",
+      "source": {
+        "type": "generated",
+        "originalPath": "assets/plates/stills/spaces-girls-hike-v1.png",
+        "importedAt": "2026-12-15T00:30:00.000Z"
+      }
+    },
+    {
+      "id": "plate-spaces-girls-muses",
+      "kind": "image",
+      "path": "assets/plates/stills/spaces-girls-muses-v1.png",
+      "width": 1920,
+      "height": 1080,
+      "edgeColor": "#ffffff",
+      "label": "Girls' Mountain Weekend 2-Muses end-pill still (ready to animate via Seedance 2.5 once Figma/Weave MCP reconnects)",
+      "source": {
+        "type": "generated",
+        "originalPath": "assets/plates/stills/spaces-girls-muses-v1.png",
+        "importedAt": "2026-12-15T00:30:00.000Z"
+      }
+    },
+    {
+      "id": "space-girls-cabin",
+      "kind": "image",
+      "path": "assets/figma/space/assets/girls-cabin.png",
+      "width": 640,
+      "height": 360,
+      "label": "Pinecrest A-Frame mountain cabin hero thumbnail for GirlsMountainWeekendSpace",
+      "source": {
+        "type": "generated",
+        "originalPath": "assets/figma/space/assets/girls-cabin.png",
+        "importedAt": "2026-12-15T00:30:00.000Z"
+      }
+    },
+    {
+      "id": "avatar-spaces-maya",
+      "kind": "avatar",
+      "path": "assets/avatars/spaces-person-maya.png",
+      "width": 512,
+      "height": 512,
+      "label": "Maya human avatar (cropped from spaces-girls-intro-v1.png)",
+      "source": {
+        "type": "generated",
+        "originalPath": "assets/plates/stills/spaces-girls-intro-v1.png",
+        "importedAt": "2026-12-15T00:30:00.000Z"
+      }
+    },
+    {
+      "id": "avatar-spaces-ally",
+      "kind": "avatar",
+      "path": "assets/avatars/spaces-person-ally.png",
+      "width": 512,
+      "height": 512,
+      "label": "Ally human avatar (cropped from spaces-girls-intro-v1.png)",
+      "source": {
+        "type": "generated",
+        "originalPath": "assets/plates/stills/spaces-girls-intro-v1.png",
+        "importedAt": "2026-12-15T00:30:00.000Z"
+      }
+    },
+    {
+      "id": "avatar-spaces-muse-left",
+      "kind": "avatar",
+      "path": "assets/avatars/spaces-muse-left.png",
+      "width": 512,
+      "height": 512,
+      "label": "Your Muse avatar (olive-pine vest, cropped from spaces-girls-intro-v1.png)",
+      "source": {
+        "type": "generated",
+        "originalPath": "assets/plates/stills/spaces-girls-intro-v1.png",
+        "importedAt": "2026-12-15T00:30:00.000Z"
+      }
+    },
+    {
+      "id": "avatar-spaces-muse-right",
+      "kind": "avatar",
+      "path": "assets/avatars/spaces-muse-right.png",
+      "width": 512,
+      "height": 512,
+      "label": "Ally's Muse avatar (berry-plum puffer, cropped from spaces-girls-intro-v1.png)",
+      "source": {
+        "type": "generated",
+        "originalPath": "assets/plates/stills/spaces-girls-intro-v1.png",
+        "importedAt": "2026-12-15T00:30:00.000Z"
+      }
+    }
+  ],
+  "conversations": [
+    {
+      "id": "request",
+      "title": "Girls' Mountain Weekend hikes prompt",
+      "variant": "agent-user",
+      "participants": [
+        "you",
+        "muse-a"
+      ],
+      "lines": [
+        {
+          "id": "girls-req-1",
+          "speaker": "muse-a",
+          "text": "Ally booked the cabin for Girls’ Weekend. Want me to find hikes nearby?",
+          "inFrame": 0,
+          "eyebrow": {
+            "text": "Girls’ Weekend with Ally",
+            "highlight": "Ally",
+            "initial": "A",
+            "avatar": "avatar-spaces-ally"
+          }
+        },
+        {
+          "id": "girls-req-2",
+          "speaker": "you",
+          "text": "Sure - add to the shared space!",
+          "inFrame": 44,
+          "typing": true
+        }
+      ]
+    }
+  ],
+  "beats": [
+    {
+      "id": "intro-connect",
+      "label": "Intro: Your plans. Their plans. One Shared Space.",
+      "durationFrames": 76,
+      "enabled": true,
+      "outTransition": {
+        "kind": "lens-warp",
+        "direction": "in",
+        "durationFrames": 10,
+        "zoom": 1.75,
+        "warp": 0.7
+      },
+      "type": "card",
+      "text": "Your plans. Their plans.\nOne Shared Space.",
+      "background": "#FFFFFF",
+      "color": "#111112",
+      "fadeInFrames": 16,
+      "fontScale": 0.76,
+      "fontScales": {
+        "9x16": 0.8,
+        "16x9": 0.62
+      },
+      "reveal": "words",
+      "positions": {
+        "9x16": {
+          "x": 540,
+          "y": 540
+        },
+        "16x9": {
+          "x": 960,
+          "y": 155
+        }
+      },
+      "phone": {
+        "device": {
+          "kind": "webgl3d",
+          "finish": "natural-titanium",
+          "turn": {
+            "yawStartDeg": 18,
+            "yawEndDeg": -6,
+            "pitchStartDeg": 14,
+            "pitchEndDeg": 5,
+            "rollStartDeg": 3,
+            "rollEndDeg": -1,
+            "holdFloatDeg": 1
+          }
+        },
+        "entrance": {
+          "direction": "bottom",
+          "startFrame": 4,
+          "durationFrames": 20,
+          "easing": "easeOutQuint"
+        },
+        "layout": {
+          "9x16": {
+            "cx": 540,
+            "cy": 1460,
+            "height": 1360
+          },
+          "16x9": {
+            "cx": 960,
+            "cy": 930,
+            "height": 1260
+          }
+        },
+        "screen": [
+          {
+            "kind": "space",
+            "atFrame": 0,
+            "template": "sharedSpace",
+            "space": "muse-network",
+            "animate": true
+          }
+        ],
+        "screenStartFrame": 24,
+        "contactShadow": false
+      }
+    },
+    {
+      "id": "request-phone",
+      "label": "User request (phone)",
+      "durationFrames": 124,
+      "enabled": true,
+      "inTransition": {
+        "kind": "lens-warp",
+        "direction": "in",
+        "durationFrames": 8,
+        "zoom": 1.55,
+        "warp": 0.65
+      },
+      "outTransition": {
+        "kind": "lens-warp",
+        "direction": "in",
+        "durationFrames": 12,
+        "zoom": 2,
+        "warp": 0.89
+      },
+      "type": "phone",
+      "device": {
+        "kind": "webgl3d",
+        "finish": "black-titanium",
+        "turn": {
+          "yawStartDeg": -45,
+          "yawEndDeg": -14,
+          "pitchStartDeg": 28,
+          "pitchEndDeg": 11,
+          "rollStartDeg": -14,
+          "rollEndDeg": -4.5,
+          "holdFloatDeg": 1.5
+        }
+      },
+      "entrance": {
+        "direction": "bottom",
+        "startFrame": 0,
+        "durationFrames": 24,
+        "easing": "easeOutQuint"
+      },
+      "punchIn": {
+        "startFrame": 35,
+        "durationFrames": 0,
+        "scale": 1.8,
+        "focusY": 0.989,
+        "focusX": 0.5,
+        "yawDeg": 13,
+        "pitchDeg": 5,
+        "rollDeg": -1.5,
+        "formats": {
+          "16x9": {
+            "scale": 1.65,
+            "focusX": 0.5,
+            "focusY": 0.92,
+            "yawDeg": 12,
+            "pitchDeg": 6,
+            "rollDeg": -2
+          }
+        },
+        "easing": "easeInOutCubic",
+        "mode": "match",
+        "rampFrames": 16,
+        "easeFrames": 85
+      },
+      "layout": {
+        "9x16": {
+          "cx": 540,
+          "cy": 960,
+          "height": 1360
+        },
+        "16x9": {
+          "cx": 960,
+          "cy": 226,
+          "height": 1316
+        }
+      },
+      "screen": [
+        {
+          "kind": "thread",
+          "atFrame": 0,
+          "conversation": "request",
+          "template": "museChat",
+          "typeSeconds": 1.1,
+          "sendPauseSeconds": 0.25,
+          "typeVariation": 1,
+          "showChatAvatars": false,
+          "showEyebrow": true,
+          "showEyebrowAvatar": false
+        }
+      ],
+      "screenStartFrame": 24,
+      "background": {
+        "kind": "color",
+        "color": "#FFFFFF"
+      },
+      "contactShadow": false
+    },
+    {
+      "id": "space-payoff",
+      "label": "Girls' Mountain Weekend 2027 Shared Space (phone)",
+      "durationFrames": 138,
+      "enabled": true,
+      "inTransition": {
+        "kind": "lens-warp",
+        "direction": "in",
+        "durationFrames": 10,
+        "zoom": 1.75,
+        "warp": 0.65
+      },
+      "outTransition": {
+        "kind": "lens-warp",
+        "direction": "out",
+        "durationFrames": 10,
+        "zoom": 1.75,
+        "warp": 0.68
+      },
+      "type": "phone",
+      "device": {
+        "kind": "webgl3d",
+        "finish": "natural-titanium",
+        "turn": {
+          "yawStartDeg": 14,
+          "yawEndDeg": -6,
+          "pitchStartDeg": 10,
+          "pitchEndDeg": 4,
+          "rollStartDeg": 2.5,
+          "rollEndDeg": -1,
+          "holdFloatDeg": 1.2
+        }
+      },
+      "entrance": {
+        "direction": "none",
+        "startFrame": 0,
+        "durationFrames": 0,
+        "easing": "easeOutQuint"
+      },
+      "punchIn": {
+        "startFrame": 0,
+        "durationFrames": 138,
+        "scale": 1.045,
+        "focusY": 0.56,
+        "focusX": 0.5,
+        "easing": "easeOutCubic",
+        "mode": "zoom"
+      },
+      "layout": {
+        "9x16": {
+          "cx": 540,
+          "cy": 960,
+          "height": 1420
+        },
+        "16x9": {
+          "cx": 960,
+          "cy": 540,
+          "height": 1010
+        }
+      },
+      "screen": [
+        {
+          "kind": "space",
+          "atFrame": 0,
+          "template": "sharedSpace",
+          "space": "girls-mountain-weekend",
+          "animate": true,
+          "showHumanPhotos": false
+        }
+      ],
+      "screenStartFrame": 8,
+      "background": {
+        "kind": "color",
+        "color": "#FFFFFF"
+      },
+      "contactShadow": false
+    },
+    {
+      "id": "end-card",
+      "label": "End card",
+      "durationFrames": 90,
+      "enabled": true,
+      "inTransition": {
+        "kind": "lens-warp",
+        "direction": "out",
+        "durationFrames": 10,
+        "zoom": 1.65,
+        "warp": 0.65
+      },
+      "type": "card",
+      "text": "Bring your people {{plate}} and your plans together with Muse Shared Spaces. {{plate2}}",
+      "headlinesByFormat": {
+        "9x16": "Bring your people\n{{plate}} and your plans\ntogether with Muse\nShared Spaces. {{plate2}}",
+        "16x9": "Bring your people {{plate}} and your plans\ntogether with Muse Shared Spaces. {{plate2}}"
+      },
+      "background": "#FFFFFF",
+      "color": "#111112",
+      "fadeInFrames": 16,
+      "fontScale": 0.86,
+      "fontScales": {
+        "9x16": 0.9,
+        "16x9": 0.78
+      },
+      "reveal": "words",
+      "plate": "plate-spaces-girls-hike",
+      "plateStyle": "inline",
+      "showInlinePlates": false,
+      "plateCrop": {
+        "zoom": 1.18,
+        "x": 0.5,
+        "y": 0.48
+      },
+      "plateSize": 1.48,
+      "plateTrimInFrame": 0,
+      "secondaryPlate": "plate-spaces-girls-muses",
+      "secondaryPlateCrop": {
+        "zoom": 1.24,
+        "x": 0.5,
+        "y": 0.5
+      },
+      "secondaryPlateSize": 1.44,
+      "secondaryPlateTrimInFrame": 0
+    }
+  ],
+  "deviceOverlays": []
+}

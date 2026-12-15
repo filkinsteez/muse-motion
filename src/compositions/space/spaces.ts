@@ -1,4 +1,12 @@
-export const SPACE_IDS = ['field-notebook', 'family-hub', 'invoices', 'ski-weekend', 'ski-lift-tickets', 'muse-network'] as const;
+export const SPACE_IDS = [
+  'field-notebook',
+  'family-hub',
+  'invoices',
+  'ski-weekend',
+  'ski-lift-tickets',
+  'muse-network',
+  'girls-mountain-weekend',
+] as const;
 export type SpaceId = (typeof SPACE_IDS)[number];
 
 // The original stand-in stays the default so existing `kind: 'space'` screen states render unchanged.
@@ -26,6 +34,12 @@ export const SPACES: Record<SpaceId, SpaceInfo> = {
     label: 'Muse Network',
     story: 'end card / Muse Network home',
     figmaNodes: ['41:840'],
+    approved: true,
+  },
+  'girls-mountain-weekend': {
+    label: 'Girls’ Mountain Weekend 2027',
+    story: 'friends / shared spaces (cabin, groceries, hikes)',
+    figmaNodes: [],
     approved: true,
   },
 };

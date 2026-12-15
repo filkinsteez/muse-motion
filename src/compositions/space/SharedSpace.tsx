@@ -3,6 +3,7 @@ import type { Frame, Locale, Project } from '../../engine/schema';
 import { FONT_STACK, langAttr } from '../../styles/text';
 import { buildSchedule } from './animation';
 import { FamilyHubSpace } from './familyHub/FamilyHubSpace';
+import { GirlsMountainWeekendSpace } from './girlsMountainWeekend/GirlsMountainWeekendSpace';
 import { InvoicesSpace } from './invoices/InvoicesSpace';
 import { MuseNetworkSpace } from './museNetwork/MuseNetworkSpace';
 import { SkiLiftTicketsSpace } from './skiLiftTickets/SkiLiftTicketsSpace';
@@ -25,6 +26,7 @@ export interface SharedSpaceProps {
   showPlaceholderLabel: boolean;
   beatId?: string; // scopes the `space:<beatId>:<key>` localization keys
   build?: boolean; // default true; false shows the finished design at every frame
+  showHumanPhotos?: boolean; // default true; false renders circular initial badges in spaces with member portraits
   placeholderReason?: string; // labels the screen as a placeholder when showPlaceholderLabel is on
   space?: SpaceId; // default 'field-notebook', a stand-in that is always labeled as a placeholder
 }
@@ -49,6 +51,8 @@ export function SharedSpace(props: SharedSpaceProps): JSX.Element {
     placeholderReason: standIn ?? undefined,
   };
   switch (space) {
+    case 'girls-mountain-weekend':
+      return <GirlsMountainWeekendSpace {...commonProps} showHumanPhotos={props.showHumanPhotos} />;
     case 'muse-network':
       return <MuseNetworkSpace {...commonProps} />;
     case 'ski-lift-tickets':

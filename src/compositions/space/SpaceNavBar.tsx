@@ -51,6 +51,8 @@ function GlassButton(props: { x: number; iconSrc: string; label: string }): JSX.
 export function SpaceNavBar(props: {
   assetUrl: (path: string) => string;
   labels: { menu: string; more: string; avatar: string };
+  /** Optional override URL for the centered top Muse avatar (renders full-bleed cover instead of the Figma Jollybot crop). */
+  avatarSrc?: string;
 }): JSX.Element {
   return (
     <div data-space-nav="" style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
@@ -62,6 +64,7 @@ export function SpaceNavBar(props: {
       <div
         role="img"
         aria-label={props.labels.avatar}
+        data-space-nav-avatar=""
         style={{
           position: 'absolute',
           left: NAV.avatarX,
@@ -73,19 +76,33 @@ export function SpaceNavBar(props: {
           boxShadow: AVATAR.shadow,
         }}
       >
-        <ReadyImage
-          src={props.assetUrl(AVATAR_IMAGE)}
-          style={{
-            position: 'absolute',
-            left: AVATAR.imageX,
-            top: AVATAR.imageY,
-            width: AVATAR.imageBox,
-            height: AVATAR.imageBox,
-            maxWidth: 'none',
-            objectFit: 'cover',
-            display: 'block',
-          }}
-        />
+        {props.avatarSrc ? (
+          <ReadyImage
+            src={props.avatarSrc}
+            style={{
+              position: 'absolute',
+              inset: 0,
+              width: '100%',
+              height: '100%',
+              objectFit: 'cover',
+              display: 'block',
+            }}
+          />
+        ) : (
+          <ReadyImage
+            src={props.assetUrl(AVATAR_IMAGE)}
+            style={{
+              position: 'absolute',
+              left: AVATAR.imageX,
+              top: AVATAR.imageY,
+              width: AVATAR.imageBox,
+              height: AVATAR.imageBox,
+              maxWidth: 'none',
+              objectFit: 'cover',
+              display: 'block',
+            }}
+          />
+        )}
       </div>
       <GlassButton x={NAV.trailingX} iconSrc={props.assetUrl(ICONS.more)} label={props.labels.more} />
     </div>

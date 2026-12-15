@@ -134,6 +134,13 @@ describe('drop edits', () => {
     setCardPlate(p, 'k1', still);
     expect(card(p).plate).toBe('still');
     expect(card(p).plateTrimInFrame).toBeUndefined();
+
+    // Inline card keeps frame-centered positioning (doesn't force full-plate 9:16 top offset) and restores inline when {{plate}} is present
+    const p2 = fixture();
+    card(p2).text = 'Bring your people {{plate}} and plans together.';
+    setCardPlate(p2, 'k1', video5s);
+    expect(card(p2).plateStyle).toBe('inline');
+    expect(card(p2).positions).toBeUndefined();
   });
 
   it('replaces the screen showing at the playhead and drops its strings', () => {

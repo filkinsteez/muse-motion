@@ -62,6 +62,7 @@ function SpaceScreen({
         showPlaceholderLabel={showPlaceholderLabels}
         beatId={beat.id}
         build={state.animate !== false}
+        showHumanPhotos={state.showHumanPhotos}
         placeholderReason={state.placeholderReason}
         space={state.space}
       />

@@ -334,7 +334,7 @@ describe('muse-studio MCP server (real stdio JSON-RPC)', () => {
     expect(sheet.id).toBe('mn_parents_pickup_beats_v01');
     expect(sheet.fps).toBe(24);
     expect(sheet.handle).toEqual({ sec: 1, frames: 24 });
-    expect(sheet.sceneLength).toEqual({ sec: 7.63, frames: 183 });
+    expect(sheet.sceneLength).toEqual({ sec: 7.33, frames: 176 });
     expect(sheet.duration).toEqual({ sec: 10, frames: 240 });
     expect(sheet.cast.left.participant).toBe('muse-a');
     expect(sheet.cast.right.participant).toBe('muse-b');

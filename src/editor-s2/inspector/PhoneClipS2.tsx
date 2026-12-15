@@ -518,19 +518,83 @@ function ScreenRowS2({
         </div>
 
         {isMuseChat && (
-          <TypingControlsS2
-            beat={beat}
-            screenIndex={index}
-            state={state}
-            grouped
-            testIds={{
-              group: `thread-typing-dials-${index}`,
-              typing: `dial-thread-typing-${index}`,
-              variation: `dial-thread-variation-${index}`,
-              shuffle: `shuffle-thread-typing-${index}`,
-              pause: `dial-thread-pause-${index}`,
-            }}
-          />
+          <>
+            <TypingControlsS2
+              beat={beat}
+              screenIndex={index}
+              state={state}
+              grouped
+              testIds={{
+                group: `thread-typing-dials-${index}`,
+                typing: `dial-thread-typing-${index}`,
+                variation: `dial-thread-variation-${index}`,
+                shuffle: `shuffle-thread-typing-${index}`,
+                pause: `dial-thread-pause-${index}`,
+              }}
+            />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }} data-testid={`thread-display-toggles-${index}`}>
+              <div className="s2-row" style={{ minHeight: 24 }}>
+                <span className="s2-row-label">Show chat avatars</span>
+                <Switch
+                  size="S"
+                  aria-label="Show chat avatars"
+                  isSelected={state.showChatAvatars !== false}
+                  data-testid={`thread-show-chat-avatars-${index}`}
+                  onChange={(on) =>
+                    update((d) => {
+                      const s = phoneTarget(d, beat.id)?.screen[index];
+                      if (s?.kind === 'thread') {
+                        if (on) delete s.showChatAvatars;
+                        else s.showChatAvatars = false;
+                      }
+                    })
+                  }
+                />
+              </div>
+              <div className="s2-row" style={{ minHeight: 24 }}>
+                <span className="s2-row-label">Show eyebrow</span>
+                <Switch
+                  size="S"
+                  aria-label="Show eyebrow"
+                  isSelected={state.showEyebrow !== false}
+                  data-testid={`thread-show-eyebrow-${index}`}
+                  onChange={(on) =>
+                    update((d) => {
+                      const s = phoneTarget(d, beat.id)?.screen[index];
+                      if (s?.kind === 'thread') {
+                        if (on) delete s.showEyebrow;
+                        else s.showEyebrow = false;
+                      }
+                    })
+                  }
+                />
+              </div>
+              <div className="s2-row" style={{ minHeight: 24 }}>
+                <span
+                  className="s2-row-label"
+                  style={{ opacity: state.showEyebrow === false ? 0.45 : undefined }}
+                >
+                  Human face in eyebrow
+                </span>
+                <Switch
+                  size="S"
+                  aria-label="Human face in eyebrow"
+                  isSelected={state.showEyebrowAvatar !== false}
+                  isDisabled={state.showEyebrow === false}
+                  data-testid={`thread-show-eyebrow-avatar-${index}`}
+                  onChange={(on) =>
+                    update((d) => {
+                      const s = phoneTarget(d, beat.id)?.screen[index];
+                      if (s?.kind === 'thread') {
+                        if (on) delete s.showEyebrowAvatar;
+                        else s.showEyebrowAvatar = false;
+                      }
+                    })
+                  }
+                />
+              </div>
+            </div>
+          </>
         )}
       </div>
     );
@@ -594,6 +658,26 @@ function ScreenRowS2({
             }
           />
         </div>
+        {state.space === 'girls-mountain-weekend' && (
+          <div className="s2-row" style={{ minHeight: 22, paddingLeft: 38 }}>
+            <span className="s2-row-label">Human photos</span>
+            <Switch
+              size="S"
+              aria-label="Show human photos in shared space"
+              isSelected={state.showHumanPhotos !== false}
+              data-testid={`space-show-human-photos-${index}`}
+              onChange={(on) =>
+                update((d) => {
+                  const s = phoneTarget(d, beat.id)?.screen[index];
+                  if (s?.kind === 'space') {
+                    if (on) delete s.showHumanPhotos;
+                    else s.showHumanPhotos = false;
+                  }
+                })
+              }
+            />
+          </div>
+        )}
       </div>
     );
   }

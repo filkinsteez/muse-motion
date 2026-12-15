@@ -142,6 +142,142 @@ describe('MuseChat', () => {
     expect(reply.style.opacity).toBe('1');
   });
 
+  it('matches Muse reply bubble color to the Muse participant color, renders human bubbles neutral gray with avatar, renders Figma 145:2314 eyebrows, and uses vector thumbs-up', () => {
+    const project = figmaChatProject();
+    project.assets.push(
+      { id: 'person-sara', kind: 'avatar', path: 'assets/avatars/pickup-person-maya.png', width: 512, height: 512, source: { type: 'generated' } },
+      { id: 'person-ed', kind: 'avatar', path: 'assets/avatars/pickup-person-dan.png', width: 512, height: 512, source: { type: 'generated' } },
+    );
+    project.participants = project.participants.map((p) => {
+      if (p.id === 'you') return { ...p, avatar: 'person-sara' };
+      if (p.id === 'muse') return { ...p, color: { bubbleFill: '#F3D9DF', bubbleText: '#350B14', label: '#7D182B' } };
+      return p;
+    });
+    project.conversations[0]!.lines = [
+      { id: 'u1', speaker: 'you', text: 'Plan date night with Ed.', inFrame: 0 },
+      {
+        id: 'a1',
+        speaker: 'muse',
+        text: 'On it!',
+        inFrame: 72,
+        eyebrow: { text: 'Date night with Ed', highlight: 'Ed', avatar: 'person-ed' },
+      },
+      { id: 'u2', speaker: 'you', text: '👍', inFrame: 80 },
+    ];
+    const lines = resolveLines(project, 'figma-chat', 'en-US', 0, 100000);
+    act(() =>
+      root.render(
+        <MuseChat
+          lines={lines}
+          frame={100}
+          fps={24}
+          locale="en-US"
+          project={project}
+          assetUrl={(p) => '/' + p}
+          typeSeconds={2}
+        />,
+      ),
+    );
+    const screen = container.querySelector('[data-thread-screen="museChat"]') as HTMLElement;
+    const allRows = rows(screen);
+    const userBubble = allRows[0]!.querySelector<HTMLElement>('[data-musechat-bubble="user"]')!;
+    expect(userBubble.style.background).toBe('rgb(233, 234, 235)');
+    expect(allRows[0]!.querySelector('img')?.getAttribute('src')).toBe('/assets/avatars/pickup-person-maya.png');
+
+    const agentBubble = allRows[1]!.querySelector<HTMLElement>('[data-musechat-bubble="agent"]')!;
+    expect(agentBubble.style.background).toBe('rgb(243, 217, 223)');
+    expect((agentBubble.querySelector('p') as HTMLElement).style.color).toBe('rgb(53, 11, 20)');
+    const eyebrow = allRows[1]!.querySelector<HTMLElement>('[data-musechat-eyebrow]')!;
+    expect(eyebrow.textContent).toBe('Date night with Ed');
+    expect(eyebrow.querySelector('img')?.getAttribute('src')).toBe('/assets/avatars/pickup-person-dan.png');
+
+    const thumbsRow = allRows[2]!;
+    expect(thumbsRow.querySelector('[data-musechat-vector-emoji="thumbs-up"] svg')).not.toBeNull();
+    expect(thumbsRow.textContent).toBe('👍');
+  });
+
+  it('supports showChatAvatars, showEyebrow, showEyebrowAvatar, and eyebrow.initial monogram badges', () => {
+    const project = figmaChatProject();
+    project.assets.push(
+      { id: 'person-sara', kind: 'avatar', path: 'assets/avatars/pickup-person-maya.png', width: 512, height: 512, source: { type: 'generated' } },
+      { id: 'person-dan', kind: 'avatar', path: 'assets/avatars/pickup-person-dan.png', width: 512, height: 512, source: { type: 'generated' } },
+    );
+    project.participants = project.participants.map((p) => (p.id === 'you' ? { ...p, avatar: 'person-sara' } : p));
+    project.conversations[0]!.lines = [
+      { id: 'u1', speaker: 'you', text: 'Can Dan get the kids?', inFrame: 0 },
+      {
+        id: 'a1',
+        speaker: 'muse',
+        text: 'Dan is on it!',
+        inFrame: 72,
+        eyebrow: { text: 'School pick-up with Dan', highlight: 'Dan', avatar: 'person-dan', initial: 'D' },
+      },
+      {
+        id: 'a2',
+        speaker: 'muse',
+        text: 'Calendar updated.',
+        inFrame: 80,
+        eyebrow: { text: 'Family calendar', initial: 'D' },
+      },
+    ];
+    const lines = resolveLines(project, 'figma-chat', 'en-US', 0, 100000);
+    const renderChat = (extra: Partial<MuseChatProps>) => {
+      act(() =>
+        root.render(
+          <MuseChat
+            lines={lines}
+            frame={100}
+            fps={24}
+            locale="en-US"
+            project={project}
+            assetUrl={(p) => '/' + p}
+            typeSeconds={2}
+            {...extra}
+          />,
+        ),
+      );
+      return container.querySelector('[data-thread-screen="museChat"]') as HTMLElement;
+    };
+
+    // 1. showChatAvatars: false removes 28px avatars from BOTH user and agent rows while keeping Header Muse avatar intact
+    const noAvatars = renderChat({ showChatAvatars: false });
+    const noAvatarRows = rows(noAvatars);
+    expect(noAvatarRows[0]!.querySelector('img')).toBeNull();
+    // Agent row a2 has eyebrow.initial without photo avatar, so zero <img> anywhere in row a2
+    expect(noAvatarRows[2]!.querySelector('img')).toBeNull();
+    // Agent row a1 only has the 16px eyebrow image (not the 28px agent avatar)
+    expect(noAvatarRows[1]!.querySelectorAll('img')).toHaveLength(1);
+    expect(noAvatarRows[1]!.querySelector('[data-musechat-eyebrow] img')?.getAttribute('src')).toBe('/assets/avatars/pickup-person-dan.png');
+    // Header still shows Muse avatar
+    expect(q(noAvatars, '[data-musechat-header] img')).not.toBeNull();
+
+    // 2. showEyebrowAvatar: false swaps eyebrow photo for crisp 16px circular initial monogram with zero <img>
+    const monogramOnly = renderChat({ showChatAvatars: false, showEyebrowAvatar: false });
+    const monoRows = rows(monogramOnly);
+    expect(monoRows[0]!.querySelector('img')).toBeNull();
+    expect(monoRows[1]!.querySelector('img')).toBeNull();
+    expect(monoRows[2]!.querySelector('img')).toBeNull();
+    const monoBadge1 = monoRows[1]!.querySelector<HTMLElement>('[data-musechat-eyebrow-initial]');
+    expect(monoBadge1).not.toBeNull();
+    expect(monoBadge1?.textContent).toBe('D');
+    expect(monoBadge1?.style.width).toBe('16px');
+    expect(monoBadge1?.style.height).toBe('16px');
+    expect(monoBadge1?.style.borderRadius).toBe('9999px');
+    const monoBadge2 = monoRows[2]!.querySelector<HTMLElement>('[data-musechat-eyebrow-initial]');
+    expect(monoBadge2?.textContent).toBe('D');
+
+    // 3. Default showEyebrowAvatar: true with eyebrow.initial and no photo avatar still renders the monogram badge
+    const defaultMixed = renderChat({});
+    const mixedRows = rows(defaultMixed);
+    expect(mixedRows[1]!.querySelector('[data-musechat-eyebrow] img')?.getAttribute('src')).toBe('/assets/avatars/pickup-person-dan.png');
+    expect(mixedRows[2]!.querySelector('[data-musechat-eyebrow] img')).toBeNull();
+    expect(mixedRows[2]!.querySelector('[data-musechat-eyebrow-initial]')?.textContent).toBe('D');
+
+    // 4. showEyebrow: false hides the eyebrow completely
+    const noEyebrow = renderChat({ showEyebrow: false });
+    expect(noEyebrow.querySelectorAll('[data-musechat-eyebrow]')).toHaveLength(0);
+  });
+
   it('localizes the typed line, replies and composer placeholder', () => {
     const typing = render(50, {}, 'ja-JP');
     expect(q(typing, '[data-musechat-input]')?.textContent).toBe('木曜のお迎え、誰が行けるか確認して。');

@@ -1,10 +1,11 @@
 import { LocateFixedIcon, MessagesSquareIcon, SmartphoneIcon, TypeIcon } from 'lucide-react';
 import { Button } from '../../components/ui/button';
+import { Switch } from '../../components/ui/switch';
 import { CARD_DEFAULT_REVEAL_SEC } from '../../compositions/beats/CardBeat';
 import type { Beat, CardBeat, CardReveal } from '../../engine/schema';
 import { resolvedBeat } from '../actions';
 import { BEAT_TYPE_LABEL } from '../model/beats';
-import { stringKeys } from '../model/edit';
+import { getCardHeadline, setCardHeadline, stringKeys } from '../model/edit';
 import { useEditor, useProject } from '../store';
 import { BEAT_COLORS } from '../theme';
 import { setBeatEnabled } from '../timeline/beatOps';
@@ -101,11 +102,11 @@ function CardInspector({ beat }: { beat: CardBeat }) {
     <div className="flex flex-col gap-2 p-3">
       <LocalizedText
         aria-label="Card text"
-        base={beat.text}
+        base={getCardHeadline(beat, formatId)}
         stringKey={stringKeys.card(beat.id)}
         editKey={`card:${beat.id}`}
         multiline
-        onBaseChange={(v) => edit((b) => (b.text = v), 'text')}
+        onBaseChange={(v) => edit((b) => setCardHeadline(b, formatId, v), 'text')}
       />
       {moved && (
         <Button
@@ -165,6 +166,20 @@ function CardInspector({ beat }: { beat: CardBeat }) {
         <ColorInput aria-label="Background" value={beat.background} onChange={(v) => v && edit((b) => (b.background = v), 'bg')} />
         <ColorInput aria-label="Text color" value={beat.color} onChange={(v) => v && edit((b) => (b.color = v), 'color')} />
       </FieldRow>
+      {beat.plateStyle === 'inline' && (
+        <FieldRow label="Show inline pills">
+          <Switch
+            aria-label="Show inline pills"
+            checked={beat.showInlinePlates !== false}
+            onCheckedChange={(on) =>
+              edit((b) => {
+                if (on) delete b.showInlinePlates;
+                else b.showInlinePlates = false;
+              })
+            }
+          />
+        </FieldRow>
+      )}
       <More label="Advanced" storageKey="card">
         {(beat.reveal ?? 'words') !== 'none' && (
           <FieldRow label="Reveal time">

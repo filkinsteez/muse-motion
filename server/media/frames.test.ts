@@ -93,4 +93,32 @@ describe('planFrameSources for CardBeat.plate', () => {
     // 1080 rounded up to WIDTH_STEP (128) = 1152
     expect(needs[0]?.width).toBe(1152);
   });
+
+  it('skips extracting inline plate and secondaryPlate video frames when showInlinePlates is false', () => {
+    const assets = [videoAsset('closing-video'), videoAsset('muses-video')];
+    const hidden = cardProject(
+      {
+        durationFrames: 4,
+        plateStyle: 'inline',
+        showInlinePlates: false,
+        secondaryPlate: 'muses-video',
+        secondaryPlateTrimInFrame: 6,
+      },
+      assets,
+    );
+    expect(planFrameSources(hidden, { formats: [getFormat('16x9')], layers: ['combined'] })).toEqual([]);
+
+    const visible = cardProject(
+      {
+        durationFrames: 4,
+        plateStyle: 'inline',
+        showInlinePlates: true,
+        secondaryPlate: 'muses-video',
+        secondaryPlateTrimInFrame: 6,
+      },
+      assets,
+    );
+    const needs = planFrameSources(visible, { formats: [getFormat('16x9')], layers: ['combined'] });
+    expect(needs.map((n) => n.assetId)).toEqual(['closing-video', 'muses-video']);
+  });
 });

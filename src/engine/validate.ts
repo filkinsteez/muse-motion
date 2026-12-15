@@ -9,6 +9,7 @@ import {
   buildTimeline,
   deviceOverlayAsPhoneBeat,
   getAsset,
+  getCardHeadline,
   localizedString,
   resolveCardPlate,
   resolveLines,
@@ -351,7 +352,7 @@ function checkCard(ctx: Ctx, resolved: ResolvedBeat, beat: CardBeat): void {
   if (beat.phone) {
     checkPhoneSurface(ctx, resolved, cardPhoneAsPhoneBeat(beat, beat.phone), { allowBottomOverflow: true });
   }
-  const rawText = localizedString(ctx.project, ctx.locale, `card:${beat.id}`, beat.text);
+  const rawText = localizedString(ctx.project, ctx.locale, `card:${beat.id}`, getCardHeadline(beat, ctx.format.id));
   const text = rawText.replace(/\{\{plate\}\}/g, '').replace(/\s+/g, ' ').trim();
   if (!text) return;
   const fadeIn = Math.max(0, beat.fadeInFrames ?? 0);
@@ -531,6 +532,11 @@ function collectAssetRefs(ctx: Ctx): AssetRef[] {
       case 'scene': {
         const { assetId } = resolveScenePlate(beat, ctx.locale);
         if (assetId) refs.push({ beat, frame: start, assetId, role: beat.localePlates?.[ctx.locale] ? `${ctx.locale} plate` : 'plate' });
+        for (const participant of conversationParticipants(ctx.project, beat.conversation)) {
+          if (participant.ownerAvatar) {
+            refs.push({ beat, frame: start, assetId: participant.ownerAvatar, role: `the owner avatar for ${participant.displayName}` });
+          }
+        }
         break;
       }
       case 'phone':
@@ -540,8 +546,20 @@ function collectAssetRefs(ctx: Ctx): AssetRef[] {
         collectPhoneOverlayAssetRefs(ctx.project, beat, start, beat, refs);
         break;
       case 'card': {
-        const { assetId } = resolveCardPlate(beat, ctx.locale);
-        if (assetId) refs.push({ beat, frame: start, assetId, role: beat.localePlates?.[ctx.locale] ? `${ctx.locale} plate` : 'plate' });
+        const inlinePlatesHidden = beat.plateStyle === 'inline' && beat.showInlinePlates === false;
+        if (!inlinePlatesHidden) {
+          const { assetId } = resolveCardPlate(beat, ctx.locale);
+          if (assetId) refs.push({ beat, frame: start, assetId, role: beat.localePlates?.[ctx.locale] ? `${ctx.locale} plate` : 'plate' });
+          if (beat.secondaryPlate) {
+            refs.push({ beat, frame: start, assetId: beat.secondaryPlate, role: 'secondary inline plate' });
+          }
+        }
+        if (beat.connection) {
+          refs.push({ beat, frame: start, assetId: beat.connection.left.personAvatar, role: 'left connection person avatar' });
+          refs.push({ beat, frame: start, assetId: beat.connection.left.museAvatar, role: 'left connection Muse avatar' });
+          refs.push({ beat, frame: start, assetId: beat.connection.right.personAvatar, role: 'right connection person avatar' });
+          refs.push({ beat, frame: start, assetId: beat.connection.right.museAvatar, role: 'right connection Muse avatar' });
+        }
         if (beat.phone) collectPhoneOverlayAssetRefs(ctx.project, beat, start, beat.phone, refs);
         break;
       }
@@ -752,7 +770,9 @@ function checkLocaleText(ctx: Ctx): void {
   }
 
   for (const { beat, start } of ctx.timeline.beats) {
-    if (beat.type !== 'card' || !beat.text.trim() || filled(overrides?.strings[`card:${beat.id}`])) continue;
+    if (beat.type !== 'card') continue;
+    const baseHeadline = getCardHeadline(beat, ctx.format.id);
+    if (!baseHeadline.trim() || filled(overrides?.strings[`card:${beat.id}`])) continue;
     add(ctx, {
       id: `locale-missing-text:card:${beat.id}:${locale}`,
       severity: 'warning',
@@ -760,7 +780,7 @@ function checkLocaleText(ctx: Ctx): void {
       beatId: beat.id,
       locale,
       frame: start,
-      message: `Card ${snippet(beat.text)} in ${beatName(beat)} has no ${locale} text, so it renders in ${project.defaultLocale}.`,
+      message: `Card ${snippet(baseHeadline)} in ${beatName(beat)} has no ${locale} text, so it renders in ${project.defaultLocale}.`,
     });
   }
 }

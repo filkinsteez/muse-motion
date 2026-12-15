@@ -28,7 +28,7 @@ export function planScenes(project: Project, format: FormatSpec, locale: Locale)
     if (beat.type !== 'scene') continue;
     const lines = bubbleLines(resolveLines(project, beat.conversation, locale, beat.conversationStart ?? 0, beat.durationFrames));
     const participants = sceneParticipants(project, beat.conversation, locale, lines);
-    const specs = bubbleSpecs(lines, participants, format, beat.speakerLabels !== false);
+    const specs = bubbleSpecs(lines, participants, format, beat.speakerLabels !== false, project, beat.speakerAvatars !== false);
     plans.push({ resolved, beat, lines, participants, specs });
   }
   return plans;

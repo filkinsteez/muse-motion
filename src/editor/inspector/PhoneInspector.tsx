@@ -152,122 +152,191 @@ function ScreenRow({ beat, state, index }: { beat: PhoneBeat; state: ScreenState
               </div>
             </div>
             {state.template === 'museChat' && (
-              <div className="grid grid-cols-3 gap-1.5" data-testid={`thread-typing-${index}`}>
-                <GridField label="Typing">
-                  <NumberInput
-                    aria-label="Typing duration (seconds)"
-                    size="sm"
-                    value={Number((state.typeSeconds ?? MUSE_CHAT_MOTION.typeSeconds).toFixed(2))}
-                    min={0}
-                    max={5}
-                    step={0.05}
-                    precision={2}
-                    suffix="s"
-                    onChange={(v) =>
-                      update(
-                        (d) => {
-                          const s = phoneBeat(d, beat.id)?.screen[index];
-                          if (s?.kind === 'thread') s.typeSeconds = Math.round(v * 100) / 100;
-                        },
-                        { key: `thread:${beat.id}:${index}:typeSeconds` },
-                      )
+              <>
+                <div className="grid grid-cols-3 gap-1.5" data-testid={`thread-typing-${index}`}>
+                  <GridField label="Typing">
+                    <NumberInput
+                      aria-label="Typing duration (seconds)"
+                      size="sm"
+                      value={Number((state.typeSeconds ?? MUSE_CHAT_MOTION.typeSeconds).toFixed(2))}
+                      min={0}
+                      max={5}
+                      step={0.05}
+                      precision={2}
+                      suffix="s"
+                      onChange={(v) =>
+                        update(
+                          (d) => {
+                            const s = phoneBeat(d, beat.id)?.screen[index];
+                            if (s?.kind === 'thread') s.typeSeconds = Math.round(v * 100) / 100;
+                          },
+                          { key: `thread:${beat.id}:${index}:typeSeconds` },
+                        )
+                      }
+                    />
+                  </GridField>
+                  <GridField
+                    label="Variation"
+                    action={
+                      <IconButton
+                        label="Shuffle typing rhythm"
+                        size="icon-xs"
+                        className="size-4 [&_svg]:size-3"
+                        onClick={() =>
+                          update((d) => {
+                            const s = phoneBeat(d, beat.id)?.screen[index];
+                            if (s?.kind === 'thread') s.typeSeed = (s.typeSeed ?? 0) + 1;
+                          })
+                        }
+                      >
+                        <ShuffleIcon />
+                      </IconButton>
                     }
-                  />
-                </GridField>
-                <GridField
-                  label="Variation"
-                  action={
-                    <IconButton
-                      label="Shuffle typing rhythm"
-                      size="icon-xs"
-                      className="size-4 [&_svg]:size-3"
-                      onClick={() =>
+                  >
+                    <NumberInput
+                      aria-label="Typing speed variation (%)"
+                      size="sm"
+                      value={Math.round((state.typeVariation ?? 0.55) * 100)}
+                      min={0}
+                      max={100}
+                      step={5}
+                      suffix="%"
+                      onChange={(v) =>
+                        update(
+                          (d) => {
+                            const s = phoneBeat(d, beat.id)?.screen[index];
+                            if (s?.kind === 'thread') s.typeVariation = Math.max(0, Math.min(1, Math.round(v) / 100));
+                          },
+                          { key: `thread:${beat.id}:${index}:typeVariation` },
+                        )
+                      }
+                    />
+                  </GridField>
+                  <GridField label="Send pause">
+                    <NumberInput
+                      aria-label="Send pause (seconds)"
+                      size="sm"
+                      value={Number((state.sendPauseSeconds ?? MUSE_CHAT_MOTION.sendPauseSeconds).toFixed(2))}
+                      min={0}
+                      max={2}
+                      step={0.05}
+                      precision={2}
+                      suffix="s"
+                      onChange={(v) =>
+                        update(
+                          (d) => {
+                            const s = phoneBeat(d, beat.id)?.screen[index];
+                            if (s?.kind === 'thread') s.sendPauseSeconds = Math.round(v * 100) / 100;
+                          },
+                          { key: `thread:${beat.id}:${index}:sendPauseSeconds` },
+                        )
+                      }
+                    />
+                  </GridField>
+                </div>
+                <div className="flex flex-col gap-1 pt-0.5">
+                  <FieldRow label="Show chat avatars">
+                    <Switch
+                      aria-label="Show chat avatars"
+                      checked={state.showChatAvatars !== false}
+                      onCheckedChange={(on) =>
                         update((d) => {
                           const s = phoneBeat(d, beat.id)?.screen[index];
-                          if (s?.kind === 'thread') s.typeSeed = (s.typeSeed ?? 0) + 1;
+                          if (s?.kind === 'thread') {
+                            if (on) delete s.showChatAvatars;
+                            else s.showChatAvatars = false;
+                          }
                         })
                       }
-                    >
-                      <ShuffleIcon />
-                    </IconButton>
-                  }
-                >
-                  <NumberInput
-                    aria-label="Typing speed variation (%)"
-                    size="sm"
-                    value={Math.round((state.typeVariation ?? 0.55) * 100)}
-                    min={0}
-                    max={100}
-                    step={5}
-                    suffix="%"
-                    onChange={(v) =>
-                      update(
-                        (d) => {
+                    />
+                  </FieldRow>
+                  <FieldRow label="Show eyebrow">
+                    <Switch
+                      aria-label="Show eyebrow"
+                      checked={state.showEyebrow !== false}
+                      onCheckedChange={(on) =>
+                        update((d) => {
                           const s = phoneBeat(d, beat.id)?.screen[index];
-                          if (s?.kind === 'thread') s.typeVariation = Math.max(0, Math.min(1, Math.round(v) / 100));
-                        },
-                        { key: `thread:${beat.id}:${index}:typeVariation` },
-                      )
-                    }
-                  />
-                </GridField>
-                <GridField label="Send pause">
-                  <NumberInput
-                    aria-label="Send pause (seconds)"
-                    size="sm"
-                    value={Number((state.sendPauseSeconds ?? MUSE_CHAT_MOTION.sendPauseSeconds).toFixed(2))}
-                    min={0}
-                    max={2}
-                    step={0.05}
-                    precision={2}
-                    suffix="s"
-                    onChange={(v) =>
-                      update(
-                        (d) => {
+                          if (s?.kind === 'thread') {
+                            if (on) delete s.showEyebrow;
+                            else s.showEyebrow = false;
+                          }
+                        })
+                      }
+                    />
+                  </FieldRow>
+                  <FieldRow label="Human face in eyebrow">
+                    <Switch
+                      aria-label="Human face in eyebrow"
+                      checked={state.showEyebrowAvatar !== false}
+                      disabled={state.showEyebrow === false}
+                      onCheckedChange={(on) =>
+                        update((d) => {
                           const s = phoneBeat(d, beat.id)?.screen[index];
-                          if (s?.kind === 'thread') s.sendPauseSeconds = Math.round(v * 100) / 100;
-                        },
-                        { key: `thread:${beat.id}:${index}:sendPauseSeconds` },
-                      )
-                    }
-                  />
-                </GridField>
-              </div>
+                          if (s?.kind === 'thread') {
+                            if (on) delete s.showEyebrowAvatar;
+                            else s.showEyebrowAvatar = false;
+                          }
+                        })
+                      }
+                    />
+                  </FieldRow>
+                </div>
+              </>
             )}
           </div>
         ) : state.kind === 'space' ? (
-          <div className="flex items-center gap-2 p-1">
-            <div className="grid size-11 shrink-0 place-items-center rounded bg-background text-muted-foreground">
-              <LayoutGridIcon className="size-4" />
+          <div className="flex flex-col gap-1.5 p-1">
+            <div className="flex items-center gap-2">
+              <div className="grid size-11 shrink-0 place-items-center rounded bg-background text-muted-foreground">
+                <LayoutGridIcon className="size-4" />
+              </div>
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="text-[11px] text-muted-foreground">Shared space</span>
+                <SelectField
+                  aria-label="Space"
+                  size="sm"
+                  value={state.space ?? DEFAULT_SPACE}
+                  options={SPACE_OPTIONS}
+                  onChange={(space) =>
+                    update((d) => {
+                      const s = phoneBeat(d, beat.id)?.screen[index];
+                      if (s?.kind === 'space') s.space = space;
+                    })
+                  }
+                />
+              </div>
+              <label className="flex shrink-0 items-center gap-1.5 self-end pb-1 text-[11px] text-muted-foreground">
+                <span>Animate</span>
+                <Switch
+                  aria-label="Animate shared space build"
+                  checked={state.animate !== false}
+                  onCheckedChange={(animate) =>
+                    update((d) => {
+                      const s = phoneBeat(d, beat.id)?.screen[index];
+                      if (s?.kind === 'space') s.animate = animate;
+                    })
+                  }
+                />
+              </label>
             </div>
-            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="text-[11px] text-muted-foreground">Shared space</span>
-              <SelectField
-                aria-label="Space"
-                size="sm"
-                value={state.space ?? DEFAULT_SPACE}
-                options={SPACE_OPTIONS}
-                onChange={(space) =>
-                  update((d) => {
-                    const s = phoneBeat(d, beat.id)?.screen[index];
-                    if (s?.kind === 'space') s.space = space;
-                  })
-                }
-              />
-            </div>
-            <label className="flex shrink-0 items-center gap-1.5 self-end pb-1 text-[11px] text-muted-foreground">
-              <span>Animate</span>
-              <Switch
-                aria-label="Animate shared space build"
-                checked={state.animate !== false}
-                onCheckedChange={(animate) =>
-                  update((d) => {
-                    const s = phoneBeat(d, beat.id)?.screen[index];
-                    if (s?.kind === 'space') s.animate = animate;
-                  })
-                }
-              />
-            </label>
+            {state.space === 'girls-mountain-weekend' && (
+              <FieldRow label="Human photos">
+                <Switch
+                  aria-label="Show human photos in shared space"
+                  checked={state.showHumanPhotos !== false}
+                  onCheckedChange={(on) =>
+                    update((d) => {
+                      const s = phoneBeat(d, beat.id)?.screen[index];
+                      if (s?.kind === 'space') {
+                        if (on) delete s.showHumanPhotos;
+                        else s.showHumanPhotos = false;
+                      }
+                    })
+                  }
+                />
+              </FieldRow>
+            )}
           </div>
         ) : (
           <MediaSlot

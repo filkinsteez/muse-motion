@@ -127,8 +127,9 @@ export function setPlate(project: Project, beatId: string, asset: Asset): boolea
 
 /**
  * Sets a card beat's closing video or background image plate. Auto-clears any static circular `mark`,
- * shifts the 9:16 headline cleanly above the characters, and (for video) starts 1 s in (24 f @ 24 fps)
- * when the clip is long enough to cover the card duration after the handle, else at 0.
+ * shifts the 9:16 headline cleanly above the characters in full-frame mode (preserving inline/bubble centering),
+ * and (for video) starts 1 s in (24 f @ 24 fps) when the clip is long enough to cover the card duration after the
+ * handle, else at 0.
  */
 export function setCardPlate(project: Project, beatId: string, asset: Asset): boolean {
   const b = project.beats.find((x): x is CardBeat => x.id === beatId && x.type === 'card');
@@ -136,7 +137,14 @@ export function setCardPlate(project: Project, beatId: string, asset: Asset): bo
   const hadPlate = !!b.plate;
   b.plate = asset.id;
   delete b.mark;
-  if (!hadPlate || !b.positions?.['9x16'] || b.positions['9x16'].y > 760) {
+  const hasInlineToken =
+    b.text.includes('{{plate}}') ||
+    Object.values(b.headlinesByFormat ?? {}).some((h) => Boolean(h?.includes('{{plate}}')));
+  if (!hadPlate && !b.plateStyle && hasInlineToken) {
+    b.plateStyle = 'inline';
+  }
+  const effectiveStyle = b.plateStyle ?? 'full';
+  if (effectiveStyle === 'full' && (!hadPlate || !b.positions?.['9x16'] || b.positions['9x16'].y > 760)) {
     b.positions = { ...(b.positions ?? {}), '9x16': { ...DEFAULT_CARD_PLATE_TEXT_POS['9x16'] } };
   }
   if (asset.kind !== 'video') {

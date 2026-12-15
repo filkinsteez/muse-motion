@@ -1,6 +1,6 @@
 import type { CSSProperties, JSX, ReactNode } from 'react';
 import { EASINGS } from '../../../engine/easing';
-import type { Frame, Locale, Project } from '../../../engine/schema';
+import type { Frame, Locale, Participant, Project } from '../../../engine/schema';
 import { getAsset } from '../../../engine/timeline';
 import { FONT_STACK, langAttr, localeTextStyle } from '../../../styles/text';
 import { AVATAR_CROPS, type AvatarCrop } from '../../thread/museChat/tokens';
@@ -8,7 +8,7 @@ import { ReadyImage } from '../../thread/ReadyImage';
 import { lerp } from '../familyHub/timeline';
 import { enterStyle, phase, springPop } from '../motion';
 import { COLORS as SPACE_COLORS, TYPE_PLACEHOLDER } from '../tokens';
-import { museNetworkCopy, type MuseNetworkCopy } from './copy';
+import { museNetworkCopy, type MuseNetworkAvatarMode, type MuseNetworkCopy } from './copy';
 import {
   MUSE_NETWORK_STATE_PROGRESS,
   museNetworkProgress,
@@ -21,10 +21,15 @@ import {
   MN_BODY,
   MN_COLORS,
   MN_CONNECTIONS,
+  MN_MONOGRAM,
+  MN_MONOGRAM_FALLBACK_TONES,
+  MN_NAMED_MONOGRAM_TONES,
   MN_NAV,
   MN_SCREEN,
+  MN_SPACE_ICON_TONES,
   MN_TAB_BAR,
   MN_TYPE,
+  type MonogramTone,
 } from './tokens';
 
 type AssetUrl = (path: string) => string;
@@ -48,24 +53,319 @@ interface ResolvedAvatar {
   fromProject: boolean;
 }
 
-function resolveHeaderAvatar(project: Project, assetUrl: AssetUrl): ResolvedAvatar {
-  const own = project.participants.find((p) => p.isOwnMuse);
-  const asset = getAsset(project, own?.avatar);
-  if (asset?.path) {
-    return {
-      src: assetUrl(asset.path),
-      crop: AVATAR_CROPS[asset.path],
-      fromProject: true,
-    };
-  }
+interface ResolvedMonogram {
+  initial: string;
+  tone: MonogramTone;
+}
+
+type ConnectionUserAvatar =
+  | { kind: 'image'; src: string }
+  | { kind: 'monogram'; monogram: ResolvedMonogram };
+
+type ActivityAvatar =
+  | { kind: 'image'; src: string; crop?: AvatarCrop; border?: boolean; source?: 'project' | 'figma' }
+  | { kind: 'monogram'; monogram: ResolvedMonogram };
+
+type SpaceIconKind = keyof typeof MN_SPACE_ICON_TONES;
+
+type AttachmentThumb =
+  | { kind: 'rawImage'; src: string; dataThumb?: string }
+  | { kind: 'roundedPhoto'; src: string; dataThumb?: string }
+  | { kind: 'softIcon'; icon: SpaceIconKind };
+
+function assertNever(value: never): never {
+  throw new Error(`Unhandled MuseNetworkSpace variant: ${String(value)}`);
+}
+
+function figmaAvatar(src: string): ResolvedAvatar {
+  return { src, crop: undefined, fromProject: false };
+}
+
+function resolveParticipantAvatar(
+  project: Project,
+  participant: Participant | undefined,
+  assetUrl: AssetUrl,
+): ResolvedAvatar | undefined {
+  const asset = getAsset(project, participant?.avatar);
+  if (!asset?.path) return undefined;
   return {
-    src: assetUrl(MN_ASSETS.museJolly),
-    crop: undefined,
-    fromProject: false,
+    src: assetUrl(asset.path),
+    crop: AVATAR_CROPS[asset.path],
+    fromProject: true,
   };
 }
 
+function resolveHeaderAvatar(project: Project, assetUrl: AssetUrl): ResolvedAvatar {
+  const own = project.participants.find((p) => p.isOwnMuse);
+  return resolveParticipantAvatar(project, own, assetUrl) ?? figmaAvatar(assetUrl(MN_ASSETS.museJolly));
+}
+
+function resolveMuseAvatars(
+  project: Project,
+  assetUrl: AssetUrl,
+  avatarMode: MuseNetworkAvatarMode,
+): {
+  pair1: ResolvedAvatar;
+  pair2: ResolvedAvatar;
+  pair3: ResolvedAvatar;
+  activityJolly: ResolvedAvatar;
+} {
+  switch (avatarMode) {
+    case 'photo':
+      return {
+        pair1: figmaAvatar(assetUrl(MN_ASSETS.museNicole)),
+        pair2: figmaAvatar(assetUrl(MN_ASSETS.museKatie)),
+        pair3: figmaAvatar(assetUrl(MN_ASSETS.museJolly)),
+        activityJolly: figmaAvatar(assetUrl(MN_ASSETS.jollyActivity)),
+      };
+    case 'monogram': {
+      const otherAgents: ResolvedAvatar[] = [];
+      const ownAgents: ResolvedAvatar[] = [];
+      for (const participant of project.participants) {
+        if (participant.kind !== 'agent') continue;
+        const resolved = resolveParticipantAvatar(project, participant, assetUrl);
+        if (!resolved) continue;
+        if (participant.isOwnMuse) ownAgents.push(resolved);
+        else otherAgents.push(resolved);
+      }
+      const connectionAgents = [...otherAgents, ...ownAgents];
+      return {
+        pair1: connectionAgents[0] ?? figmaAvatar(assetUrl(MN_ASSETS.museNicole)),
+        pair2: connectionAgents[1] ?? figmaAvatar(assetUrl(MN_ASSETS.museKatie)),
+        pair3: connectionAgents[2] ?? figmaAvatar(assetUrl(MN_ASSETS.museJolly)),
+        activityJolly: ownAgents[0] ?? otherAgents[0] ?? figmaAvatar(assetUrl(MN_ASSETS.jollyActivity)),
+      };
+    }
+    default:
+      return assertNever(avatarMode);
+  }
+}
+
+function avatarImageStyle(crop?: AvatarCrop): CSSProperties {
+  return {
+    position: 'absolute',
+    inset: 0,
+    width: '100%',
+    height: '100%',
+    objectFit: 'cover',
+    display: 'block',
+    ...(crop
+      ? {
+          transformOrigin: `${crop.x * 100}% ${crop.y * 100}%`,
+          transform: `translate(${(0.5 - crop.x) * 100}%, ${(0.5 - crop.y) * 100}%) scale(${crop.zoom})`,
+        }
+      : null),
+  };
+}
+
+function firstInitialChar(value: string): string | undefined {
+  const match = value.match(/[\p{L}\p{N}]/u)?.[0];
+  if (match) return match.toLocaleUpperCase();
+  const firstCodePoint = Array.from(value)[0];
+  return firstCodePoint ? firstCodePoint.toLocaleUpperCase() : undefined;
+}
+
+function extractInitial(name: string, project: Project): string {
+  const trimmed = name.trim();
+  if (!trimmed) return '?';
+  if (trimmed.toLowerCase() === 'you') {
+    const userDisplayName = project.participants.find((p) => p.kind === 'user')?.displayName.trim();
+    if (userDisplayName && userDisplayName.toLowerCase() !== 'you') {
+      const userInitial = firstInitialChar(userDisplayName);
+      if (userInitial) return userInitial;
+    }
+  }
+  return firstInitialChar(trimmed) ?? '?';
+}
+
+function normalizeNameToken(name: string): string {
+  const firstWord = name.trim().split(/\s+/)[0] ?? '';
+  return firstWord
+    .replace(/[’']s$/i, '')
+    .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')
+    .toLowerCase();
+}
+
+function hashString(value: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < value.length; i += 1) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+function resolveMonogram(name: string, project: Project): ResolvedMonogram {
+  const token = normalizeNameToken(name);
+  const named = MN_NAMED_MONOGRAM_TONES[token];
+  const tone =
+    named ??
+    MN_MONOGRAM_FALLBACK_TONES[hashString(name.trim().toLowerCase()) % MN_MONOGRAM_FALLBACK_TONES.length];
+  return {
+    initial: extractInitial(name, project),
+    tone,
+  };
+}
+
+function parseSoftIconKind(raw: string): SpaceIconKind | undefined {
+  switch (raw) {
+    case 'icon':
+    case 'calendar':
+    case 'home':
+    case 'mountain':
+      return raw;
+    default:
+      return undefined;
+  }
+}
+
+function resolveSpaceAttachmentThumb(
+  project: Project,
+  spaceImageAsset: string,
+  assetUrl: AssetUrl,
+): AttachmentThumb {
+  const trimmed = spaceImageAsset.trim();
+  if (!trimmed) {
+    return { kind: 'rawImage', src: assetUrl(MN_ASSETS.spaceGarden), dataThumb: 'figma' };
+  }
+  const softIcon = parseSoftIconKind(trimmed.toLowerCase());
+  if (softIcon) {
+    return { kind: 'softIcon', icon: softIcon };
+  }
+  const asset = getAsset(project, trimmed);
+  if (asset?.path) {
+    return { kind: 'roundedPhoto', src: assetUrl(asset.path), dataThumb: 'asset' };
+  }
+  if (trimmed.startsWith('assets/')) {
+    return { kind: 'roundedPhoto', src: assetUrl(trimmed), dataThumb: 'asset' };
+  }
+  return { kind: 'softIcon', icon: 'icon' };
+}
+
 const easeOut = EASINGS.easeOutCubic;
+
+function MonogramAvatar(props: {
+  name: string;
+  monogram: ResolvedMonogram;
+  size: number;
+  textStyle: CSSProperties;
+}): JSX.Element {
+  const { name, monogram, size, textStyle } = props;
+  return (
+    <div
+      role="img"
+      aria-label={name}
+      data-mn-monogram={monogram.initial}
+      style={{
+        position: 'relative',
+        width: size,
+        height: size,
+        boxSizing: 'border-box',
+        borderRadius: 9999,
+        background: monogram.tone.bg,
+        border: `${MN_MONOGRAM.ringWidth}px solid ${MN_MONOGRAM.ringColor}`,
+        boxShadow: MN_MONOGRAM.outerShadow,
+        overflow: 'hidden',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        flexShrink: 0,
+        userSelect: 'none',
+      }}
+    >
+      <span
+        style={{
+          ...MN_TYPE.monogram,
+          color: monogram.tone.text,
+          lineHeight: 1,
+          textAlign: 'center',
+          ...textStyle,
+        }}
+      >
+        {monogram.initial}
+      </span>
+    </div>
+  );
+}
+
+function SpaceIconCard(props: { icon: SpaceIconKind }): JSX.Element {
+  const { icon } = props;
+  const tone = MN_SPACE_ICON_TONES[icon];
+  let glyph: JSX.Element;
+  switch (icon) {
+    case 'calendar':
+      glyph = (
+        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <rect x="3" y="4.5" width="14" height="12.5" rx="2.5" stroke={tone.stroke} strokeWidth="1.7" />
+          <path d="M6.5 2.75V5.5M13.5 2.75V5.5M3.5 8.5H16.5" stroke={tone.stroke} strokeWidth="1.7" strokeLinecap="round" />
+          <circle cx="7.5" cy="12.5" r="1" fill={tone.stroke} />
+          <circle cx="10" cy="12.5" r="1" fill={tone.stroke} />
+          <circle cx="12.5" cy="12.5" r="1" fill={tone.stroke} />
+        </svg>
+      );
+      break;
+    case 'home':
+      glyph = (
+        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <path
+            d="M3.5 9.2L10 3.7L16.5 9.2V15.5C16.5 16.05 16.05 16.5 15.5 16.5H4.5C3.95 16.5 3.5 16.05 3.5 15.5V9.2Z"
+            stroke={tone.stroke}
+            strokeWidth="1.7"
+            strokeLinejoin="round"
+          />
+          <path d="M8 16.5V11.8H12V16.5" stroke={tone.stroke} strokeWidth="1.7" strokeLinejoin="round" />
+        </svg>
+      );
+      break;
+    case 'mountain':
+      glyph = (
+        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <path
+            d="M2.5 15.5L8.2 6.8L12.1 12.4L14.3 9.4L17.5 15.5H2.5Z"
+            stroke={tone.stroke}
+            strokeWidth="1.7"
+            strokeLinejoin="round"
+          />
+          <circle cx="14.5" cy="5.5" r="1.4" fill={tone.stroke} />
+        </svg>
+      );
+      break;
+    case 'icon':
+      glyph = (
+        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <rect x="3.5" y="3.5" width="5.5" height="5.5" rx="1.6" stroke={tone.stroke} strokeWidth="1.7" />
+          <rect x="11" y="3.5" width="5.5" height="5.5" rx="1.6" stroke={tone.stroke} strokeWidth="1.7" />
+          <rect x="3.5" y="11" width="5.5" height="5.5" rx="1.6" stroke={tone.stroke} strokeWidth="1.7" />
+          <rect x="11" y="11" width="5.5" height="5.5" rx="1.6" stroke={tone.stroke} strokeWidth="1.7" />
+        </svg>
+      );
+      break;
+    default:
+      return assertNever(icon);
+  }
+
+  return (
+    <div
+      data-mn-space-thumb="icon"
+      data-mn-space-icon={icon}
+      style={{
+        position: 'relative',
+        width: MN_ACTIVITY.attachmentThumbSize,
+        height: MN_ACTIVITY.attachmentThumbSize,
+        boxSizing: 'border-box',
+        borderRadius: MN_ACTIVITY.attachmentIconRadius,
+        background: tone.bg,
+        border: `1px solid ${MN_COLORS.mediaStroke}`,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        flexShrink: 0,
+      }}
+    >
+      {glyph}
+    </div>
+  );
+}
 
 function NavCircleButton(props: { id: string; iconSrc: string; label: string }): JSX.Element {
   return (
@@ -150,20 +450,7 @@ function TopNavBar(props: {
         >
           <ReadyImage
             src={avatar.src}
-            style={{
-              position: 'absolute',
-              inset: 0,
-              width: '100%',
-              height: '100%',
-              objectFit: 'cover',
-              display: 'block',
-              ...(avatar.crop
-                ? {
-                    transformOrigin: `${avatar.crop.x * 100}% ${avatar.crop.y * 100}%`,
-                    transform: `translate(${(0.5 - avatar.crop.x) * 100}%, ${(0.5 - avatar.crop.y) * 100}%) scale(${avatar.crop.zoom})`,
-                  }
-                : null),
-            }}
+            style={avatarImageStyle(avatar.crop)}
           />
         </div>
         <div
@@ -205,18 +492,60 @@ function TopNavBar(props: {
 function ConnectionPair(props: {
   id: string;
   name: string;
-  userSrc: string;
-  museSrc: string;
+  userAvatar: ConnectionUserAvatar;
+  museAvatar: ResolvedAvatar;
   t: number;
   textStyle: CSSProperties;
 }): JSX.Element {
-  const { id, name, userSrc, museSrc, t, textStyle } = props;
+  const { id, name, userAvatar, museAvatar, t, textStyle } = props;
   const museAlpha = phase(t, 0, 0.5, easeOut);
   const musePop = springPop(phase(t, 0, 1, (x) => x));
   const userAngle = lerp(0, MN_CONNECTIONS.userTiltDeg, phase(t, 0, 0.85, easeOut));
   const museAngle = lerp(-4, MN_CONNECTIONS.museTiltDeg, phase(t, 0.05, 1, easeOut));
   const museScale = t >= 1 ? 1 : lerp(0.62, 1, musePop);
   const museShiftY = t >= 1 ? 0 : lerp(5, 0, phase(t, 0, 0.85, easeOut));
+
+  let userBubble: JSX.Element;
+  switch (userAvatar.kind) {
+    case 'image':
+      userBubble = (
+        <div
+          style={{
+            position: 'relative',
+            width: MN_CONNECTIONS.bubbleSize,
+            height: MN_CONNECTIONS.bubbleSize,
+            borderRadius: 40,
+            overflow: 'hidden',
+            background: MN_COLORS.surfaceSecondary,
+          }}
+        >
+          <ReadyImage
+            src={userAvatar.src}
+            style={{
+              position: 'absolute',
+              inset: 0,
+              width: '100%',
+              height: '100%',
+              objectFit: 'cover',
+              display: 'block',
+            }}
+          />
+        </div>
+      );
+      break;
+    case 'monogram':
+      userBubble = (
+        <MonogramAvatar
+          name={name}
+          monogram={userAvatar.monogram}
+          size={MN_CONNECTIONS.bubbleSize}
+          textStyle={textStyle}
+        />
+      );
+      break;
+    default:
+      return assertNever(userAvatar);
+  }
 
   return (
     <div
@@ -241,35 +570,13 @@ function ConnectionPair(props: {
             justifyContent: 'center',
           }}
         >
-          <div style={{ flex: 'none', transform: `rotate(${userAngle}deg)` }}>
-            <div
-              style={{
-                position: 'relative',
-                width: MN_CONNECTIONS.bubbleSize,
-                height: MN_CONNECTIONS.bubbleSize,
-                borderRadius: 40,
-                overflow: 'hidden',
-                background: MN_COLORS.surfaceSecondary,
-              }}
-            >
-              <ReadyImage
-                src={userSrc}
-                style={{
-                  position: 'absolute',
-                  inset: 0,
-                  width: '100%',
-                  height: '100%',
-                  objectFit: 'cover',
-                  display: 'block',
-                }}
-              />
-            </div>
-          </div>
+          <div style={{ flex: 'none', transform: `rotate(${userAngle}deg)` }}>{userBubble}</div>
         </div>
 
         {t > 0 ? (
           <div
             data-mn={`${id}-muse`}
+            data-mn-avatar-source={museAvatar.fromProject ? 'project' : 'figma'}
             style={{
               position: 'absolute',
               left: MN_CONNECTIONS.museLeft,
@@ -304,17 +611,7 @@ function ConnectionPair(props: {
                   overflow: 'hidden',
                 }}
               >
-                <ReadyImage
-                  src={museSrc}
-                  style={{
-                    position: 'absolute',
-                    inset: 0,
-                    width: '100%',
-                    height: '100%',
-                    objectFit: 'cover',
-                    display: 'block',
-                  }}
-                />
+                <ReadyImage src={museAvatar.src} style={avatarImageStyle(museAvatar.crop)} />
               </div>
             </div>
           </div>
@@ -371,8 +668,7 @@ function EllipsisButton(props: { src: string; label: string }): JSX.Element {
 
 function ActivityRow(props: {
   id: string;
-  avatarSrc: string;
-  avatarBorder?: boolean;
+  avatar: ActivityAvatar;
   name: string;
   nameEmphasized?: boolean;
   time: string;
@@ -384,7 +680,43 @@ function ActivityRow(props: {
   style?: CSSProperties;
   children?: ReactNode;
 }): JSX.Element {
-  const { textStyle } = props;
+  const { textStyle, avatar } = props;
+  let avatarNode: JSX.Element;
+  switch (avatar.kind) {
+    case 'image':
+      avatarNode = (
+        <div
+          data-mn-avatar-source={avatar.source}
+          style={{
+            position: 'relative',
+            width: MN_ACTIVITY.avatarSize,
+            height: MN_ACTIVITY.avatarSize,
+            boxSizing: 'border-box',
+            borderRadius: 44,
+            border: avatar.border ? `1px solid ${MN_COLORS.mediaStroke}` : undefined,
+            background: MN_COLORS.surfaceSecondary,
+            overflow: 'hidden',
+            flexShrink: 0,
+          }}
+        >
+          <ReadyImage src={avatar.src} style={avatarImageStyle(avatar.crop)} />
+        </div>
+      );
+      break;
+    case 'monogram':
+      avatarNode = (
+        <MonogramAvatar
+          name={props.name}
+          monogram={avatar.monogram}
+          size={MN_ACTIVITY.avatarSize}
+          textStyle={textStyle}
+        />
+      );
+      break;
+    default:
+      return assertNever(avatar);
+  }
+
   return (
     <div
       data-mn={props.id}
@@ -401,31 +733,7 @@ function ActivityRow(props: {
         ...props.style,
       }}
     >
-      <div
-        style={{
-          position: 'relative',
-          width: MN_ACTIVITY.avatarSize,
-          height: MN_ACTIVITY.avatarSize,
-          boxSizing: 'border-box',
-          borderRadius: 44,
-          border: props.avatarBorder ? `1px solid ${MN_COLORS.mediaStroke}` : undefined,
-          background: MN_COLORS.surfaceSecondary,
-          overflow: 'hidden',
-          flexShrink: 0,
-        }}
-      >
-        <ReadyImage
-          src={props.avatarSrc}
-          style={{
-            position: 'absolute',
-            inset: 0,
-            width: '100%',
-            height: '100%',
-            objectFit: 'cover',
-            display: 'block',
-          }}
-        />
-      </div>
+      {avatarNode}
 
       <div
         style={{
@@ -486,11 +794,76 @@ function ActivityRow(props: {
 }
 
 function AttachmentCard(props: {
-  thumbSrc: string;
+  thumb: AttachmentThumb;
   title: string;
   kind: string;
   textStyle: CSSProperties;
 }): JSX.Element {
+  const { thumb } = props;
+  let thumbNode: JSX.Element;
+  switch (thumb.kind) {
+    case 'rawImage':
+      thumbNode = (
+        <div
+          data-mn-space-thumb={thumb.dataThumb}
+          style={{
+            position: 'relative',
+            width: MN_ACTIVITY.attachmentThumbSize,
+            height: MN_ACTIVITY.attachmentThumbSize,
+            flexShrink: 0,
+          }}
+        >
+          <ReadyImage
+            src={thumb.src}
+            style={{
+              position: 'absolute',
+              inset: 0,
+              width: '100%',
+              height: '100%',
+              objectFit: 'cover',
+              display: 'block',
+            }}
+          />
+        </div>
+      );
+      break;
+    case 'roundedPhoto':
+      thumbNode = (
+        <div
+          data-mn-space-thumb={thumb.dataThumb}
+          style={{
+            position: 'relative',
+            width: MN_ACTIVITY.attachmentThumbSize,
+            height: MN_ACTIVITY.attachmentThumbSize,
+            boxSizing: 'border-box',
+            borderRadius: MN_ACTIVITY.attachmentThumbRadius,
+            border: `1px solid ${MN_COLORS.mediaStroke}`,
+            background: MN_COLORS.surfaceSecondary,
+            overflow: 'hidden',
+            flexShrink: 0,
+          }}
+        >
+          <ReadyImage
+            src={thumb.src}
+            style={{
+              position: 'absolute',
+              inset: 0,
+              width: '100%',
+              height: '100%',
+              objectFit: 'cover',
+              display: 'block',
+            }}
+          />
+        </div>
+      );
+      break;
+    case 'softIcon':
+      thumbNode = <SpaceIconCard icon={thumb.icon} />;
+      break;
+    default:
+      return assertNever(thumb);
+  }
+
   return (
     <div
       style={{
@@ -505,26 +878,7 @@ function AttachmentCard(props: {
         overflow: 'hidden',
       }}
     >
-      <div
-        style={{
-          position: 'relative',
-          width: MN_ACTIVITY.attachmentThumbSize,
-          height: MN_ACTIVITY.attachmentThumbSize,
-          flexShrink: 0,
-        }}
-      >
-        <ReadyImage
-          src={props.thumbSrc}
-          style={{
-            position: 'absolute',
-            inset: 0,
-            width: '100%',
-            height: '100%',
-            objectFit: 'cover',
-            display: 'block',
-          }}
-        />
-      </div>
+      {thumbNode}
       <div style={{ flex: '1 0 0', minWidth: 1, display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}>
         <p
           style={{
@@ -614,6 +968,40 @@ function FloatingTabBar(props: { assetUrl: AssetUrl }): JSX.Element {
   );
 }
 
+function humanConnectionAvatar(
+  avatarMode: MuseNetworkAvatarMode,
+  name: string,
+  photoPath: string,
+  project: Project,
+  assetUrl: AssetUrl,
+): ConnectionUserAvatar {
+  switch (avatarMode) {
+    case 'photo':
+      return { kind: 'image', src: assetUrl(photoPath) };
+    case 'monogram':
+      return { kind: 'monogram', monogram: resolveMonogram(name, project) };
+    default:
+      return assertNever(avatarMode);
+  }
+}
+
+function humanActivityAvatar(
+  avatarMode: MuseNetworkAvatarMode,
+  name: string,
+  photoPath: string,
+  project: Project,
+  assetUrl: AssetUrl,
+): ActivityAvatar {
+  switch (avatarMode) {
+    case 'photo':
+      return { kind: 'image', src: assetUrl(photoPath) };
+    case 'monogram':
+      return { kind: 'monogram', monogram: resolveMonogram(name, project) };
+    default:
+      return assertNever(avatarMode);
+  }
+}
+
 // Figma 41:840 ("Muse Network" home screen) at 393x852 logical px with crisp 2D entrance motion.
 export function MuseNetworkSpace(props: MuseNetworkSpaceProps): JSX.Element {
   const { locale, assetUrl, project } = props;
@@ -624,6 +1012,8 @@ export function MuseNetworkSpace(props: MuseNetworkSpaceProps): JSX.Element {
       : museNetworkProgress(props.frame, props.fps);
   const textStyle = localeTextStyle(locale);
   const headerAvatar = resolveHeaderAvatar(project, assetUrl);
+  const museAvatars = resolveMuseAvatars(project, assetUrl, copy.avatarMode);
+  const spaceThumb = resolveSpaceAttachmentThumb(project, copy.spaceImageAsset, assetUrl);
   const ellipsisSrc = assetUrl(MN_ASSETS.ellipsis);
   const requestEnter = phase(p.activity, 0, 1, easeOut);
 
@@ -631,6 +1021,7 @@ export function MuseNetworkSpace(props: MuseNetworkSpaceProps): JSX.Element {
     <div
       lang={langAttr(locale)}
       data-space-screen="muse-network"
+      data-mn-avatar-mode={copy.avatarMode}
       style={{
         position: 'relative',
         width: MN_SCREEN.width,
@@ -686,38 +1077,40 @@ export function MuseNetworkSpace(props: MuseNetworkSpaceProps): JSX.Element {
           >
             {copy.title}
           </p>
-          <div
-            data-mn="early-access"
-            style={{
-              height: 28,
-              boxSizing: 'border-box',
-              padding: '8px 10px',
-              borderRadius: 14,
-              border: `1px solid ${MN_COLORS.divider}`,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              overflow: 'hidden',
-              flexShrink: 0,
-            }}
-          >
-            <p
+          {copy.badge.trim() !== '' ? (
+            <div
+              data-mn="early-access"
               style={{
-                margin: 0,
-                ...MN_TYPE.earlyAccess,
-                color: MN_COLORS.textTertiary,
-                whiteSpace: 'nowrap',
+                height: 28,
+                boxSizing: 'border-box',
+                padding: '8px 10px',
+                borderRadius: 14,
+                border: `1px solid ${MN_COLORS.divider}`,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
                 overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                ...textStyle,
+                flexShrink: 0,
               }}
             >
-              {copy.badge}
-            </p>
-          </div>
+              <p
+                style={{
+                  margin: 0,
+                  ...MN_TYPE.earlyAccess,
+                  color: MN_COLORS.textTertiary,
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  ...textStyle,
+                }}
+              >
+                {copy.badge}
+              </p>
+            </div>
+          ) : null}
         </div>
 
-        {/* Connections row: + Connect + 3 tilted paired human+Muse connection bubbles */}
+        {/* Connections row: + Connect + up to 3 tilted paired human+Muse connection bubbles */}
         <div
           data-mn="connections"
           style={{
@@ -779,30 +1172,36 @@ export function MuseNetworkSpace(props: MuseNetworkSpaceProps): JSX.Element {
             </p>
           </div>
 
-          <ConnectionPair
-            id="pair-1"
-            name={copy.connection1}
-            userSrc={assetUrl(MN_ASSETS.userNicole)}
-            museSrc={assetUrl(MN_ASSETS.museNicole)}
-            t={p.pair1}
-            textStyle={textStyle}
-          />
-          <ConnectionPair
-            id="pair-2"
-            name={copy.connection2}
-            userSrc={assetUrl(MN_ASSETS.userKatie)}
-            museSrc={assetUrl(MN_ASSETS.museKatie)}
-            t={p.pair2}
-            textStyle={textStyle}
-          />
-          <ConnectionPair
-            id="pair-3"
-            name={copy.connection3}
-            userSrc={assetUrl(MN_ASSETS.userJosh)}
-            museSrc={assetUrl(MN_ASSETS.museJolly)}
-            t={p.pair3}
-            textStyle={textStyle}
-          />
+          {copy.connection1.trim() !== '' ? (
+            <ConnectionPair
+              id="pair-1"
+              name={copy.connection1}
+              userAvatar={humanConnectionAvatar(copy.avatarMode, copy.connection1, MN_ASSETS.userNicole, project, assetUrl)}
+              museAvatar={museAvatars.pair1}
+              t={p.pair1}
+              textStyle={textStyle}
+            />
+          ) : null}
+          {copy.connection2.trim() !== '' ? (
+            <ConnectionPair
+              id="pair-2"
+              name={copy.connection2}
+              userAvatar={humanConnectionAvatar(copy.avatarMode, copy.connection2, MN_ASSETS.userKatie, project, assetUrl)}
+              museAvatar={museAvatars.pair2}
+              t={p.pair2}
+              textStyle={textStyle}
+            />
+          ) : null}
+          {copy.connection3.trim() !== '' ? (
+            <ConnectionPair
+              id="pair-3"
+              name={copy.connection3}
+              userAvatar={humanConnectionAvatar(copy.avatarMode, copy.connection3, MN_ASSETS.userJosh, project, assetUrl)}
+              museAvatar={museAvatars.pair3}
+              t={p.pair3}
+              textStyle={textStyle}
+            />
+          ) : null}
         </div>
 
         {/* Activity section heading */}
@@ -834,145 +1233,160 @@ export function MuseNetworkSpace(props: MuseNetworkSpaceProps): JSX.Element {
           </p>
         </div>
 
-        {/* Row 1: Susan Davis connection request (gently settles in after paired Muses land) */}
-        <ActivityRow
-          id="activity-request"
-          avatarSrc={assetUrl(MN_ASSETS.userSusan)}
-          name={copy.requestName}
-          time={copy.requestTime}
-          body={copy.requestBody}
-          bodyPadBottom={8}
-          ellipsisSrc={ellipsisSrc}
-          ellipsisLabel={copy.more}
-          textStyle={textStyle}
-          style={requestEnter < 1 ? enterStyle(Math.max(0.25, requestEnter)) : undefined}
-        >
-          <div style={{ display: 'flex', gap: MN_ACTIVITY.buttonGap, width: '100%' }}>
-            <div
-              style={{
-                flex: '1 0 0',
-                minWidth: 1,
-                boxSizing: 'border-box',
-                padding: MN_ACTIVITY.buttonPadding,
-                borderRadius: MN_ACTIVITY.buttonRadius,
-                background: MN_COLORS.fillPrimaryInverted,
-                border: `1px solid ${MN_COLORS.divider}`,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                overflow: 'hidden',
-              }}
-            >
-              <p
+        {/* Row 1: Connection request (gently settles in after paired Muses land) */}
+        {copy.requestName.trim() !== '' ? (
+          <ActivityRow
+            id="activity-request"
+            avatar={humanActivityAvatar(copy.avatarMode, copy.requestName, MN_ASSETS.userSusan, project, assetUrl)}
+            name={copy.requestName}
+            time={copy.requestTime}
+            body={copy.requestBody}
+            bodyPadBottom={8}
+            ellipsisSrc={ellipsisSrc}
+            ellipsisLabel={copy.more}
+            textStyle={textStyle}
+            style={requestEnter < 1 ? enterStyle(Math.max(0.25, requestEnter)) : undefined}
+          >
+            <div style={{ display: 'flex', gap: MN_ACTIVITY.buttonGap, width: '100%' }}>
+              <div
                 style={{
-                  margin: 0,
-                  ...MN_TYPE.buttonLabel,
-                  color: MN_COLORS.textInverted,
-                  whiteSpace: 'nowrap',
+                  flex: '1 0 0',
+                  minWidth: 1,
+                  boxSizing: 'border-box',
+                  padding: MN_ACTIVITY.buttonPadding,
+                  borderRadius: MN_ACTIVITY.buttonRadius,
+                  background: MN_COLORS.fillPrimaryInverted,
+                  border: `1px solid ${MN_COLORS.divider}`,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
                   overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  ...textStyle,
                 }}
               >
-                {copy.accept}
-              </p>
-            </div>
-            <div
-              style={{
-                flex: '1 0 0',
-                minWidth: 1,
-                boxSizing: 'border-box',
-                padding: MN_ACTIVITY.buttonPadding,
-                borderRadius: MN_ACTIVITY.buttonRadius,
-                border: `1px solid ${MN_COLORS.divider}`,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                overflow: 'hidden',
-              }}
-            >
-              <p
+                <p
+                  style={{
+                    margin: 0,
+                    ...MN_TYPE.buttonLabel,
+                    color: MN_COLORS.textInverted,
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    ...textStyle,
+                  }}
+                >
+                  {copy.accept}
+                </p>
+              </div>
+              <div
                 style={{
-                  margin: 0,
-                  ...MN_TYPE.buttonLabel,
-                  color: MN_COLORS.textPrimary,
-                  whiteSpace: 'nowrap',
+                  flex: '1 0 0',
+                  minWidth: 1,
+                  boxSizing: 'border-box',
+                  padding: MN_ACTIVITY.buttonPadding,
+                  borderRadius: MN_ACTIVITY.buttonRadius,
+                  border: `1px solid ${MN_COLORS.divider}`,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
                   overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  ...textStyle,
                 }}
               >
-                {copy.ignore}
-              </p>
+                <p
+                  style={{
+                    margin: 0,
+                    ...MN_TYPE.buttonLabel,
+                    color: MN_COLORS.textPrimary,
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    ...textStyle,
+                  }}
+                >
+                  {copy.ignore}
+                </p>
+              </div>
             </div>
-          </div>
-        </ActivityRow>
+          </ActivityRow>
+        ) : null}
 
-        {/* Row 2: Sara Murray shared space */}
-        <ActivityRow
-          id="activity-space"
-          avatarSrc={assetUrl(MN_ASSETS.userSara)}
-          name={copy.spaceName}
-          time={copy.spaceTime}
-          body={copy.spaceBody}
-          bodyPadBottom={8}
-          ellipsisSrc={ellipsisSrc}
-          ellipsisLabel={copy.more}
-          textStyle={textStyle}
-        >
-          <AttachmentCard
-            thumbSrc={assetUrl(MN_ASSETS.spaceGarden)}
-            title={copy.spaceCardTitle}
-            kind={copy.spaceCardKind}
+        {/* Row 2: Shared space */}
+        {copy.spaceName.trim() !== '' ? (
+          <ActivityRow
+            id="activity-space"
+            avatar={humanActivityAvatar(copy.avatarMode, copy.spaceName, MN_ASSETS.userSara, project, assetUrl)}
+            name={copy.spaceName}
+            time={copy.spaceTime}
+            body={copy.spaceBody}
+            bodyPadBottom={8}
+            ellipsisSrc={ellipsisSrc}
+            ellipsisLabel={copy.more}
+            textStyle={textStyle}
+          >
+            <AttachmentCard
+              thumb={spaceThumb}
+              title={copy.spaceCardTitle}
+              kind={copy.spaceCardKind}
+              textStyle={textStyle}
+            />
+          </ActivityRow>
+        ) : null}
+
+        {/* Row 3: Shared file */}
+        {copy.fileName.trim() !== '' ? (
+          <ActivityRow
+            id="activity-file"
+            avatar={humanActivityAvatar(copy.avatarMode, copy.fileName, MN_ASSETS.userJosh, project, assetUrl)}
+            name={copy.fileName}
+            time={copy.fileTime}
+            body={copy.fileBody}
+            bodyPadBottom={8}
+            ellipsisSrc={ellipsisSrc}
+            ellipsisLabel={copy.more}
+            textStyle={textStyle}
+          >
+            <AttachmentCard
+              thumb={{ kind: 'rawImage', src: assetUrl(MN_ASSETS.iconPdf) }}
+              title={copy.fileCardTitle}
+              kind={copy.fileCardKind}
+              textStyle={textStyle}
+            />
+          </ActivityRow>
+        ) : null}
+
+        {/* Row 4: Connected on Muse */}
+        {copy.connectedName.trim() !== '' ? (
+          <ActivityRow
+            id="activity-connected"
+            avatar={humanActivityAvatar(copy.avatarMode, copy.connectedName, MN_ASSETS.userJosh, project, assetUrl)}
+            name={copy.connectedName}
+            time={copy.connectedTime}
+            body={copy.connectedBody}
+            ellipsisSrc={ellipsisSrc}
+            ellipsisLabel={copy.more}
             textStyle={textStyle}
           />
-        </ActivityRow>
+        ) : null}
 
-        {/* Row 3: Coach Josh shared PDF */}
-        <ActivityRow
-          id="activity-file"
-          avatarSrc={assetUrl(MN_ASSETS.userJosh)}
-          name={copy.fileName}
-          time={copy.fileTime}
-          body={copy.fileBody}
-          bodyPadBottom={8}
-          ellipsisSrc={ellipsisSrc}
-          ellipsisLabel={copy.more}
-          textStyle={textStyle}
-        >
-          <AttachmentCard
-            thumbSrc={assetUrl(MN_ASSETS.iconPdf)}
-            title={copy.fileCardTitle}
-            kind={copy.fileCardKind}
+        {/* Row 5: Muse update */}
+        {copy.jollyName.trim() !== '' ? (
+          <ActivityRow
+            id="activity-jolly"
+            avatar={{
+              kind: 'image',
+              src: museAvatars.activityJolly.src,
+              crop: museAvatars.activityJolly.crop,
+              border: true,
+              source: museAvatars.activityJolly.fromProject ? 'project' : 'figma',
+            }}
+            name={copy.jollyName}
+            nameEmphasized
+            time={copy.jollyTime}
+            body={copy.jollyBody}
+            ellipsisSrc={ellipsisSrc}
+            ellipsisLabel={copy.more}
             textStyle={textStyle}
           />
-        </ActivityRow>
-
-        {/* Row 4: Coach Josh connected */}
-        <ActivityRow
-          id="activity-connected"
-          avatarSrc={assetUrl(MN_ASSETS.userJosh)}
-          name={copy.connectedName}
-          time={copy.connectedTime}
-          body={copy.connectedBody}
-          ellipsisSrc={ellipsisSrc}
-          ellipsisLabel={copy.more}
-          textStyle={textStyle}
-        />
-
-        {/* Row 5: Jolly update */}
-        <ActivityRow
-          id="activity-jolly"
-          avatarSrc={assetUrl(MN_ASSETS.jollyActivity)}
-          avatarBorder
-          name={copy.jollyName}
-          nameEmphasized
-          time={copy.jollyTime}
-          body={copy.jollyBody}
-          ellipsisSrc={ellipsisSrc}
-          ellipsisLabel={copy.more}
-          textStyle={textStyle}
-        />
+        ) : null}
       </div>
 
       <FloatingTabBar assetUrl={assetUrl} />

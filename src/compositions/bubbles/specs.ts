@@ -1,7 +1,8 @@
 import type { FormatSpec } from '../../engine/formats';
 import type { Anchor, FormatId, Locale, Participant, Project } from '../../engine/schema';
-import { resolveParticipant, type ResolvedLine } from '../../engine/timeline';
+import { getAsset, resolveParticipant, type ResolvedLine } from '../../engine/timeline';
 import { formatSafeRect, speakerAnchor } from '../layout/bubbleLayout';
+import { AVATAR_CROPS, type AvatarCrop } from '../thread/museChat/tokens';
 
 /** Everything that determines one bubble block's size and look. */
 export interface BubbleSpec {
@@ -9,6 +10,8 @@ export interface BubbleSpec {
   text: string;
   /** Speaker label above the pill; omitted when labels are off or empty. */
   label?: string;
+  /** Optional circular human-owner portrait anchoring the top-left notched corner badge. */
+  ownerAvatar?: { path: string; crop?: AvatarCrop };
   maxWidth: number;
   align: Anchor['align'];
   fill: string;
@@ -42,15 +45,26 @@ export function sceneParticipants(project: Project, conversationId: string, loca
   return out;
 }
 
-export function bubbleSpecs(lines: ResolvedLine[], participants: Participant[], format: FormatSpec, speakerLabels: boolean): BubbleSpec[] {
+export function bubbleSpecs(
+  lines: ResolvedLine[],
+  participants: Participant[],
+  format: FormatSpec,
+  speakerLabels: boolean,
+  project?: Project,
+  speakerAvatars = true,
+): BubbleSpec[] {
   const safeWidth = formatSafeRect(format).width;
   return bubbleLines(lines).map((line) => {
     const anchor = speakerAnchor(line, participants, format);
     const label = speakerLabels && line.speaker.ownerLabel.trim() ? line.speaker.ownerLabel : undefined;
+    const showAvatar = line.showAvatar ?? speakerAvatars;
+    const ownerAsset = showAvatar && label && project && line.speaker.ownerAvatar ? getAsset(project, line.speaker.ownerAvatar) : undefined;
+    const ownerAvatar = ownerAsset ? { path: ownerAsset.path, crop: AVATAR_CROPS[ownerAsset.path] } : undefined;
     return {
       id: line.id,
       text: line.text,
       label,
+      ownerAvatar,
       maxWidth: Math.max(1, Math.min(anchor.maxWidth, safeWidth)),
       align: anchor.align,
       fill: line.speaker.color.bubbleFill,
@@ -62,5 +76,5 @@ export function bubbleSpecs(lines: ResolvedLine[], participants: Participant[], 
 
 /** Changes whenever anything that affects measured sizes changes (colors excluded). */
 export function measureKey(specs: BubbleSpec[], format: FormatId, locale: Locale): string {
-  return JSON.stringify([format, locale, specs.map((s) => [s.id, s.text, s.label ?? null, s.maxWidth, s.align])]);
+  return JSON.stringify([format, locale, specs.map((s) => [s.id, s.text, s.label ?? null, Boolean(s.ownerAvatar), s.maxWidth, s.align])]);
 }

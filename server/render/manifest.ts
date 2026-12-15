@@ -70,8 +70,10 @@ export function collectAssetUses(project: Project, timeline: Timeline): AssetUse
         for (const state of beat.screen) uses.push(...screenAssetUses(project, beat, state));
         break;
       case 'card':
-        for (const assetId of new Set([beat.plate, ...Object.values(beat.localePlates ?? {})])) {
-          if (assetId) uses.push({ assetId, beatId: beat.id, role: 'plate', layers: BACKGROUND_LAYERS });
+        if (!(beat.plateStyle === 'inline' && beat.showInlinePlates === false)) {
+          for (const assetId of new Set([beat.plate, beat.secondaryPlate, ...Object.values(beat.localePlates ?? {})])) {
+            if (assetId) uses.push({ assetId, beatId: beat.id, role: 'plate', layers: BACKGROUND_LAYERS });
+          }
         }
         if (beat.phone) {
           if (beat.phone.device.kind === 'asset') uses.push({ assetId: beat.phone.device.asset, beatId: beat.id, role: 'device', layers: PHONE_LAYERS });
@@ -150,7 +152,10 @@ function visibleUses(project: Project, uses: AssetUse[], layer: LayerId, locale:
     if (u.role !== 'plate' || locale === undefined) return true;
     const beat = project.beats.find((b) => b.id === u.beatId);
     if (beat?.type === 'scene') return resolveScenePlate(beat, locale).assetId === u.assetId;
-    if (beat?.type === 'card') return resolveCardPlate(beat, locale).assetId === u.assetId;
+    if (beat?.type === 'card') {
+      if (beat.plateStyle === 'inline' && beat.showInlinePlates === false) return false;
+      return resolveCardPlate(beat, locale).assetId === u.assetId || beat.secondaryPlate === u.assetId;
+    }
     return true;
   });
 }
@@ -399,10 +404,12 @@ export function manifestBeats(project: Project, timeline: Timeline, layer: Layer
         });
         break;
       case 'card': {
-        const plate = resolveCardPlate(beat, locale);
-        if (plate.assetId) {
-          entry.plate = plate.assetId;
-          entry.plateTrimInFrame = plate.trimInFrame;
+        if (!(beat.plateStyle === 'inline' && beat.showInlinePlates === false)) {
+          const plate = resolveCardPlate(beat, locale);
+          if (plate.assetId) {
+            entry.plate = plate.assetId;
+            entry.plateTrimInFrame = plate.trimInFrame;
+          }
         }
         break;
       }

@@ -59,7 +59,14 @@ export function localeSampleText(project: Project, locale: Locale): string {
     parts.push(o?.displayName ?? participant.displayName, o?.ownerLabel ?? participant.ownerLabel);
   }
   for (const beat of project.beats) {
-    if (beat.type === 'card') parts.push(beat.text);
+    if (beat.type === 'card') {
+      parts.push(beat.text);
+      if (beat.headlinesByFormat) {
+        for (const headline of Object.values(beat.headlinesByFormat)) {
+          if (headline) parts.push(headline);
+        }
+      }
+    }
     if (beat.type === 'phone') {
       for (const state of beat.screen) {
         if (state.kind === 'placeholder') parts.push(state.title, state.body ?? '');

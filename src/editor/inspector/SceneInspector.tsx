@@ -256,6 +256,14 @@ function SceneAdvanced({ beat }: { beat: SceneBeat }) {
       <FieldRow label="Speaker labels">
         <Switch aria-label="Speaker labels" checked={beat.speakerLabels !== false} onCheckedChange={(v) => edit((b) => (b.speakerLabels = v))} />
       </FieldRow>
+      <FieldRow label="Speaker avatars">
+        <Switch
+          aria-label="Speaker avatars"
+          checked={beat.speakerAvatars !== false}
+          disabled={beat.speakerLabels === false}
+          onCheckedChange={(v) => edit((b) => (b.speakerAvatars = v))}
+        />
+      </FieldRow>
 
       <span className="pt-1 text-[11px] font-medium text-muted-foreground">Character zones</span>
       {beat.characterZones.map((z, i) => (

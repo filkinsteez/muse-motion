@@ -12,7 +12,7 @@ import { SpeechBubble } from './SpeechBubble';
  * Both passes happen in the same commit (layout effect → sync re-render), so no frame shows unpositioned bubbles.
  */
 export function SceneBubbles({ beat, frame }: { beat: SceneBeat; frame: Frame }) {
-  const { project, format, locale, mode, fps } = useFrameContext();
+  const { project, format, locale, mode, fps, assetUrl } = useFrameContext();
 
   const lines = useMemo(
     () => bubbleLines(resolveLines(project, beat.conversation, locale, beat.conversationStart ?? 0, beat.durationFrames)),
@@ -23,7 +23,11 @@ export function SceneBubbles({ beat, frame }: { beat: SceneBeat; frame: Frame })
     [project, beat.conversation, locale, lines],
   );
   const speakerLabels = beat.speakerLabels !== false;
-  const specs = useMemo(() => bubbleSpecs(lines, participants, format, speakerLabels), [lines, participants, format, speakerLabels]);
+  const speakerAvatars = beat.speakerAvatars !== false;
+  const specs = useMemo(
+    () => bubbleSpecs(lines, participants, format, speakerLabels, project, speakerAvatars),
+    [lines, participants, format, speakerLabels, project, speakerAvatars],
+  );
   const key = useMemo(() => measureKey(specs, format.id, locale), [specs, format.id, locale]);
 
   const [measured, setMeasured] = useState<{ key: string; sizes: MeasuredBubbles } | null>(null);
@@ -66,6 +70,7 @@ export function SceneBubbles({ beat, frame }: { beat: SceneBeat; frame: Frame })
                 format={format.id}
                 locale={locale}
                 fps={fps}
+                assetUrl={assetUrl}
               />
             );
           })

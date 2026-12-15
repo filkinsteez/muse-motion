@@ -25,7 +25,7 @@ const project = parseProject(
 
 const withDisabledBeat = (() => {
   const clone = structuredClone(project);
-  clone.beats.splice(3, 0, {
+  clone.beats.splice(4, 0, {
     id: 'thread-phone',
     type: 'phone',
     durationFrames: 168,
@@ -42,43 +42,46 @@ const withDisabledBeat = (() => {
 })();
 
 describe('timeline', () => {
-  const [d0, d1, d2, d3] = project.beats.map((b) => b.durationFrames) as [number, number, number, number];
-  const total = d0 + d1 + d2 + d3;
+  const [d0, d1, d2, d3, d4] = project.beats.map((b) => b.durationFrames) as [number, number, number, number, number];
+  const total = d0 + d1 + d2 + d3 + d4;
 
   it('lays enabled beats end to end and skips disabled ones', () => {
     const tl = buildTimeline(project);
     expect(tl.fps).toBe(24);
     expect(tl.durationFrames).toBe(total);
     expect(tl.beats.map((b) => [b.beat.id, b.index, b.start, b.end])).toEqual([
-      ['request-phone', 0, 0, d0],
-      ['agents-scene', 1, d0, d0 + d1],
-      ['payoff-phone', 2, d0 + d1, d0 + d1 + d2],
-      ['end-card', 3, d0 + d1 + d2, total],
+      ['intro-connect', 0, 0, d0],
+      ['request-phone', 1, d0, d0 + d1],
+      ['agents-scene', 2, d0 + d1, d0 + d1 + d2],
+      ['payoff-phone', 3, d0 + d1 + d2, d0 + d1 + d2 + d3],
+      ['end-card', 4, d0 + d1 + d2 + d3, total],
     ]);
 
     const skipped = buildTimeline(withDisabledBeat);
     expect(skipped.durationFrames).toBe(total);
     expect(skipped.beats.map((b) => [b.beat.id, b.index, b.start, b.end])).toEqual([
-      ['request-phone', 0, 0, d0],
-      ['agents-scene', 1, d0, d0 + d1],
-      ['payoff-phone', 2, d0 + d1, d0 + d1 + d2],
-      ['end-card', 4, d0 + d1 + d2, total],
+      ['intro-connect', 0, 0, d0],
+      ['request-phone', 1, d0, d0 + d1],
+      ['agents-scene', 2, d0 + d1, d0 + d1 + d2],
+      ['payoff-phone', 3, d0 + d1 + d2, d0 + d1 + d2 + d3],
+      ['end-card', 5, d0 + d1 + d2 + d3, total],
     ]);
   });
 
   it('beatIds renders exactly those beats in project order, ignoring enabled', () => {
     const tl = buildTimeline(withDisabledBeat, { beatIds: ['thread-phone', 'request-phone'] });
     expect(tl.beats.map((b) => [b.beat.id, b.start, b.end])).toEqual([
-      ['request-phone', 0, d0],
-      ['thread-phone', d0, d0 + 168],
+      ['request-phone', 0, d1],
+      ['thread-phone', d1, d1 + 168],
     ]);
   });
 
   it('beatAt uses half-open spans', () => {
     const tl = buildTimeline(project);
-    expect(beatAt(tl, 0)?.beat.id).toBe('request-phone');
-    expect(beatAt(tl, d0 - 1)?.beat.id).toBe('request-phone');
-    expect(beatAt(tl, d0)?.beat.id).toBe('agents-scene');
+    expect(beatAt(tl, 0)?.beat.id).toBe('intro-connect');
+    expect(beatAt(tl, d0 - 1)?.beat.id).toBe('intro-connect');
+    expect(beatAt(tl, d0)?.beat.id).toBe('request-phone');
+    expect(beatAt(tl, d0 + d1)?.beat.id).toBe('agents-scene');
     expect(beatAt(tl, total - 1)?.beat.id).toBe('end-card');
     expect(beatAt(tl, total)).toBeUndefined();
     expect(beatAt(tl, -1)).toBeUndefined();

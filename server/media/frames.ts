@@ -7,7 +7,7 @@ import { deviceAspect, getCardPlateFit, getPhoneRest, getPlateFit } from '../../
 import { getFormat, type FormatSpec } from '../../src/engine/formats';
 import { phoneRestRect, plateRect } from '../../src/engine/geometry';
 import type { Asset, CardBeat, Frame, Locale, PhoneBeat, Project, SceneBeat } from '../../src/engine/schema';
-import { buildTimeline, deviceOverlayAsPhoneBeat, getAsset, resolveCardPlate, resolveScenePlate, type ResolvedBeat } from '../../src/engine/timeline';
+import { buildTimeline, deviceOverlayAsPhoneBeat, getAsset, resolveCardPlate, resolveCardSecondaryPlate, resolveScenePlate, type ResolvedBeat } from '../../src/engine/timeline';
 import { probeMedia, runFfmpeg, runFfprobeJson } from './ffmpeg';
 
 export const MAX_FRAME_WIDTH = 1920;
@@ -145,12 +145,15 @@ function scenePlates(beat: SceneBeat, locales: Locale[] | undefined): { assetId:
 
 /** Distinct plate + trim pairs a card shows in `locales` (undefined: the base plate and every locale override). */
 function cardPlates(beat: CardBeat, locales: Locale[] | undefined): { assetId: string | undefined; trimInFrame: Frame }[] {
+  if (beat.plateStyle === 'inline' && beat.showInlinePlates === false) return [];
   const keys = locales?.length ? locales : ['', ...Object.keys(beat.localePlates ?? {}), ...Object.keys(beat.localePlateTrims ?? {})];
   const plates = new Map<string, { assetId: string | undefined; trimInFrame: Frame }>();
   for (const locale of keys) {
     const plate = resolveCardPlate(beat, locale);
     plates.set(`${plate.assetId}@${plate.trimInFrame}`, plate);
   }
+  const secondary = resolveCardSecondaryPlate(beat);
+  if (secondary.assetId) plates.set(`${secondary.assetId}@${secondary.trimInFrame}`, secondary);
   return [...plates.values()];
 }
 

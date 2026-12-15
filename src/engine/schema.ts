@@ -42,10 +42,22 @@ export interface Participant {
   ownerLabel: string;
   isOwnMuse?: boolean;
   avatar?: string; // asset id
+  /** Optional human-owner portrait asset id shown inline in the top corner of scene speech bubbles. */
+  ownerAvatar?: string;
   color: { bubbleFill: string; bubbleText: string; label: string };
   sceneAnchors: Partial<Record<FormatId, Anchor>>;
 }
 
+export interface LineEyebrow {
+  /** Concise topic text shown above a Muse chat bubble (Figma 145:2314), e.g. "Date night with Ed". */
+  text: string;
+  /** Optional substring (typically the person's name) emphasized in Medium weight, e.g. "Ed". */
+  highlight?: string;
+  /** Optional circular human-avatar asset id rendered at 16px beside the eyebrow label. */
+  avatar?: string;
+  /** Optional 1-2 character monogram initial (e.g. "D" for Dan / "A" for Ally) rendered as a 16px circular tinted badge when `showEyebrowAvatar` is false or no photo `avatar` is provided. */
+  initial?: string;
+}
 export interface Line {
   id: string;
   speaker: string; // participant id
@@ -54,6 +66,10 @@ export interface Line {
   outFrame?: Frame; // exclusive; omitted → until the beat ends
   timestamp?: string; // display-only thread meta, e.g. '8:40am'
   typing?: boolean;
+  /** Scene speech bubbles only: overrides beat.speakerAvatars (`undefined` inherits the scene default). */
+  showAvatar?: boolean;
+  /** Phone MuseChat only: product-accurate eyebrow badge above an agent bubble (Figma 145:2314). */
+  eyebrow?: LineEyebrow;
   positions?: Partial<Record<FormatId, Point>>; // manual top-left bubble position per format
 }
 export interface Conversation { id: string; title?: string; variant: 'agent-agent' | 'agent-user'; participants: string[]; lines: Line[] }
@@ -83,8 +99,24 @@ export type ScreenState =
       // the rhythm's random variation (default 0).
       typeVariation?: number;
       typeSeed?: number;
+      // museChat only: toggle 28px avatars beside user & Muse chat bubbles (default true), the Figma 145:2314 eyebrow
+      // above Muse bubbles (default true), and the human photo inside the eyebrow (default true; false shows a clean
+      // 16px circular initial monogram badge instead of a photo).
+      showChatAvatars?: boolean;
+      showEyebrow?: boolean;
+      showEyebrowAvatar?: boolean;
     }
-  | { kind: 'space'; atFrame: Frame; template: 'sharedSpace'; space?: SpaceId; buildStart?: Frame; animate?: boolean; placeholderReason?: string } // space defaults to 'field-notebook'
+  | {
+      kind: 'space';
+      atFrame: Frame;
+      template: 'sharedSpace';
+      space?: SpaceId;
+      buildStart?: Frame;
+      animate?: boolean;
+      /** Optional toggle for spaces that support member portrait photos (default true; false shows circular initial badges). */
+      showHumanPhotos?: boolean;
+      placeholderReason?: string;
+    } // space defaults to 'field-notebook'
   | { kind: 'placeholder'; atFrame: Frame; title: string; body?: string };
 
 export interface PhoneRest { cx: number; cy: number; height: number } // device center + device height, frame px
@@ -235,6 +267,7 @@ export interface SceneBeat extends BeatBase {
   conversation: string;
   conversationStart?: Frame; // beat-relative offset added to line in/out
   speakerLabels?: boolean; // default true
+  speakerAvatars?: boolean; // default true
   characterZones: CharacterZone[]; // normalized 0..1 in PLATE coordinates (format-independent)
 }
 export type ZonePart = 'head' | 'body' | 'legs';
@@ -244,6 +277,10 @@ export type CardReveal = 'words' | 'fade' | 'none';
 export const CARD_REVEALS = ['words', 'fade', 'none'] as const satisfies readonly CardReveal[];
 export type CardPlateStyle = 'full' | 'bubble' | 'inline';
 export const CARD_PLATE_STYLES = ['full', 'bubble', 'inline'] as const satisfies readonly CardPlateStyle[];
+export const CARD_PLATE_TREATMENTS = ['borderless', 'soft', 'framed', 'card'] as const;
+export type CardPlateTreatment = (typeof CARD_PLATE_TREATMENTS)[number];
+export const CARD_PLATE_ASPECTS = ['pill', 'wide', 'square'] as const;
+export type CardPlateAspect = (typeof CARD_PLATE_ASPECTS)[number];
 export interface CardPlateCrop {
   /** Zoom multiplier inside the bubble or inline pill (default varies by style). */
   zoom?: number;
@@ -257,6 +294,21 @@ export interface CardMark {
   assets: string[];
   /** Logical px at 1080w (default 88). */
   size?: number;
+}
+export interface CardConnectionNode {
+  /** Human owner portrait asset id (Jolly-DNA person avatar). */
+  personAvatar: string;
+  /** Styled Muse portrait asset id belonging to this person. */
+  museAvatar: string;
+  personName: string;
+  museLabel: string;
+  accentColor?: string;
+}
+export interface CardConnection {
+  left: CardConnectionNode;
+  right: CardConnectionNode;
+  /** Beat-relative frame when the two Muses draw closer and lock into a connected state (default 14). */
+  connectFrame?: Frame;
 }
 export interface CardPhoneOverlay {
   device: PhoneDevice;
@@ -285,16 +337,32 @@ export interface CardBeat extends BeatBase {
   reveal?: CardReveal;
   /** Optional 1- or 2-avatar / mark lockup centered above the headline. */
   mark?: CardMark;
+  /** Optional animated 2D Person-to-Muse connection lockup rendered above an intro orientation headline. */
+  connection?: CardConnection;
   /** Optional closing video or image plate rendered behind the headline, in a compact bubble above, or inline inside the headline. */
   plate?: string;
   /** Layout style for `plate`: full-frame background ('full', default), compact pill above headline ('bubble'), or inline pill inside headline ('inline'). */
   plateStyle?: CardPlateStyle;
+  /** Visual treatment for the bubble or inline plate pill: borderless (default), soft shadow, framed ring, or rounded card. */
+  plateTreatment?: CardPlateTreatment;
+  /** Aspect shape for the bubble or inline plate pill: pill (default), wide, or square. */
+  plateAspect?: CardPlateAspect;
   /** Normalized crop/framing inside the bubble or inline pill. */
   plateCrop?: CardPlateCrop;
   /** Optional size multiplier for the bubble or inline pill (default 1). */
   plateSize?: number;
   /** Source frame offset at project fps when `plate` is a video (default 0). */
   plateTrimInFrame?: Frame;
+  /** Optional second inline video or image plate rendered at the `{{plate2}}` token (e.g., Muses pill after "Muse Network"). */
+  secondaryPlate?: string;
+  /** When `plateStyle === 'inline'`, toggles inline `{{plate}}` / `{{plate2}}` pills on or off while preserving saved plate settings (default true). */
+  showInlinePlates?: boolean;
+  /** Normalized crop/framing inside the `{{plate2}}` inline pill. */
+  secondaryPlateCrop?: CardPlateCrop;
+  /** Optional size multiplier for the `{{plate2}}` inline pill (defaults to `plateSize` or 1). */
+  secondaryPlateSize?: number;
+  /** Source frame offset at project fps when `secondaryPlate` is a video (default 0). */
+  secondaryPlateTrimInFrame?: Frame;
   /** Per-locale plate asset id override; other locales use `plate`. */
   localePlates?: Record<Locale, string>;
   /** Per-locale source frame trim offset; other locales use `plateTrimInFrame`. */
@@ -430,8 +498,16 @@ const participantSchema = z.object({
   ownerLabel: z.string(),
   isOwnMuse: z.boolean().optional(),
   avatar: z.string().optional(),
+  ownerAvatar: z.string().optional(),
   color: z.object({ bubbleFill: z.string(), bubbleText: z.string(), label: z.string() }),
   sceneAnchors: perFormat(anchorSchema).default({}),
+});
+
+const lineEyebrowSchema = z.object({
+  text: z.string().min(1),
+  highlight: z.string().min(1).optional(),
+  avatar: z.string().min(1).optional(),
+  initial: z.string().min(1).max(2).optional(),
 });
 
 const lineSchema = z.object({
@@ -442,6 +518,8 @@ const lineSchema = z.object({
   outFrame: frame.optional(),
   timestamp: z.string().optional(),
   typing: z.boolean().optional(),
+  showAvatar: z.boolean().optional(),
+  eyebrow: lineEyebrowSchema.optional(),
   positions: perFormat(pointSchema).optional(),
 });
 
@@ -468,6 +546,9 @@ const screenStateSchema = z.discriminatedUnion('kind', [
     showKeyboard: z.boolean().optional(),
     typeVariation: z.number().min(0).max(1).optional(),
     typeSeed: z.number().int().optional(),
+    showChatAvatars: z.boolean().optional(),
+    showEyebrow: z.boolean().optional(),
+    showEyebrowAvatar: z.boolean().optional(),
   }),
   z.object({
     kind: z.literal('space'),
@@ -476,6 +557,7 @@ const screenStateSchema = z.discriminatedUnion('kind', [
     space: z.enum(SPACE_IDS).optional(),
     buildStart: frame.optional(),
     animate: z.boolean().optional(),
+    showHumanPhotos: z.boolean().optional(),
     placeholderReason: z.string().optional(),
   }),
   z.object({ kind: z.literal('placeholder'), atFrame: nonNegFrame, title: z.string(), body: z.string().optional() }),
@@ -609,12 +691,27 @@ const sceneBeatSchema = z.object({
   conversation: z.string(),
   conversationStart: frame.optional(),
   speakerLabels: z.boolean().default(true),
+  speakerAvatars: z.boolean().default(true),
   characterZones: z.array(characterZoneSchema).default([]),
 });
 
 const cardMarkSchema = z.object({
   assets: z.array(z.string().min(1)).max(2),
   size: z.number().min(24).max(320).optional(),
+});
+
+const cardConnectionNodeSchema = z.object({
+  personAvatar: z.string().min(1),
+  museAvatar: z.string().min(1),
+  personName: z.string(),
+  museLabel: z.string(),
+  accentColor: z.string().optional(),
+});
+
+const cardConnectionSchema = z.object({
+  left: cardConnectionNodeSchema,
+  right: cardConnectionNodeSchema,
+  connectFrame: nonNegFrame.optional(),
 });
 
 const cardPlateCropSchema = z.object({
@@ -646,11 +743,19 @@ const cardBeatSchema = z.object({
   fontScales: perFormat(z.number().min(0.4).max(2.5)).optional(),
   reveal: z.enum(CARD_REVEALS).optional(),
   mark: cardMarkSchema.optional(),
+  connection: cardConnectionSchema.optional(),
   plate: z.string().optional(),
   plateStyle: z.enum(CARD_PLATE_STYLES).optional(),
+  plateTreatment: z.enum(CARD_PLATE_TREATMENTS).optional(),
+  plateAspect: z.enum(CARD_PLATE_ASPECTS).optional(),
   plateCrop: cardPlateCropSchema.optional(),
   plateSize: z.number().min(0.4).max(2.5).optional(),
   plateTrimInFrame: nonNegFrame.optional(),
+  showInlinePlates: z.boolean().optional(),
+  secondaryPlate: z.string().optional(),
+  secondaryPlateCrop: cardPlateCropSchema.optional(),
+  secondaryPlateSize: z.number().min(0.4).max(2.5).optional(),
+  secondaryPlateTrimInFrame: nonNegFrame.optional(),
   localePlates: z.record(z.string(), z.string()).optional(),
   localePlateTrims: z.record(z.string(), nonNegFrame).optional(),
   plateLayout: perFormat(plateFitSchema).optional(),

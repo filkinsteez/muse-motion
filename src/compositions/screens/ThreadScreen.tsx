@@ -55,6 +55,9 @@ export function ThreadScreen({
           typeVariation={state.typeVariation}
           typeSeed={state.typeSeed}
           showKeyboard={state.showKeyboard ?? false}
+          showChatAvatars={state.showChatAvatars}
+          showEyebrow={state.showEyebrow}
+          showEyebrowAvatar={state.showEyebrowAvatar}
         />
       </LogicalScreen>
     );

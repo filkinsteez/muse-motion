@@ -252,3 +252,279 @@ describe('Independent DeviceOverlay track in Sequence', () => {
     expect(tailHtml).toContain('data-device-overlay="tail-phone"');
   });
 });
+
+describe('Intro Connection CardBeat (2D Person-to-Muse lockup)', () => {
+  it('renders both person+Muse pods, avatars, labels, and connection bridge cleanly on background/combined layers', () => {
+    const base = createEmptyProject('intro-connect-test');
+    const project = parseProject({
+      ...base,
+      formats: ['16x9', '9x16'],
+      assets: [
+        { id: 'person-a', kind: 'avatar', path: 'assets/avatars/pickup-person-maya.png', width: 512, height: 512, source: { type: 'generated' } },
+        { id: 'muse-a', kind: 'avatar', path: 'assets/avatars/plush-cap.png', width: 512, height: 512, source: { type: 'generated' } },
+        { id: 'person-b', kind: 'avatar', path: 'assets/avatars/pickup-person-dan.png', width: 512, height: 512, source: { type: 'generated' } },
+        { id: 'muse-b', kind: 'avatar', path: 'assets/avatars/plush-sunglasses.png', width: 512, height: 512, source: { type: 'generated' } },
+      ],
+      beats: [
+        {
+          id: 'intro-connect',
+          type: 'card',
+          durationFrames: 66,
+          text: 'Connect your Muse with the people close to you.',
+          background: '#FFFFFF',
+          color: '#111112',
+          fadeInFrames: 18,
+          fontScale: 0.88,
+          fontScales: { '16x9': 0.82 },
+          reveal: 'words',
+          connection: {
+            left: {
+              personAvatar: 'person-a',
+              museAvatar: 'muse-a',
+              personName: 'You',
+              museLabel: 'Your Muse',
+              accentColor: '#1E4B8F',
+            },
+            right: {
+              personAvatar: 'person-b',
+              museAvatar: 'muse-b',
+              personName: 'Dan',
+              museLabel: "Dan's Muse",
+              accentColor: '#8C4A0E',
+            },
+            connectFrame: 14,
+          },
+        },
+      ],
+    });
+
+    const settled = renderSequence(project, 40, { layer: 'combined', format: '16x9' });
+    expect(settled).toContain('data-muse-card-connection="intro-connect"');
+    expect(settled).toContain('data-muse-connection-pod="left"');
+    expect(settled).toContain('data-muse-connection-pod="right"');
+    expect(settled).toContain('data-muse-connection-bridge');
+    expect(settled).toContain('data-muse-connection-node');
+    expect(settled).toContain('/assets/avatars/pickup-person-maya.png');
+    expect(settled).toContain('/assets/avatars/plush-cap.png');
+    expect(settled).toContain('/assets/avatars/pickup-person-dan.png');
+    expect(settled).toContain('/assets/avatars/plush-sunglasses.png');
+    expect(settled).toContain('Your Muse');
+    expect(settled).toContain('Dan&#x27;s Muse');
+
+    const phoneOnly = renderSequence(project, 40, { layer: 'phone', format: '16x9' });
+    expect(phoneOnly).not.toContain('data-muse-card-connection');
+  });
+});
+
+describe('CardPlatePill visual treatments & aspect shapes', () => {
+  it('renders all 4 plateTreatment styles (borderless, soft, framed, card) with exact attributes and CSS', () => {
+    const cases = [
+      {
+        treatment: 'borderless' as const,
+        expected: ['data-muse-card-plate-treatment="borderless"', 'border-radius:9999px', 'border:none', 'box-shadow:none'],
+      },
+      {
+        treatment: 'soft' as const,
+        expected: [
+          'data-muse-card-plate-treatment="soft"',
+          'border-radius:9999px',
+          'border:1px solid rgba(17, 17, 18, 0.06)',
+          'box-shadow:0 8px 24px rgba(17, 17, 18, 0.10)',
+        ],
+      },
+      {
+        treatment: 'framed' as const,
+        expected: [
+          'data-muse-card-plate-treatment="framed"',
+          'border-radius:9999px',
+          'border:2px solid rgba(17, 17, 18, 0.14)',
+          'box-shadow:0 4px 14px rgba(17, 17, 18, 0.06)',
+        ],
+      },
+      {
+        treatment: 'card' as const,
+        // 16x9 fontSize = Math.round(88 * 0.84 * Math.sqrt(1920/1080)) = 99; inlinePillH = Math.round(99 * 1.18 * 1.08) = 126; radius = Math.round(126 * 0.24) = 30
+        expected: [
+          'data-muse-card-plate-treatment="card"',
+          'border-radius:30px',
+          'border:1px solid rgba(17, 17, 18, 0.08)',
+          'box-shadow:0 10px 26px rgba(17, 17, 18, 0.10)',
+        ],
+      },
+    ];
+
+    for (const { treatment, expected } of cases) {
+      const project = makeCompositeEndCardProject({ phone: undefined, plateTreatment: treatment });
+      const html = renderSequence(project, 40, { layer: 'combined', format: '16x9' });
+      for (const fragment of expected) {
+        expect(html).toContain(fragment);
+      }
+    }
+
+    // Default when plateTreatment is omitted stays borderless
+    const defaultHtml = renderSequence(makeCompositeEndCardProject({ phone: undefined }), 40, { layer: 'combined', format: '16x9' });
+    expect(defaultHtml).toContain('data-muse-card-plate-treatment="borderless"');
+    expect(defaultHtml).toContain('data-muse-card-plate-aspect="pill"');
+  });
+
+  it('renders all 3 plateAspect shapes (pill, wide, square) for both inline and bubble styles', () => {
+    // Inline in 16x9: height = 126px -> pill: round(126*1.48)=186, wide: round(126*1.85)=233, square: round(126*1.08)=136
+    const inlineCases = [
+      { aspect: 'pill' as const, width: 186, height: 126 },
+      { aspect: 'wide' as const, width: 233, height: 126 },
+      { aspect: 'square' as const, width: 136, height: 126 },
+    ];
+    for (const { aspect, width, height } of inlineCases) {
+      const project = makeCompositeEndCardProject({ phone: undefined, plateStyle: 'inline', plateAspect: aspect });
+      const html = renderSequence(project, 40, { layer: 'combined', format: '16x9' });
+      expect(html).toContain(`data-muse-card-plate-aspect="${aspect}"`);
+      expect(html).toContain(`width:${width}px;height:${height}px`);
+    }
+
+    // Bubble in 16x9 with plateSize 1: height = 178px -> pill: round(178*(286/208))=245, wide: round(178*1.75)=312, square: round(178*1.05)=187
+    const bubbleCases = [
+      { aspect: 'pill' as const, width: 245, height: 178 },
+      { aspect: 'wide' as const, width: 312, height: 178 },
+      { aspect: 'square' as const, width: 187, height: 178 },
+    ];
+    for (const { aspect, width, height } of bubbleCases) {
+      const project = makeCompositeEndCardProject({ phone: undefined, plateStyle: 'bubble', plateSize: 1, plateAspect: aspect });
+      const html = renderSequence(project, 40, { layer: 'combined', format: '16x9' });
+      expect(html).toContain('data-muse-card-plate-style="bubble"');
+      expect(html).toContain(`data-muse-card-plate-aspect="${aspect}"`);
+      expect(html).toContain(`width:${width}px;height:${height}px`);
+    }
+  });
+
+  it('reveals the inline plate pill with the same bottom-up masked slide as words (no scale pop) and settles with zero transform', () => {
+    const project = makeCompositeEndCardProject({ phone: undefined, reveal: 'words', fadeInFrames: 16 });
+    const extractPillTag = (html: string): string => {
+      const match = html.match(/<span[^>]*data-muse-card-plate="end-card"[^>]*>/);
+      expect(match).not.toBeNull();
+      return match![0];
+    };
+
+    // Frame 0 (before plate token starts): masked at bottom, hidden below bottom edge via translateY (105% of 126px = 132.3px), no scale pop
+    const f0 = renderSequence(project, 0, { layer: 'combined', format: '16x9' });
+    const pill0 = extractPillTag(f0);
+    expect(f0).toContain('clip-path:inset(-28% -28% 0% -28%)');
+    expect(pill0).toContain('opacity:0');
+    expect(pill0).toContain('transform:translateY(132.3px)');
+    expect(pill0).not.toContain('scale(');
+
+    // Frame 5 (mid-reveal): still bottom-masked, partially risen from below, strictly translateY with zero scale
+    const f5 = renderSequence(project, 5, { layer: 'combined', format: '16x9' });
+    const pill5 = extractPillTag(f5);
+    expect(f5).toContain('clip-path:inset(-28% -28% 0% -28%)');
+    const riseMatch = pill5.match(/transform:translateY\(([0-9.]+)px\)/);
+    expect(riseMatch).not.toBeNull();
+    const midRise = Number(riseMatch![1]);
+    expect(midRise).toBeGreaterThan(0);
+    expect(midRise).toBeLessThan(132.3);
+    expect(pill5).not.toContain('scale(');
+
+    // Frame 16 (reveal settled): clip-path dropped and pill has no reveal transform at rest
+    const f16 = renderSequence(project, 16, { layer: 'combined', format: '16x9' });
+    const pill16 = extractPillTag(f16);
+    expect(f16).not.toContain('clip-path:inset(-28% -28% 0% -28%)');
+    expect(pill16).toContain('opacity:1');
+    expect(pill16).not.toMatch(/\btransform:/);
+    expect(pill16).not.toContain('translateY(');
+    expect(pill16).not.toContain('scale(');
+  });
+
+  it('renders both primary {{plate}} and secondary {{plate2}} inline video pills on the end card', () => {
+    const project = makeCompositeEndCardProject({
+      phone: undefined,
+      text: 'Bring your people {{plate}} and plans together, with Muse Network {{plate2}}.',
+      headlinesByFormat: {
+        '16x9': 'Bring your people {{plate}} and plans\ntogether, with Muse Network {{plate2}}.',
+      },
+      secondaryPlate: 'muses-clip',
+      secondaryPlateCrop: { zoom: 1.5, x: 0.5, y: 0.48 },
+      secondaryPlateSize: 1.28,
+      secondaryPlateTrimInFrame: 6,
+    });
+    project.assets.push({
+      id: 'muses-clip',
+      kind: 'video',
+      path: 'assets/plates/muses.mov',
+      width: 1920,
+      height: 1080,
+      fps: 24,
+      frameCount: 120,
+      source: { type: 'generated' },
+    });
+    const timeline = buildTimeline(project);
+    const ctx: FrameContextValue = {
+      project,
+      timeline,
+      frame: 40,
+      fps: project.fps,
+      format: FORMATS['16x9'],
+      locale: project.defaultLocale,
+      mode: 'render',
+      playing: false,
+      layers: layerVisibility('combined'),
+      assetUrl: (path) => '/' + encodeURI(path),
+      frameSources: {
+        'closing-clip': { urlPattern: '/cache/frames/closing/{frame}.jpg', frameCount: 120 },
+        'muses-clip': { urlPattern: '/cache/frames/muses/{frame}.jpg', frameCount: 120 },
+      },
+      showPlaceholderLabels: false,
+    };
+    const html = renderToStaticMarkup(
+      <FrameContext.Provider value={ctx}>
+        <Sequence />
+      </FrameContext.Provider>,
+    );
+    expect(html).toContain('data-muse-card-plate-slot="primary"');
+    expect(html).toContain('data-muse-card-plate-slot="secondary"');
+    expect(html).toContain('/cache/frames/closing/000052.jpg');
+    expect(html).toContain('/cache/frames/muses/000046.jpg');
+  });
+
+  it('hides both inline pills and strips {{plate}} / {{plate2}} cleanly when showInlinePlates is false while preserving saved plate data', () => {
+    const project = makeCompositeEndCardProject({
+      phone: undefined,
+      text: 'Bring your people {{plate}} and plans together, with Muse Network {{plate2}}.',
+      headlinesByFormat: {
+        '16x9': 'Bring your people {{plate}} and plans\ntogether, with Muse Network {{plate2}}.',
+      },
+      plateStyle: 'inline',
+      showInlinePlates: false,
+      secondaryPlate: 'muses-clip',
+      secondaryPlateCrop: { zoom: 1.5, x: 0.5, y: 0.48 },
+      secondaryPlateSize: 1.28,
+      secondaryPlateTrimInFrame: 6,
+    });
+    project.assets.push({
+      id: 'muses-clip',
+      kind: 'video',
+      path: 'assets/plates/muses.mov',
+      width: 1920,
+      height: 1080,
+      fps: 24,
+      frameCount: 120,
+      source: { type: 'generated' },
+    });
+
+    // At rest (frame 40) and mid-reveal (frame 6): zero inline pills, zero raw tokens, clean centered copy with no stray space before punctuation
+    for (const frame of [6, 40]) {
+      const html = renderSequence(project, frame, { layer: 'combined', format: '16x9' });
+      expect(html).toContain('data-muse-card-text="end-card"');
+      expect(html).not.toContain('data-muse-card-plate-slot');
+      expect(html).not.toContain('data-muse-card-plate-style="inline"');
+      expect(html).not.toContain('{{plate}}');
+      expect(html).not.toContain('{{plate2}}');
+      expect(html).not.toContain('Muse Network .');
+    }
+    const settledHtml = renderSequence(project, 40, { layer: 'combined', format: '16x9' });
+    expect(settledHtml).toContain('Bring your people and plans\ntogether, with Muse Network.');
+
+    // Saved plate fields remain intact on the beat so toggling back ON restores both pills 1:1
+    const beat = project.beats[0] as CardBeat;
+    expect(beat.plate).toBe('closing-clip');
+    expect(beat.secondaryPlate).toBe('muses-clip');
+  });
+});
