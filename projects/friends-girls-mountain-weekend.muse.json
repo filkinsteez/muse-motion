@@ -468,13 +468,13 @@
         "kind": "webgl3d",
         "finish": "natural-titanium",
         "turn": {
-          "yawStartDeg": 14,
-          "yawEndDeg": -6,
-          "pitchStartDeg": 10,
-          "pitchEndDeg": 4,
-          "rollStartDeg": 2.5,
-          "rollEndDeg": -1,
-          "holdFloatDeg": 1.2
+          "yawStartDeg": 0,
+          "yawEndDeg": 0,
+          "pitchStartDeg": 0,
+          "pitchEndDeg": 0,
+          "rollStartDeg": 0,
+          "rollEndDeg": 0,
+          "holdFloatDeg": 0
         }
       },
       "entrance": {
@@ -486,12 +486,30 @@
       "punchIn": {
         "startFrame": 0,
         "durationFrames": 138,
-        "scale": 1.045,
-        "focusY": 0.56,
+        "scale": 1.02,
+        "focusY": 0.25,
         "focusX": 0.5,
         "easing": "easeOutCubic",
         "mode": "zoom"
       },
+      "poses": [
+        {
+          "id": "pan-to-hikes",
+          "startFrame": 30,
+          "durationFrames": 32,
+          "easing": "easeInOutCubic",
+          "layout": {
+            "16x9": {
+              "cx": 960,
+              "cy": 255,
+              "height": 1860
+            }
+          },
+          "yawDeg": 0,
+          "pitchDeg": 0,
+          "rollDeg": 0
+        }
+      ],
       "layout": {
         "9x16": {
           "cx": 540,
@@ -500,8 +518,8 @@
         },
         "16x9": {
           "cx": 960,
-          "cy": 540,
-          "height": 1010
+          "cy": 950,
+          "height": 1860
         }
       },
       "screen": [
