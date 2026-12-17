@@ -285,6 +285,33 @@ describe('muse-studio MCP server (real stdio JSON-RPC)', () => {
     expect(updatedPayoff.screen[0]!.kind).toBe('space');
     expect(updatedPayoff.screen[0]!.space).toBe('invoices');
 
+    // Retime the collaborator flow, then patch buildStart alone: the flow cues survive.
+    const flow = [
+      { id: 'more', atFrame: 30 },
+      { id: 'send', atFrame: 210, durationFrames: 30 },
+    ];
+    const flowRes = await client.callTool({
+      name: 'muse_update_beat',
+      arguments: {
+        projectId: 'ski-weekend-test',
+        beatId: 'payoff-phone',
+        screenUpdate: { space: 'figma-ski-trip-collaborators', flow },
+      },
+    });
+    expect(flowRes.isError).toBeFalsy();
+    const buildRes = await client.callTool({
+      name: 'muse_update_beat',
+      arguments: { projectId: 'ski-weekend-test', beatId: 'payoff-phone', screenUpdate: { buildStart: 6 } },
+    });
+    expect(buildRes.isError).toBeFalsy();
+    const flowPayoff = parseToolJson(buildRes).beat as { screen: Array<{ space: string; buildStart: number; flow: unknown }> };
+    expect(flowPayoff.screen[0]).toMatchObject({ space: 'figma-ski-trip-collaborators', buildStart: 6, flow });
+    const badFlowRes = await client.callTool({
+      name: 'muse_update_beat',
+      arguments: { projectId: 'ski-weekend-test', beatId: 'payoff-phone', screenUpdate: { flow: [{ id: 'wave', atFrame: 4 }] } },
+    });
+    expect(badFlowRes.isError).toBe(true);
+
     // 5. Validate project
     const valRes = await client.callTool({
       name: 'muse_validate',

@@ -311,4 +311,41 @@ describe('Phone3D SSR/validation integration', () => {
     expect(velPullOut.top).toBeLessThan(-100);
     expect(velPullOut.width).toBeGreaterThan(2400);
   });
+
+  it('uses 1x (393x852) DOM rasterization for 16:9 full-phone framing and 2x (786x1704) Retina for 9:16 / close-ups', () => {
+    const project = make3DProject({
+      layout: {
+        '9x16': { cx: 540, cy: 910, height: 1520 },
+        '16x9': { cx: 960, cy: 624, height: 820 },
+      },
+    });
+    const html9x16 = renderBeat(project, 24);
+    expect(html9x16).toContain('width:786px;height:1704px');
+
+    const timeline = buildTimeline(project);
+    const resolved = timeline.beats[0]!;
+    const beat = resolved.beat as PhoneBeat;
+    const ctx16: FrameContextValue = {
+      project,
+      timeline,
+      frame: 24,
+      fps: project.fps,
+      format: FORMATS['16x9'],
+      locale: project.defaultLocale,
+      mode: 'render',
+      playing: false,
+      layers: layerVisibility('combined'),
+      assetUrl: (p) => '/' + encodeURI(p),
+      showPlaceholderLabels: false,
+    };
+    const html16x9 = renderToStaticMarkup(
+      <FrameContext.Provider value={ctx16}>
+        <BeatContext.Provider value={{ resolved, frame: 24 }}>
+          <PhoneBeatView beat={beat} />
+        </BeatContext.Provider>
+      </FrameContext.Provider>,
+    );
+    expect(html16x9).toContain('width:393px;height:852px');
+    expect(html16x9).not.toContain('width:786px;height:1704px');
+  });
 });

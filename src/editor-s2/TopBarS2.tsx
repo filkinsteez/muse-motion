@@ -14,13 +14,14 @@ import {
   ProgressCircle,
   SegmentedControl,
   SegmentedControlItem,
+  SubmenuTrigger,
   Switch,
   Text,
   ToggleButton,
   ToggleButtonGroup,
 } from '@react-spectrum/s2';
 import { CheckIcon, ChevronDownIcon, CircleAlertIcon, CopyIcon, DownloadIcon, FolderOpenIcon, PlugIcon, XIcon } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast as sonner } from 'sonner';
 import { create } from 'zustand';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
@@ -34,6 +35,7 @@ import { api, type ProjectSummary, type RenderArtifact, type RenderJobStatusResp
 import { openConnectionsModal } from '../editor/connectionsState';
 import { languageName } from '../editor/model/language';
 import { openProject, saveNow, saveVersion } from '../editor/persistence';
+import { useProjectList } from '../editor/project/useProjectList';
 import { getSessionSnapshot, useSession } from '../editor/session';
 import { getState, setState, toast, useEditor, useProject } from '../editor/store';
 import { setView, useView } from '../editor/view';
@@ -247,17 +249,17 @@ function ProjectNameDialog({ fromId, initial, onClose }: { fromId?: string; init
 function ProjectMenuS2() {
   const project = useProject();
   const currentKey = useEditor((s) => s.projectKey);
-  const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
+  const { projects, refresh } = useProjectList();
   const [dialog, setDialog] = useState<'new' | 'duplicate' | null>(null);
 
-  const refresh = useCallback(() => {
-    api
-      .listProjects()
-      .then((list) => {
-        setProjects(list.filter((p) => !p.dev).sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '')));
-      })
-      .catch(() => undefined);
-  }, []);
+  const projectItem = (p: ProjectSummary) => (
+    <MenuItem key={p.id} id={`proj:${p.id}`} isDisabled={!!p.error} textValue={p.name}>
+      <Text slot="label">
+        {p.id === currentKey ? `✓ ${p.name}` : p.name}
+        {p.isTemplate ? ' (Template)' : ''}
+      </Text>
+    </MenuItem>
+  );
 
   const handleAction = (key: React.Key) => {
     const id = String(key);
@@ -286,16 +288,17 @@ function ProjectMenuS2() {
           </span>
         </ActionButton>
         <Menu size="S" onAction={handleAction}>
-          {projects && projects.length > 0 && (
+          {projects && (projects.active.length > 0 || projects.archived.length > 0) && (
             <MenuSection>
-              {projects.map((p) => (
-                <MenuItem key={p.id} id={`proj:${p.id}`} isDisabled={!!p.error}>
-                  <Text slot="label">
-                    {p.id === currentKey ? `✓ ${p.name}` : p.name}
-                    {p.isTemplate ? ' (Template)' : ''}
-                  </Text>
-                </MenuItem>
-              ))}
+              {projects.active.map(projectItem)}
+              {projects.archived.length > 0 && (
+                <SubmenuTrigger>
+                  <MenuItem id="__archive">Archive</MenuItem>
+                  <Menu size="S" aria-label="Archived projects" onAction={handleAction}>
+                    {projects.archived.map(projectItem)}
+                  </Menu>
+                </SubmenuTrigger>
+              )}
             </MenuSection>
           )}
           <Divider />

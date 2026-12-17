@@ -220,7 +220,10 @@ function checkPhoneSurface(
         const window = stateWindow(beat.screen, index, beat.durationFrames);
         if (window) {
           const to = Math.min(window.to, holdEnd);
-          const buildDone = beat.screenStartFrame + (state.buildStart ?? 0) + spaceBuildEndFrame(space, ctx.fps);
+          const buildDone =
+            beat.screenStartFrame +
+            (state.buildStart ?? 0) +
+            spaceBuildEndFrame(space, ctx.fps, { showInvitations: state.showInvitations, flow: state.flow });
           if (buildDone > to) {
             add(ctx, {
               id: `phone-hold-short:${beat.id}:screen:${index}:space-build`,
@@ -353,9 +356,13 @@ function checkCard(ctx: Ctx, resolved: ResolvedBeat, beat: CardBeat): void {
     checkPhoneSurface(ctx, resolved, cardPhoneAsPhoneBeat(beat, beat.phone), { allowBottomOverflow: true });
   }
   const rawText = localizedString(ctx.project, ctx.locale, `card:${beat.id}`, getCardHeadline(beat, ctx.format.id));
-  const text = rawText.replace(/\{\{plate\}\}/g, '').replace(/\s+/g, ' ').trim();
+  const text = rawText
+    .replace(/\{\{(?:plate2?|cycle|wordmark)\}\}/g, '')
+    .replace(/\s+([,.;:!?])/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
   if (!text) return;
-  const fadeIn = Math.max(0, beat.fadeInFrames ?? 0);
+  const fadeIn = Math.max(0, beat.revealStartFrame ?? 0) + Math.max(0, beat.fadeInFrames ?? 0);
   const visible = Math.max(0, beat.durationFrames - fadeIn);
   const need = minReadFrames(text, ctx.locale, ctx.fps, ctx.speed);
   if (visible >= need) return;
@@ -554,6 +561,7 @@ function collectAssetRefs(ctx: Ctx): AssetRef[] {
             refs.push({ beat, frame: start, assetId: beat.secondaryPlate, role: 'secondary inline plate' });
           }
         }
+        if (beat.wordmark) refs.push({ beat, frame: start, assetId: beat.wordmark.asset, role: 'inline wordmark' });
         if (beat.connection) {
           refs.push({ beat, frame: start, assetId: beat.connection.left.personAvatar, role: 'left connection person avatar' });
           refs.push({ beat, frame: start, assetId: beat.connection.left.museAvatar, role: 'left connection Muse avatar' });
@@ -772,7 +780,7 @@ function checkLocaleText(ctx: Ctx): void {
   for (const { beat, start } of ctx.timeline.beats) {
     if (beat.type !== 'card') continue;
     const baseHeadline = getCardHeadline(beat, ctx.format.id);
-    if (!baseHeadline.trim() || filled(overrides?.strings[`card:${beat.id}`])) continue;
+    if (!baseHeadline.replaceAll('{{wordmark}}', '').trim() || filled(overrides?.strings[`card:${beat.id}`])) continue;
     add(ctx, {
       id: `locale-missing-text:card:${beat.id}:${locale}`,
       severity: 'warning',

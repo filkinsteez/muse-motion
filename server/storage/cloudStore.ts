@@ -265,8 +265,9 @@ function mapRenderJobRow(row: RenderJobRow): StoredRenderJob {
 function makeCloudProjectStore(sql: SqlRunner): ProjectStore {
   return {
     async list(): Promise<ExtendedProjectSummary[]> {
-      const rows = await sql.query<Omit<ProjectRow, 'data'>>(
-        `SELECT id, name, owner_id, visibility, is_template, revision, created_at, updated_at
+      const rows = await sql.query<Omit<ProjectRow, 'data'> & { archived: boolean }>(
+        `SELECT id, name, owner_id, visibility, is_template, revision, created_at, updated_at,
+                data->'archived' = 'true'::jsonb AS archived
          FROM projects
          ORDER BY is_template DESC, updated_at DESC, id ASC`,
       );
@@ -277,6 +278,7 @@ function makeCloudProjectStore(sql: SqlRunner): ProjectStore {
         revision: row.revision,
         updatedAt: asIso(row.updated_at),
         isTemplate: row.is_template,
+        ...(row.archived ? { archived: true } : {}),
         ownerId: row.owner_id,
         visibility: row.visibility,
       }));
@@ -309,6 +311,7 @@ function makeCloudProjectStore(sql: SqlRunner): ProjectStore {
         input.fromId !== undefined
           ? structuredClone(await this.get(input.fromId))
           : createEmptyProject(name);
+      delete base.archived;
       const now = new Date().toISOString();
       const slug = slugify(name) || 'project';
 

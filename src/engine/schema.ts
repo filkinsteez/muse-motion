@@ -1,14 +1,40 @@
 import { z } from 'zod';
+import { COLLABORATOR_STEP_IDS, type CollaboratorStepId } from '../compositions/space/figmaSkiTripCollaborators/steps.js';
 import { SPACE_IDS, type SpaceId } from '../compositions/space/spaces.js';
+import { CUBIC_BEZIER_PATTERN, CUBIC_BEZIER_Y_RANGE, isCubicBezierEasing } from './easing.js';
 
-export type { SpaceId };
+export type { CollaboratorStepId, SpaceId };
 
 export const SCHEMA_VERSION = 1;
 
 export type FormatId = '9x16' | '16x9' | '4x5';
 export type Locale = string; // BCP-47, e.g. 'en-US', 'ja-JP'
 export type Frame = number; // integer frames at project fps
-export type Easing = 'linear' | 'easeInCubic' | 'easeOutCubic' | 'easeInOutCubic' | 'easeOutQuint' | 'easeOutExpo';
+export type EasingPreset =
+  | 'linear'
+  | 'easeInCubic'
+  | 'easeOutCubic'
+  | 'easeInOutCubic'
+  | 'easeInOutSine'
+  | 'easeInOutSoft'
+  | 'easeOutQuint'
+  | 'easeOutExpo';
+export const EASING_PRESETS = [
+  'linear',
+  'easeInCubic',
+  'easeOutCubic',
+  'easeInOutCubic',
+  'easeInOutSine',
+  'easeInOutSoft',
+  'easeOutQuint',
+  'easeOutExpo',
+] as const satisfies readonly EasingPreset[];
+/**
+ * Custom timing curve in CSS syntax, e.g. `cubic-bezier(0.6, 0, 0.5, 1)`: x1, x2 in [0, 1]; y1, y2 in [-1, 2] so a
+ * curve can overshoot (see `parseCubicBezier`).
+ */
+export type CubicBezierEasing = `cubic-bezier(${string})`;
+export type Easing = EasingPreset | CubicBezierEasing;
 
 export interface Rect { x: number; y: number; width: number; height: number }
 export interface Point { x: number; y: number }
@@ -19,10 +45,12 @@ export interface DeviceSpec { screen: Rect & { radius: number }; glassPath?: str
 
 export interface Asset {
   id: string;
-  kind: 'image' | 'video' | 'audio' | 'avatar' | 'device';
+  kind: 'image' | 'video' | 'audio' | 'avatar' | 'device' | 'lottie';
   path: string; // repo-relative, no spaces, e.g. 'assets/plates/x.mov'
   proxyPath?: string; // repo-relative H.264 preview proxy (videos)
   width?: number; height?: number; fps?: number; durationSec?: number; frameCount?: number; hasAudio?: boolean;
+  /** Box (asset px) of the visible content on its settled final frame, e.g. a padded Lottie canvas; inline wordmarks lay out to it. */
+  contentBox?: Rect;
   edgeColor?: string; // '#rrggbb' sampled from the border; letterbox fill
   device?: DeviceSpec; // kind === 'device'
   placeholder?: boolean; // stand-in, not approved
@@ -79,10 +107,17 @@ export interface Conversation { id: string; title?: string; variant: 'agent-agen
 export const THREAD_TEMPLATES = ['conversationHistory', 'museChat'] as const;
 export type ThreadTemplate = (typeof THREAD_TEMPLATES)[number];
 
+/** One tap of a scripted space flow: the space-clock frame the finger lands, and how long the UI's answer runs. */
+export interface SpaceFlowCue {
+  id: CollaboratorStepId;
+  atFrame: Frame;
+  durationFrames?: Frame;
+}
+
 // atFrame is beat-relative; the active state is the last with atFrame <= beat frame (hard cuts).
 export type ScreenState =
   | { kind: 'image'; atFrame: Frame; asset: string; fit?: 'cover' | 'contain' | 'top' }
-  | { kind: 'video'; atFrame: Frame; asset: string; trimInFrame?: Frame }
+  | { kind: 'video'; atFrame: Frame; asset: string; trimInFrame?: Frame; playbackRate?: number }
   | {
       kind: 'thread';
       atFrame: Frame;
@@ -115,7 +150,13 @@ export type ScreenState =
       animate?: boolean;
       /** Optional toggle for spaces that support member portrait photos (default true; false shows circular initial badges). */
       showHumanPhotos?: boolean;
+      /** Optional toggle for figma-friends-trip (default true; false keeps the clean 161:1410 trip plan without "3 invitations sent"). */
+      showInvitations?: boolean;
+      /** figma-ski-trip-collaborators only: per-step tap timing; omitted steps keep their default timing. */
+      flow?: SpaceFlowCue[];
       placeholderReason?: string;
+      /** Dissolves in over the previous screen state across this many frames from `atFrame`, inside the screen only (default 0 = hard cut). */
+      crossfadeFrames?: Frame;
     } // space defaults to 'field-notebook'
   | { kind: 'placeholder'; atFrame: Frame; title: string; body?: string };
 
@@ -194,6 +235,16 @@ export interface Phone3DKeyframePose {
   opacity?: number;
 }
 
+/**
+ * How chained keyframe poses connect.
+ * - `eased` (default): every pose eases to a full stop on its target.
+ * - `smooth`: poses that start at or before the previous pose's end form one glide that passes through each target
+ *   at that pose's end frame without stopping, timed by the first pose's easing. A gap between poses is still a
+ *   dead-still hold, and a lone pose plays exactly as in `eased`.
+ */
+export type PoseInterpolation = 'eased' | 'smooth';
+export const POSE_INTERPOLATIONS = ['eased', 'smooth'] as const satisfies readonly PoseInterpolation[];
+
 export interface Phone3DTurn {
   yawStartDeg?: number;
   yawEndDeg?: number;
@@ -230,6 +281,12 @@ export interface BeatTransition {
   /** Normalized focus point 0..1 (default 0.5, 0.5). */
   focusX?: number;
   focusY?: number;
+  /**
+   * Vertical travel at the cut as a fraction of frame height (negative = up), on the same whip curve as `zoom`.
+   * Out: the beat accelerates to `panY` on the cut; in: it starts `panY` away and settles (so an upward match cut is
+   * a negative out `panY` into a positive in `panY`). Cut speed is `5 * |panY| * frameHeight / durationFrames` px/frame.
+   */
+  panY?: number;
 }
 
 interface BeatBase {
@@ -249,6 +306,7 @@ export interface PhoneBeat extends BeatBase {
   exit?: PhoneMove; // rest → off-screen
   punchIn?: PhonePunchIn; // optional camera punch-in / zoom onto a vertical focus region
   poses?: Phone3DKeyframePose[]; // optional 3D choreography keyframe poses
+  poseInterpolation?: PoseInterpolation; // default 'eased'
   layout: Partial<Record<FormatId, PhoneRest>>;
   screen: ScreenState[];
   screenStartFrame: Frame; // beat-relative start of the screen clock; keep >= settle frame (negative on the back half of a split clip)
@@ -273,8 +331,8 @@ export interface SceneBeat extends BeatBase {
 export type ZonePart = 'head' | 'body' | 'legs';
 /** A character zone (normalized plate rect). Unlabeled zones are assigned to participants by position (see zones.ts). */
 export interface CharacterZone extends Rect { participant?: string; part?: ZonePart }
-export type CardReveal = 'words' | 'fade' | 'none';
-export const CARD_REVEALS = ['words', 'fade', 'none'] as const satisfies readonly CardReveal[];
+export type CardReveal = 'staccato' | 'words' | 'fade' | 'none';
+export const CARD_REVEALS = ['staccato', 'words', 'fade', 'none'] as const satisfies readonly CardReveal[];
 export type CardPlateStyle = 'full' | 'bubble' | 'inline';
 export const CARD_PLATE_STYLES = ['full', 'bubble', 'inline'] as const satisfies readonly CardPlateStyle[];
 export const CARD_PLATE_TREATMENTS = ['borderless', 'soft', 'framed', 'card'] as const;
@@ -320,6 +378,49 @@ export interface CardPhoneOverlay {
   screenStartFrame: Frame; // beat-relative start of the screen clock
   contactShadow?: boolean;
 }
+export const CARD_CYCLE_DIRECTIONS = ['up', 'down'] as const;
+export type CardCycleDirection = (typeof CARD_CYCLE_DIRECTIONS)[number];
+export interface CardCycleWords {
+  words: string[];
+  startFrame?: Frame;
+  holdFrames?: Frame;
+  transitionFrames?: Frame;
+  easing?: Easing;
+  direction?: CardCycleDirection;
+  color?: string;
+}
+export interface CardFadeOut {
+  startFrame: Frame;
+  durationFrames: Frame;
+  /** Target headline scale when fully faded out (default 0.96). */
+  scaleTo?: number;
+}
+/** Brand wordmark image set inline at the `{{wordmark}}` token, scaled so its cap height matches the headline's. */
+export interface CardWordmark {
+  /** Image or Lottie asset id (an SVG keeps the wordmark crisp at any size; a Lottie plays from its staccato slot and holds its last frame). */
+  asset: string;
+  /** Normalized y (0..1) of the wordmark's visual cap top inside the asset box (its `contentBox` when set; default 0). */
+  capTop?: number;
+  /** Normalized y (0..1) of the wordmark's visual baseline inside the asset box (its `contentBox` when set; default 1). */
+  baseline?: number;
+  /** Size multiplier on top of the cap-height match, anchored at the baseline (default 1). */
+  scale?: number;
+  /** Vertical nudge as a fraction of the headline font size; positive moves down (default 0). */
+  offsetY?: number;
+  /** Handwritten write-on for an image wordmark on a solid card background. */
+  writeOn?: CardWordmarkWriteOn;
+}
+/** Write-on covers for a wordmark: from beat frame `frames` (at `fps`) on, the wordmark is fully written and at rest. */
+export interface CardWordmarkWriteOn {
+  /** Image asset: one cover per frame stacked top to bottom (each the wordmark box's aspect), painted in the card background color over the strokes not yet written. */
+  cover: string;
+  /** Number of covers in `cover`. */
+  frames: number;
+  /** Cover frame rate (default: the project fps). */
+  fps?: number;
+  /** Per-cover horizontal offset as a fraction of the wordmark width (positive = right of rest), e.g. keeping the word centered as it writes. */
+  slide?: number[];
+}
 export interface CardBeat extends BeatBase {
   type: 'card';
   text: string;
@@ -333,8 +434,10 @@ export interface CardBeat extends BeatBase {
   fontScale?: number;
   /** Per-format headline size overrides (9x16, 16x9, 4x5); falls back to `fontScale` then 1. */
   fontScales?: Partial<Record<FormatId, number>>;
-  /** Text entrance style: masked word-by-word rise (default), block fade, or instant. */
+  /** Text entrance preset: crisp zero-fade staccato word pop-on, floating word-by-word rise + fade (default), block fade, or instant. */
   reveal?: CardReveal;
+  /** Beat-relative frame where the reveal begins (default 0), e.g. after a lens-warp `inTransition` settles so words never pop on mid-warp. */
+  revealStartFrame?: Frame;
   /** Optional 1- or 2-avatar / mark lockup centered above the headline. */
   mark?: CardMark;
   /** Optional animated 2D Person-to-Muse connection lockup rendered above an intro orientation headline. */
@@ -372,6 +475,12 @@ export interface CardBeat extends BeatBase {
   positions?: Partial<Record<FormatId, Point>>; // text center per format, frame px; omitted → frame center (or above plate in 'full' mode)
   /** Optional rising 3D/2D phone overlay layered with the card (e.g. top 1/3 Muse Network UI phone below the headline). */
   phone?: CardPhoneOverlay;
+  /** Optional kinetic word-cycling configuration for an inline `{{cycle}}` token in the headline. */
+  cycleWords?: CardCycleWords;
+  /** Optional brand wordmark rendered inline at a `{{wordmark}}` token in the headline. */
+  wordmark?: CardWordmark;
+  /** Optional smooth exit fade-out & subtle recession so a rising phone can enter over the centered headline. */
+  fadeOut?: CardFadeOut;
 }
 export type Beat = PhoneBeat | SceneBeat | CardBeat;
 
@@ -386,6 +495,7 @@ export interface DeviceOverlay {
   exit?: PhoneMove;
   punchIn?: PhonePunchIn;
   poses?: Phone3DKeyframePose[];
+  poseInterpolation?: PoseInterpolation; // default 'eased'
   layout: Partial<Record<FormatId, PhoneRest>>;
   screen: ScreenState[];
   screenStartFrame: Frame; // overlay-local frame
@@ -411,6 +521,7 @@ export interface ReadingSpeed { latinCps: number; cjkCps: number; minSeconds: nu
 export interface Project {
   schemaVersion: 1;
   id: string; name: string; notes?: string;
+  archived?: boolean;
   revision: number; createdAt: string; updatedAt: string;
   fps: 24 | 25 | 30 | 60;
   formats: FormatId[]; // enabled formats; first = primary
@@ -429,7 +540,17 @@ export interface Project {
 const frame = z.number().int();
 const nonNegFrame = z.number().int().min(0);
 const formatIdSchema = z.enum(['9x16', '16x9', '4x5']);
-const easingSchema = z.enum(['linear', 'easeInCubic', 'easeOutCubic', 'easeInOutCubic', 'easeOutQuint', 'easeOutExpo']);
+/** A preset name, or a custom `cubic-bezier(x1, y1, x2, y2)` curve (x in 0..1, y in -1..2). */
+export const EasingSchema = z.union([
+  z.enum(EASING_PRESETS),
+  z
+    .string()
+    .regex(CUBIC_BEZIER_PATTERN, { message: `Expected ${EASING_PRESETS.join(' | ')} or cubic-bezier(x1, y1, x2, y2)` })
+    // a malformed string already failed the regex; this only adds the range message for well-formed ones
+    .refine((s): s is CubicBezierEasing => !CUBIC_BEZIER_PATTERN.test(s) || isCubicBezierEasing(s), {
+      message: `cubic-bezier x1 and x2 must be within 0..1, y1 and y2 within ${CUBIC_BEZIER_Y_RANGE.min}..${CUBIC_BEZIER_Y_RANGE.max}`,
+    }),
+]);
 
 function perFormat<T extends z.ZodTypeAny>(schema: T) {
   return z.object({ '9x16': schema.optional(), '16x9': schema.optional(), '4x5': schema.optional() });
@@ -468,7 +589,7 @@ const deviceSpecSchema = z.object({
 
 const assetSchema = z.object({
   id: z.string().min(1),
-  kind: z.enum(['image', 'video', 'audio', 'avatar', 'device']),
+  kind: z.enum(['image', 'video', 'audio', 'avatar', 'device', 'lottie']),
   path: z.string().min(1),
   proxyPath: z.string().optional(),
   width: z.number().optional(),
@@ -477,6 +598,9 @@ const assetSchema = z.object({
   durationSec: z.number().optional(),
   frameCount: z.number().int().optional(),
   hasAudio: z.boolean().optional(),
+  contentBox: rectSchema
+    .refine((r) => r.width > 0 && r.height > 0, { message: 'contentBox needs a positive width and height' })
+    .optional(),
   edgeColor: z.string().optional(),
   device: deviceSpecSchema.optional(),
   placeholder: z.boolean().optional(),
@@ -533,7 +657,13 @@ const conversationSchema = z.object({
 
 const screenStateSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('image'), atFrame: nonNegFrame, asset: z.string(), fit: z.enum(['cover', 'contain', 'top']).optional() }),
-  z.object({ kind: z.literal('video'), atFrame: nonNegFrame, asset: z.string(), trimInFrame: nonNegFrame.optional() }),
+  z.object({
+    kind: z.literal('video'),
+    atFrame: nonNegFrame,
+    asset: z.string(),
+    trimInFrame: nonNegFrame.optional(),
+    playbackRate: z.number().positive().max(4).optional(),
+  }),
   z.object({
     kind: z.literal('thread'),
     atFrame: nonNegFrame,
@@ -558,7 +688,12 @@ const screenStateSchema = z.discriminatedUnion('kind', [
     buildStart: frame.optional(),
     animate: z.boolean().optional(),
     showHumanPhotos: z.boolean().optional(),
+    showInvitations: z.boolean().optional(),
+    flow: z
+      .array(z.object({ id: z.enum(COLLABORATOR_STEP_IDS), atFrame: nonNegFrame, durationFrames: nonNegFrame.optional() }))
+      .optional(),
     placeholderReason: z.string().optional(),
+    crossfadeFrames: nonNegFrame.optional(),
   }),
   z.object({ kind: z.literal('placeholder'), atFrame: nonNegFrame, title: z.string(), body: z.string().optional() }),
 ]);
@@ -568,7 +703,7 @@ const phoneMoveSchema = z.object({
   direction: z.enum(['bottom', 'top', 'left', 'right', 'none']),
   startFrame: nonNegFrame,
   durationFrames: nonNegFrame,
-  easing: easingSchema,
+  easing: EasingSchema,
 });
 const phonePunchInFramingSchema = z.object({
   scale: z.number().positive().optional(),
@@ -588,7 +723,7 @@ const phonePunchInSchema = z.object({
   pitchDeg: z.number().min(-90).max(90).optional(),
   rollDeg: z.number().min(-45).max(45).optional(),
   formats: perFormat(phonePunchInFramingSchema).optional(),
-  easing: easingSchema.optional(),
+  easing: EasingSchema.optional(),
   mode: z.enum(PHONE_PUNCH_IN_MODES).optional(),
   rampFrames: nonNegFrame.optional(),
   easeFrames: nonNegFrame.optional(),
@@ -615,6 +750,7 @@ const beatTransitionSchema = z.object({
   warp: z.number().min(0).max(1).optional(),
   focusX: z.number().min(0).max(1).optional(),
   focusY: z.number().min(0).max(1).optional(),
+  panY: z.number().min(-1).max(1).optional(),
 });
 
 // Shared by the phone, scene, and card beat schemas.
@@ -632,7 +768,7 @@ const phone3DKeyframePoseSchema = z.object({
   id: z.string().min(1),
   startFrame: nonNegFrame,
   durationFrames: nonNegFrame,
-  easing: easingSchema.default('easeInOutCubic'),
+  easing: EasingSchema.default('easeInOutCubic'),
   layout: perFormat(phoneRestSchema).optional(),
   yawDeg: z.number().min(-180).max(180).optional(),
   pitchDeg: z.number().min(-90).max(90).optional(),
@@ -672,6 +808,7 @@ const phoneBeatSchema = z.object({
   exit: phoneMoveSchema.optional(),
   punchIn: phonePunchInSchema.optional(),
   poses: z.array(phone3DKeyframePoseSchema).optional(),
+  poseInterpolation: z.enum(POSE_INTERPOLATIONS).optional(),
   layout: perFormat(phoneRestSchema).default({}),
   screen: z.array(screenStateSchema).default([]),
   screenStartFrame: frame.default(0),
@@ -731,6 +868,40 @@ const cardPhoneSchema = z.object({
   contactShadow: z.boolean().optional(),
 });
 
+const cardCycleWordsSchema = z.object({
+  words: z.array(z.string().min(1)).min(1),
+  startFrame: nonNegFrame.optional(),
+  holdFrames: nonNegFrame.optional(),
+  transitionFrames: nonNegFrame.optional(),
+  easing: EasingSchema.optional(),
+  direction: z.enum(CARD_CYCLE_DIRECTIONS).optional(),
+  color: z.string().optional(),
+});
+
+const cardFadeOutSchema = z.object({
+  startFrame: nonNegFrame,
+  durationFrames: nonNegFrame,
+  scaleTo: z.number().min(0.1).max(2).optional(),
+});
+
+const cardWordmarkSchema = z
+  .object({
+    asset: z.string().min(1),
+    capTop: z.number().min(0).max(1).optional(),
+    baseline: z.number().min(0).max(1).optional(),
+    scale: z.number().min(0.5).max(2).optional(),
+    offsetY: z.number().min(-0.5).max(0.5).optional(),
+    writeOn: z
+      .object({
+        cover: z.string().min(1),
+        frames: z.number().int().positive(),
+        fps: z.number().positive().optional(),
+        slide: z.array(z.number().min(-1).max(1)).optional(),
+      })
+      .optional(),
+  })
+  .refine((w) => (w.baseline ?? 1) > (w.capTop ?? 0), { message: 'wordmark baseline must sit below capTop' });
+
 const cardBeatSchema = z.object({
   ...beatBase,
   type: z.literal('card'),
@@ -742,6 +913,7 @@ const cardBeatSchema = z.object({
   fontScale: z.number().min(0.4).max(2.5).optional(),
   fontScales: perFormat(z.number().min(0.4).max(2.5)).optional(),
   reveal: z.enum(CARD_REVEALS).optional(),
+  revealStartFrame: nonNegFrame.optional(),
   mark: cardMarkSchema.optional(),
   connection: cardConnectionSchema.optional(),
   plate: z.string().optional(),
@@ -761,6 +933,9 @@ const cardBeatSchema = z.object({
   plateLayout: perFormat(plateFitSchema).optional(),
   positions: perFormat(pointSchema).optional(),
   phone: cardPhoneSchema.optional(),
+  cycleWords: cardCycleWordsSchema.optional(),
+  wordmark: cardWordmarkSchema.optional(),
+  fadeOut: cardFadeOutSchema.optional(),
 });
 
 const beatSchema = z.discriminatedUnion('type', [phoneBeatSchema, sceneBeatSchema, cardBeatSchema]);
@@ -776,6 +951,7 @@ const deviceOverlaySchema = z.object({
   exit: phoneMoveSchema.optional(),
   punchIn: phonePunchInSchema.optional(),
   poses: z.array(phone3DKeyframePoseSchema).optional(),
+  poseInterpolation: z.enum(POSE_INTERPOLATIONS).optional(),
   layout: perFormat(phoneRestSchema).default({}),
   screen: z.array(screenStateSchema).default([]),
   screenStartFrame: frame.default(0),
@@ -805,6 +981,7 @@ const projectObjectSchema = z.object({
   id: z.string().min(1),
   name: z.string(),
   notes: z.string().optional(),
+  archived: z.boolean().optional(),
   revision: z.number().int().min(0).default(0),
   createdAt: z.string().default(''),
   updatedAt: z.string().default(''),

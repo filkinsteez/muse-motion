@@ -30,6 +30,7 @@ Options:
   --no-mp4                         Skip the combined H.264 MP4
   --still 0,48                     Also save PNG stills of these timeline frames
   --audio                          Mux plate audio into the combined MP4
+  --score                          Compose and mix a procedural score for the combined MP4 and stereo WAV
   --review-overlay reels,tiktok    Also save REVIEW ONLY copies of the combined 9x16 output with that app's
                                    player UI mock burned in (${PLATFORM_IDS.join(', ')}); never deliverables
   --no-motion-blur                 Skip shutter motion blur (default: on for moving frames, 180°, 7 sub-frames)
@@ -60,6 +61,7 @@ const OPTIONS = {
   still: { type: 'string' },
   stills: { type: 'string' },
   audio: { type: 'boolean' },
+  score: { type: 'boolean' },
   'review-overlay': { type: 'string' },
   'no-motion-blur': { type: 'boolean' },
   'shutter-samples': { type: 'string' },
@@ -83,6 +85,7 @@ interface CliValues {
   still?: string;
   stills?: string;
   audio?: boolean;
+  score?: boolean;
   'review-overlay'?: string;
   'no-motion-blur'?: boolean;
   'shutter-samples'?: string;
@@ -187,6 +190,7 @@ function buildSpec(values: CliValues, project: Project, file: string, multiplePr
     frameRange: values.frames ? parseFrames(values.frames) : undefined,
     outDir,
     includePlateAudio: Boolean(values.audio),
+    score: Boolean(values.score),
     concurrency,
     reviewOverlays: parseReviewOverlays(values['review-overlay'], formats, layers),
     motionBlur: parseMotionBlur(values),

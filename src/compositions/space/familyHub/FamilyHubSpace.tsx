@@ -118,13 +118,13 @@ function PickupCard(props: { copy: FamilyHubCopy; t: number; assetUrl: AssetUrl;
           </div>
         </div>
       </div>
-      {/* One slot morphs: its fill and height interpolate, the dashed outline fades, the rows cross-fade. */}
+      {/* One slot morphs: its fill interpolates at a fixed height (zero flex reflow of lower cards), the dashed outline fades, and the rows cross-fade. */}
       <div
         data-fh="assignment"
         style={{
           position: 'relative',
           width: '100%',
-          height: lerp(ASSIGNMENT.beforeHeight, ASSIGNMENT.afterHeight, t),
+          height: ASSIGNMENT.afterHeight,
           borderRadius: ASSIGNMENT.radius,
           background: mixColor(C.unassigned.bg, C.assigned.bg, t),
           overflow: 'hidden',
@@ -144,7 +144,7 @@ function PickupCard(props: { copy: FamilyHubCopy; t: number; assetUrl: AssetUrl;
           />
         ) : null}
         {exit < 1 ? (
-          <div data-fh="unassigned" style={{ ...row(1), ...exitStyle(exit) }}>
+          <div data-fh="unassigned" style={{ ...row(0), ...exitStyle(exit) }}>
             <div
               style={{
                 width: ASSIGNMENT.mark,
@@ -460,6 +460,7 @@ export function FamilyHubSpace(props: FamilyHubSpaceProps): JSX.Element {
           position: 'relative',
           marginTop: NAV_HEIGHT,
           width: FAMILY_HUB_SCREEN.width,
+          height: FAMILY_HUB_SCREEN.height - NAV_HEIGHT,
           boxSizing: 'border-box',
           padding: `0 ${CONTENT.paddingX}px`,
           display: 'flex',

@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type { Asset, ScreenState } from '../engine/schema';
 import { resolvedBeat, update } from './actions';
 import { api, uploadAsset } from './api';
+import { measureLottieContentBox } from './lottieBounds';
 import { remapAssetReferences, sortScreenStates } from './model/edit';
 import { isTypingTarget } from './shortcuts';
 import { getState, toast } from './store';
@@ -57,7 +58,12 @@ export function uploadFiles(files: FileList | File[]): Promise<Asset[]> {
       const { promise, abort } = uploadAsset(file, undefined, (p) => patchUpload(id, { progress: p, status: p >= 1 ? 'processing' : 'uploading' }));
       useUploads.setState((s) => ({ uploads: [...s.uploads, { id, name: file.name, progress: 0, status: 'uploading', abort }] }));
       return promise.then(
-        (asset) => {
+        async (uploaded) => {
+          const contentBox =
+            uploaded.kind === 'lottie' && !uploaded.contentBox
+              ? await measureLottieContentBox(uploaded).catch(() => null)
+              : null;
+          const asset = contentBox ? { ...uploaded, contentBox } : uploaded;
           upsertAsset(asset);
           patchUpload(id, null);
           return asset;

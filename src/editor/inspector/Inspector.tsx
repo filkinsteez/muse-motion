@@ -1,17 +1,18 @@
 import { LocateFixedIcon, MessagesSquareIcon, SmartphoneIcon, TypeIcon } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Switch } from '../../components/ui/switch';
-import { CARD_DEFAULT_REVEAL_SEC } from '../../compositions/beats/CardBeat';
-import type { Beat, CardBeat, CardReveal } from '../../engine/schema';
+import { CARD_DEFAULT_REVEAL_SEC, CARD_WORDMARK_KINDS } from '../../compositions/beats/CardBeat';
+import type { Beat, CardBeat, CardReveal, CardWordmark } from '../../engine/schema';
 import { resolvedBeat } from '../actions';
 import { BEAT_TYPE_LABEL } from '../model/beats';
 import { getCardHeadline, setCardHeadline, stringKeys } from '../model/edit';
 import { useEditor, useProject } from '../store';
 import { BEAT_COLORS } from '../theme';
 import { setBeatEnabled } from '../timeline/beatOps';
-import { ColorInput, NumberInput, SecondsInput, Segmented, TextInput } from '../ui/fields';
+import { ColorInput, NumberInput, SecondsInput, SelectField, TextInput } from '../ui/fields';
 import { ErrorBoundary, FieldRow, More, PanelEmpty, PanelScroll } from '../ui/panel';
-import { editBeat, LocalizedText } from './common';
+import { cardUsesWordmark, editBeat, ensureWordmarkPreviewFrame, LocalizedText } from './common';
+import { MediaSlot } from './MediaSlot';
 import { PhoneInspector } from './PhoneInspector';
 import { SceneInspector } from './SceneInspector';
 
@@ -145,12 +146,13 @@ function CardInspector({ beat }: { beat: CardBeat }) {
         />
       </FieldRow>
       <FieldRow label="Reveal">
-        <Segmented<CardReveal>
+        <SelectField<CardReveal>
           size="sm"
-          aria-label="Reveal style"
+          aria-label="Reveal preset"
           value={beat.reveal ?? 'words'}
           options={[
-            { value: 'words', label: 'Words' },
+            { value: 'staccato', label: 'Staccato' },
+            { value: 'words', label: 'Float' },
             { value: 'fade', label: 'Fade' },
             { value: 'none', label: 'None' },
           ]}
@@ -166,6 +168,7 @@ function CardInspector({ beat }: { beat: CardBeat }) {
         <ColorInput aria-label="Background" value={beat.background} onChange={(v) => v && edit((b) => (b.background = v), 'bg')} />
         <ColorInput aria-label="Text color" value={beat.color} onChange={(v) => v && edit((b) => (b.color = v), 'color')} />
       </FieldRow>
+      {cardUsesWordmark(beat) && <CardWordmarkFields beat={beat} />}
       {beat.plateStyle === 'inline' && (
         <FieldRow label="Show inline pills">
           <Switch
@@ -194,6 +197,78 @@ function CardInspector({ beat }: { beat: CardBeat }) {
           </FieldRow>
         )}
       </More>
+    </div>
+  );
+}
+
+function CardWordmarkFields({ beat }: { beat: CardBeat }) {
+  const wordmark = beat.wordmark;
+  const setWordmark = (fn: (w: CardWordmark) => void, key: string) => {
+    ensureWordmarkPreviewFrame(beat.id);
+    editBeat<CardBeat>(
+      beat.id,
+      (b) => {
+        if (!b.wordmark) return;
+        const next = { ...b.wordmark };
+        fn(next);
+        b.wordmark = next;
+      },
+      `wordmark:${key}`,
+    );
+  };
+  return (
+    <div className="flex flex-col gap-2" data-testid="card-wordmark-fields">
+      <FieldRow label="Wordmark">
+        <MediaSlot
+          testId="card-wordmark-slot"
+          assetId={wordmark?.asset}
+          kinds={[...CARD_WORDMARK_KINDS]}
+          emptyLabel="Choose wordmark image or Lottie"
+          detail={wordmark ? undefined : 'Fills the {{wordmark}} token'}
+          onAssign={(a) => editBeat<CardBeat>(beat.id, (b) => (b.wordmark = { ...(b.wordmark ?? {}), asset: a.id }))}
+        />
+      </FieldRow>
+      {wordmark && (
+        <>
+          <FieldRow label="Wordmark size">
+            <NumberInput
+              aria-label="Wordmark size (%)"
+              size="sm"
+              value={Math.round((wordmark.scale ?? 1) * 100)}
+              min={50}
+              max={200}
+              step={1}
+              suffix="%"
+              onChange={(pct) =>
+                setWordmark((w) => {
+                  const next = Math.max(0.5, Math.min(2, Math.round(pct) / 100));
+                  if (Math.abs(next - 1) < 0.001) delete w.scale;
+                  else w.scale = next;
+                }, 'scale')
+              }
+            />
+          </FieldRow>
+          <FieldRow label="Wordmark offset">
+            <NumberInput
+              aria-label="Wordmark vertical offset (% of headline size)"
+              size="sm"
+              value={Math.round((wordmark.offsetY ?? 0) * 1000) / 10}
+              min={-50}
+              max={50}
+              step={0.5}
+              precision={1}
+              suffix="%"
+              onChange={(pct) =>
+                setWordmark((w) => {
+                  const next = Math.max(-0.5, Math.min(0.5, Math.round(pct * 10) / 1000));
+                  if (Math.abs(next) < 0.0005) delete w.offsetY;
+                  else w.offsetY = next;
+                }, 'offsetY')
+              }
+            />
+          </FieldRow>
+        </>
+      )}
     </div>
   );
 }

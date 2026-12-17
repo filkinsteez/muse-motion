@@ -1,14 +1,14 @@
 import type { FormatSpec } from '../../engine/formats';
 import type { Anchor, FormatId, Locale, Participant, Project } from '../../engine/schema';
 import { getAsset, resolveParticipant, type ResolvedLine } from '../../engine/timeline';
-import { formatSafeRect, speakerAnchor } from '../layout/bubbleLayout';
+import { formatSafeRect, lineVisibleFrom, speakerAnchor } from '../layout/bubbleLayout';
 import { AVATAR_CROPS, type AvatarCrop } from '../thread/museChat/tokens';
 
 /** Everything that determines one bubble block's size and look. */
 export interface BubbleSpec {
   id: string;
   text: string;
-  /** Speaker label above the pill; omitted when labels are off or empty. */
+  /** Speaker label above the pill; omitted when labels are off, empty, or a consecutive same-speaker follow-up. */
   label?: string;
   /** Optional circular human-owner portrait anchoring the top-left notched corner badge. */
   ownerAvatar?: { path: string; crop?: AvatarCrop };
@@ -54,9 +54,24 @@ export function bubbleSpecs(
   speakerAvatars = true,
 ): BubbleSpec[] {
   const safeWidth = formatSafeRect(format).width;
-  return bubbleLines(lines).map((line) => {
+  const visible = bubbleLines(lines);
+  const ordered = visible
+    .map((line, order) => ({ line, order }))
+    .sort((a, b) => a.line.inFrame - b.line.inFrame || a.line.index - b.line.index || a.order - b.order)
+    .map(({ line }) => line);
+
+  const followUpLines = new Set<ResolvedLine>();
+  for (let i = 1; i < ordered.length; i++) {
+    const prev = ordered[i - 1]!;
+    const line = ordered[i]!;
+    if (prev.speaker.id === line.speaker.id && prev.outFrame > lineVisibleFrom(line) && line.showAvatar !== true) {
+      followUpLines.add(line);
+    }
+  }
+
+  return visible.map((line) => {
     const anchor = speakerAnchor(line, participants, format);
-    const label = speakerLabels && line.speaker.ownerLabel.trim() ? line.speaker.ownerLabel : undefined;
+    const label = speakerLabels && !followUpLines.has(line) && line.speaker.ownerLabel.trim() ? line.speaker.ownerLabel : undefined;
     const showAvatar = line.showAvatar ?? speakerAvatars;
     const ownerAsset = showAvatar && label && project && line.speaker.ownerAvatar ? getAsset(project, line.speaker.ownerAvatar) : undefined;
     const ownerAvatar = ownerAsset ? { path: ownerAsset.path, crop: AVATAR_CROPS[ownerAsset.path] } : undefined;

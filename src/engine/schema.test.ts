@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { createEmptyProject } from './defaults';
-import { migrateProject, parseProject, safeParseProject } from './schema';
+import { migrateProject, parseProject, safeParseProject, type PhoneBeat } from './schema';
 
 const fixture = JSON.parse(readFileSync(new URL('../../projects/parents-school-pickup.muse.json', import.meta.url), 'utf8'));
 
@@ -11,7 +11,7 @@ describe('schema', () => {
     expect(project.id).toBe('parents-school-pickup');
     expect(project.fps).toBe(24);
     expect(project.formats).toEqual(['9x16', '16x9', '4x5']);
-    expect(project.beats.map((b) => b.id)).toEqual(['intro-connect', 'request-phone', 'agents-scene', 'payoff-phone', 'end-card']);
+    expect(project.beats.map((b) => b.id)).toEqual(['intro-connect', 'request-phone', 'agents-scene', 'payoff-phone', 'end-card', 'muse-endcard']);
     const plate = project.assets.find((a) => a.id === 'plate-hamster-dog');
     expect(plate).toMatchObject({ kind: 'video', width: 3852, height: 2152, fps: 24, frameCount: 241, hasAudio: true });
   });
@@ -72,6 +72,55 @@ describe('schema', () => {
     }
     expect(() => parseProject(bad)).toThrow(/Invalid project/);
     expect(() => parseProject('nope')).toThrow();
+  });
+
+  it('round-trips custom cubic-bezier easings on every easing field and rejects malformed or out-of-range curves', () => {
+    const curve = 'cubic-bezier(0.34, 1.56, 0.64, 1)';
+    const spaced = 'cubic-bezier(.2,-0.5, 0.8 ,1.5)';
+    const raw = {
+      id: 'curves',
+      name: 'Curves',
+      beats: [
+        {
+          id: 'p',
+          type: 'phone',
+          durationFrames: 96,
+          entrance: { direction: 'bottom', startFrame: 0, durationFrames: 18, easing: curve },
+          exit: { direction: 'bottom', startFrame: 80, durationFrames: 12, easing: 'easeInCubic' },
+          punchIn: { startFrame: 40, durationFrames: 20, scale: 1.4, easing: spaced },
+          poses: [{ id: 'pose', startFrame: 24, durationFrames: 24, easing: 'cubic-bezier(0, 0, 1, 1)' }],
+        },
+        {
+          id: 'c',
+          type: 'card',
+          durationFrames: 48,
+          text: 'Hi',
+          background: '#FFFFFF',
+          color: '#111112',
+          cycleWords: { words: ['a', 'b'], easing: curve },
+        },
+      ],
+    };
+    const project = parseProject(raw);
+    const phone = project.beats[0] as PhoneBeat;
+    expect(phone.entrance.easing).toBe(curve);
+    expect(phone.exit?.easing).toBe('easeInCubic');
+    expect(phone.punchIn?.easing).toBe(spaced);
+    expect(phone.poses?.[0]?.easing).toBe('cubic-bezier(0, 0, 1, 1)');
+    expect(parseProject(JSON.parse(JSON.stringify(project)))).toEqual(project);
+
+    const withEntrance = (easing: unknown) => {
+      const bad = structuredClone(raw);
+      bad.beats[0]!.entrance!.easing = easing as string;
+      return safeParseProject(bad);
+    };
+    for (const easing of ['cubic-bezier(1.2, 0, 0.5, 1)', 'cubic-bezier(0.5, 2.5, 0.5, 1)', 'cubic-bezier(0.5, 0, 0.5)', 'easeOutBack', 3]) {
+      const result = withEntrance(easing);
+      expect(result.ok, String(easing)).toBe(false);
+      if (!result.ok) expect(result.error).toContain('beats.0.entrance.easing');
+    }
+    const outOfRange = withEntrance('cubic-bezier(1.2, 0, 0.5, 1)');
+    if (!outOfRange.ok) expect(outOfRange.error).toMatch(/x1 and x2 must be within 0\.\.1/);
   });
 
   it('parses a match punch-in and rejects bad punch-in settings', () => {

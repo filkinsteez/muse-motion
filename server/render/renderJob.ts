@@ -6,10 +6,11 @@ import type { Browser } from 'playwright';
 import type { FontStatus, FrameSourceMap, LayerId, RenderJobSpec, RenderProgress, RenderResult, Warning } from '../../src/engine/contracts';
 import { getFormat, type FormatSpec } from '../../src/engine/formats';
 import { parseProject, type Frame, type Locale, type Project } from '../../src/engine/schema';
-import { buildTimeline, getAsset, type Timeline } from '../../src/engine/timeline';
+import { buildTimeline, getAsset, resolveScenePlate, type Timeline } from '../../src/engine/timeline';
 import { validate } from '../../src/engine/validate';
 import { PLATFORM_LABELS, PLATFORM_SAFE_ZONES, type PlatformId } from '../../src/overlays/platform/platforms';
 import { probeMedia } from '../media/ffmpeg';
+import { renderScore, type RenderedScore } from '../audio/renderScore';
 import { ensureFrameSources } from '../media/frames';
 import { RenderCancelledError, errorMessage, isAbortError, linkedAbortController, throwIfAborted } from './abort';
 import { BlendQueue, createBlender, type Blender } from './blendPool';
@@ -89,6 +90,7 @@ interface JobContext {
   assetUses: AssetUse[];
   assetFiles: Map<string, AssetFileInfo>;
   audio: AudioClip[];
+  scores: Map<Locale, RenderedScore>;
   /** Shutter blends for motion-blurred frames; absent when blur is off or nothing moves. */
   blends: BlendQueue | undefined;
   signal: AbortSignal | undefined;
@@ -202,13 +204,14 @@ async function loadProject(projectPath: string): Promise<{ project: Project; abs
 }
 
 /** Each scene beat's plate audio placed at the beat's offset in the output. */
-async function plateAudioClips(project: Project, timeline: Timeline, range: [Frame, Frame]): Promise<AudioClip[]> {
+async function plateAudioClips(project: Project, timeline: Timeline, range: [Frame, Frame], locale?: Locale): Promise<AudioClip[]> {
   const fps = project.fps;
   const hasAudio = new Map<string, boolean>();
   const clips: AudioClip[] = [];
   for (const rb of timeline.beats) {
     if (rb.beat.type !== 'scene') continue;
-    const asset = getAsset(project, rb.beat.plate);
+    const plate = locale ? resolveScenePlate(rb.beat, locale) : { assetId: rb.beat.plate, trimInFrame: rb.beat.plateTrimInFrame ?? 0 };
+    const asset = getAsset(project, plate.assetId);
     if (asset?.kind !== 'video') continue;
     const abs = resolveRepoPath(asset.path);
     if (!hasAudio.has(abs)) hasAudio.set(abs, await probeMedia(abs).then((p) => p.hasAudio, () => false));
@@ -216,8 +219,7 @@ async function plateAudioClips(project: Project, timeline: Timeline, range: [Fra
     const start = Math.max(rb.start, range[0]);
     const end = Math.min(rb.end, range[1]);
     if (end <= start) continue;
-    const trim = rb.beat.plateTrimInFrame ?? 0;
-    clips.push({ path: abs, sourceStartSec: (trim + start - rb.start) / fps, durationSec: (end - start) / fps, offsetSec: (start - range[0]) / fps });
+    clips.push({ path: abs, sourceStartSec: (plate.trimInFrame + start - rb.start) / fps, durationSec: (end - start) / fps, offsetSec: (start - range[0]) / fps });
   }
   return clips;
 }
@@ -583,6 +585,15 @@ class OutputRenderer {
       const outputs: string[] = [];
       const manifestOutputs: ManifestOutputs = {};
       const sequence = { startNumber: ctx.range[0], frameCount, fps };
+      const score = !overlay && plan.sequence ? ctx.scores.get(locale) : undefined;
+      let audio = ctx.audio;
+      if (score) {
+        const wav = path.join(dir, `${name}.wav`);
+        await fs.copyFile(score.file, wav);
+        manifestOutputs.wav = path.basename(wav);
+        outputs.push(wav);
+        audio = [{ path: wav, sourceStartSec: 0, durationSec: frameCount / fps, offsetSec: 0 }];
+      }
       let withAudio = false;
 
       if (overlay && ctx.spec.outputs.prores && plan.sequence) {
@@ -598,9 +609,10 @@ class OutputRenderer {
       }
       if (!overlay && plan.sequence) {
         const mp4 = path.join(dir, `${name}.mp4`);
-        withAudio = ctx.audio.length > 0;
-        ctx.emit({ phase: 'encoding', format: format.id, layer, locale, message: `${name}.mp4 (H.264${withAudio ? ', plate audio' : ''})` });
-        await encodeMp4({ ...sequence, pattern: path.join(tempDir, framePattern(name, 'jpg')) }, mp4, { audio: ctx.audio, title: name, signal });
+        withAudio = audio.length > 0;
+        const soundtrack = score ? ', procedural score' : withAudio ? ', plate audio' : '';
+        ctx.emit({ phase: 'encoding', format: format.id, layer, locale, message: `${name}.mp4 (H.264${soundtrack})` });
+        await encodeMp4({ ...sequence, pattern: path.join(tempDir, framePattern(name, 'jpg')) }, mp4, { audio, title: name, signal });
         outputs.push(mp4);
         manifestOutputs.mp4 = path.basename(mp4);
       }
@@ -633,7 +645,7 @@ class OutputRenderer {
           const mp4 = path.join(dir, `${review.name}.mp4`);
           ctx.emit({ phase: 'encoding', format: format.id, layer, locale, review: review.platform, message: `${review.name}.mp4 (H.264, REVIEW ONLY: ${label} UI burned in)` });
           await encodeMp4({ ...sequence, pattern: path.join(review.tempDir, framePattern(review.name, 'jpg')) }, mp4, {
-            audio: ctx.audio,
+            audio,
             title: `${review.name} (review only, not a deliverable)`,
             signal,
           });
@@ -683,6 +695,7 @@ class OutputRenderer {
         validation: { bubbleBoxes: validation.bubbleBoxes },
         fonts,
         outputs: manifestOutputs,
+        score: score?.metadata,
         review: reviewCopies.length ? { reviewOnly: true, deliverable: false, note: REVIEW_NOTE, copies: reviewCopies } : undefined,
         encoding: {
           ...(manifestOutputs.prores ? { prores: PRORES_SETTINGS } : {}),
@@ -799,7 +812,10 @@ export async function runRenderJob(
       frameSourcesUrl: repoUrlPath(frameSourcesFile),
       assetUses,
       assetFiles: await statAssetFiles(project, assetUses, REPO_ROOT),
-      audio: resolved.includePlateAudio && resolved.layers.includes('combined') ? await plateAudioClips(project, timeline, range) : [],
+      audio: resolved.includePlateAudio && !resolved.score && resolved.layers.includes('combined')
+        ? await plateAudioClips(project, timeline, range)
+        : [],
+      scores: new Map(),
       blends: undefined,
       signal,
       emit,
@@ -819,7 +835,15 @@ export async function runRenderJob(
         message: created.note ?? `Motion blur: ${mb.shutterAngle}° shutter, ${mb.samples} sub-frames per moving frame, blended on ${blender.threads} worker threads`,
       });
     }
-    if (resolved.includePlateAudio && resolved.layers.includes('combined') && !ctx.audio.length) {
+    if (resolved.score) {
+      for (const [index, locale] of resolved.locales.entries()) {
+        throwIfAborted(signal);
+        emit({ phase: 'preparing', locale, message: `Composing and mixing the ${locale} score` });
+        const plates = resolved.includePlateAudio ? await plateAudioClips(project, timeline, [0, timeline.durationFrames], locale) : [];
+        const score = await renderScore(project, timeline, locale, range, path.join(jobDir, 'audio-' + index), plates, signal);
+        ctx.scores.set(locale, score);
+      }
+    } else if (resolved.includePlateAudio && resolved.layers.includes('combined') && !ctx.audio.length) {
       emit({ phase: 'preparing', message: 'No plate audio in the rendered scene beats; the MP4 will be silent' });
     }
 

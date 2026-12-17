@@ -28,6 +28,32 @@ export function Sequence(): JSX.Element {
   }, [layers.phone, timeline, project, frame, fps, format]);
 
   if ((!resolved || !value) && sortedOverlays.length === 0) return <></>;
+  // Keep coextensive phones in the card's transform for the entire beat, including
+  // the settled hold, so the WebGL canvases stay mounted as the lens warp ends.
+  const warpCard = resolved?.beat.type === 'card' &&
+    (resolved.beat.inTransition?.kind === 'lens-warp' || resolved.beat.outTransition?.kind === 'lens-warp');
+  const cardPhones: JSX.Element[] = [];
+  const independentPhones: JSX.Element[] = [];
+  for (const item of sortedOverlays) {
+    const { overlay } = item;
+    const onCard = warpCard && overlay.startFrame === resolved.start && overlay.durationFrames === resolved.end - resolved.start;
+    const phones = onCard ? cardPhones : independentPhones;
+    phones.push(
+      <PhoneOverlayRenderer
+        key={overlay.id}
+        phoneBeat={item.phoneBeat}
+        frame={item.localFrame}
+        zIndex={item.zIndex}
+        opacity={item.opacity}
+        depthShadowStrength={item.depthShadowStrength}
+        dataAttr={{
+          'data-device-overlay': overlay.id,
+          'data-device-zindex': String(item.zIndex),
+          'data-device-depth': item.depth.toFixed(3),
+        }}
+      />,
+    );
+  }
   return (
     <>
       {resolved && value && (
@@ -40,25 +66,12 @@ export function Sequence(): JSX.Element {
           >
             <TransitionWrap beat={resolved.beat} frame={beatFrame} durationFrames={resolved.end - resolved.start}>
               <BeatView beat={resolved.beat} layers={layers} />
+              {cardPhones}
             </TransitionWrap>
           </div>
         </BeatContext.Provider>
       )}
-      {sortedOverlays.map((item) => (
-        <PhoneOverlayRenderer
-          key={item.overlay.id}
-          phoneBeat={item.phoneBeat}
-          frame={item.localFrame}
-          zIndex={item.zIndex}
-          opacity={item.opacity}
-          depthShadowStrength={item.depthShadowStrength}
-          dataAttr={{
-            'data-device-overlay': item.overlay.id,
-            'data-device-zindex': String(item.zIndex),
-            'data-device-depth': item.depth.toFixed(3),
-          }}
-        />
-      ))}
+      {independentPhones}
     </>
   );
 }

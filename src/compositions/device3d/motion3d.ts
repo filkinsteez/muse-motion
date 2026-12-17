@@ -11,7 +11,8 @@ import type {
   PhonePunchIn,
   Rect,
 } from '../../engine/schema.js';
-import { clamp, EASINGS, progress } from '../../engine/easing.js';
+import { clamp, progress, resolveEasing } from '../../engine/easing.js';
+import { monotoneCubic } from '../../engine/spline.js';
 import { deviceOverlayAsPhoneBeat } from '../../engine/timeline.js';
 import {
   matchBlendedEase,
@@ -85,6 +86,7 @@ export interface ResolvedKeyframeState {
  * Evaluates chained `Phone3DKeyframePose` transitions deterministically at `frame`.
  * Smoothly interpolates layout (`cx`, `cy`, `height`), 3D rotation (`yawDeg`, `pitchDeg`, `rollDeg`),
  * depth recession (`depth`), lateral/vertical orbital bow (`arcX`/`arcY` via `sin(π * e)`), and `opacity`.
+ * With `poseInterpolation: 'smooth'`, chained poses glide through their targets instead of stopping on each.
  */
 export function evaluateKeyframePoses(opts: {
   beat: PhoneBeat;
@@ -114,48 +116,142 @@ export function evaluateKeyframePoses(opts: {
     .map((pose, index) => ({ pose, index }))
     .sort((a, b) => a.pose.startFrame - b.pose.startFrame || a.index - b.index);
 
-  for (const { pose } of sorted) {
-    if (frame < pose.startFrame) break;
-    const poseLayout = pose.layout?.[format.id];
-    const target: ResolvedKeyframeState = {
-      cx: poseLayout?.cx ?? state.cx,
-      cy: poseLayout?.cy ?? state.cy,
-      height: poseLayout?.height ?? state.height,
-      yawDeg: pose.yawDeg ?? state.yawDeg,
-      pitchDeg: pose.pitchDeg ?? state.pitchDeg,
-      rollDeg: pose.rollDeg ?? state.rollDeg,
-      depth: pose.depth ?? state.depth,
-      opacity: clamp(pose.opacity ?? state.opacity, 0, 1),
-      activePoseId: pose.id,
-    };
-
-    if (pose.durationFrames <= 0 || frame >= pose.startFrame + pose.durationFrames) {
-      state = target;
-      continue;
+  const interpolation = beat.poseInterpolation ?? 'eased';
+  switch (interpolation) {
+    case 'eased':
+      for (const { pose } of sorted) {
+        if (frame < pose.startFrame) break;
+        state = easedPoseState(state, pose, frame, format);
+      }
+      return state;
+    case 'smooth':
+      for (const run of smoothPoseRuns(sorted.map(({ pose }) => pose))) {
+        if (frame < run[0]!.startFrame) break;
+        state = run.length === 1 ? easedPoseState(state, run[0]!, frame, format) : smoothRunState(state, run, frame, format);
+      }
+      return state;
+    default: {
+      const unhandled: never = interpolation;
+      throw new Error(`Unknown pose interpolation: ${String(unhandled)}`);
     }
+  }
+}
 
-    const t = clamp((frame - pose.startFrame) / pose.durationFrames, 0, 1);
-    const e = EASINGS[pose.easing](t);
-    const bow = Math.sin(Math.PI * e);
-    const height = state.height + (target.height - state.height) * e;
-    const phoneWidth = height * PHONE_3D_ASPECT;
-    const cx = state.cx + (target.cx - state.cx) * e + (pose.arcX ?? 0) * phoneWidth * bow;
-    const cy = state.cy + (target.cy - state.cy) * e + (pose.arcY ?? 0) * height * bow;
+/** Where `pose` takes the phone from `state`: channels the pose leaves unset keep their current value. */
+function poseTarget(state: ResolvedKeyframeState, pose: Phone3DKeyframePose, format: FormatSpec): ResolvedKeyframeState {
+  const poseLayout = pose.layout?.[format.id];
+  return {
+    cx: poseLayout?.cx ?? state.cx,
+    cy: poseLayout?.cy ?? state.cy,
+    height: poseLayout?.height ?? state.height,
+    yawDeg: pose.yawDeg ?? state.yawDeg,
+    pitchDeg: pose.pitchDeg ?? state.pitchDeg,
+    rollDeg: pose.rollDeg ?? state.rollDeg,
+    depth: pose.depth ?? state.depth,
+    opacity: clamp(pose.opacity ?? state.opacity, 0, 1),
+    activePoseId: pose.id,
+  };
+}
 
-    state = {
-      cx,
-      cy,
-      height,
-      yawDeg: state.yawDeg + (target.yawDeg - state.yawDeg) * e,
-      pitchDeg: state.pitchDeg + (target.pitchDeg - state.pitchDeg) * e,
-      rollDeg: state.rollDeg + (target.rollDeg - state.rollDeg) * e,
-      depth: state.depth + (target.depth - state.depth) * e,
-      opacity: clamp(state.opacity + (target.opacity - state.opacity) * e, 0, 1),
-      activePoseId: pose.id,
-    };
+/** One pose eased from `state` to its target, stopping dead on arrival. */
+function easedPoseState(state: ResolvedKeyframeState, pose: Phone3DKeyframePose, frame: Frame, format: FormatSpec): ResolvedKeyframeState {
+  const target = poseTarget(state, pose, format);
+  if (pose.durationFrames <= 0 || frame >= pose.startFrame + pose.durationFrames) return target;
+
+  const t = clamp((frame - pose.startFrame) / pose.durationFrames, 0, 1);
+  const e = resolveEasing(pose.easing)(t);
+  const bow = Math.sin(Math.PI * e);
+  const height = state.height + (target.height - state.height) * e;
+  const phoneWidth = height * PHONE_3D_ASPECT;
+  const cx = state.cx + (target.cx - state.cx) * e + (pose.arcX ?? 0) * phoneWidth * bow;
+  const cy = state.cy + (target.cy - state.cy) * e + (pose.arcY ?? 0) * height * bow;
+
+  return {
+    cx,
+    cy,
+    height,
+    yawDeg: state.yawDeg + (target.yawDeg - state.yawDeg) * e,
+    pitchDeg: state.pitchDeg + (target.pitchDeg - state.pitchDeg) * e,
+    rollDeg: state.rollDeg + (target.rollDeg - state.rollDeg) * e,
+    depth: state.depth + (target.depth - state.depth) * e,
+    opacity: clamp(state.opacity + (target.opacity - state.opacity) * e, 0, 1),
+    activePoseId: pose.id,
+  };
+}
+
+const SPLINE_CHANNELS = ['cx', 'cy', 'height', 'yawDeg', 'pitchDeg', 'rollDeg', 'depth', 'opacity'] as const;
+
+/**
+ * Groups start-sorted poses into smooth runs: a pose joins the run before it when it starts at or before that run's
+ * end and finishes after it. Zero-duration poses (cuts) and poses after a gap start a new run.
+ */
+export function smoothPoseRuns(sorted: readonly Phone3DKeyframePose[]): Phone3DKeyframePose[][] {
+  const runs: Phone3DKeyframePose[][] = [];
+  for (const pose of sorted) {
+    const run = runs[runs.length - 1];
+    const last = run?.[run.length - 1];
+    const lastEnd = last ? last.startFrame + last.durationFrames : 0;
+    const joins =
+      run !== undefined &&
+      last !== undefined &&
+      last.durationFrames > 0 &&
+      pose.durationFrames > 0 &&
+      pose.startFrame <= lastEnd &&
+      pose.startFrame + pose.durationFrames > lastEnd;
+    if (joins) run.push(pose);
+    else runs.push([pose]);
+  }
+  return runs;
+}
+
+/**
+ * A chain of poses played as one glide from `state`: each pose's target is a waypoint reached exactly at that pose's
+ * end frame. Progress through the whole run follows the first pose's easing; each channel follows a monotone cubic
+ * through its waypoints in that eased progress, so velocity stays continuous at every waypoint (a channel only slows
+ * to zero where it turns around or holds) and the run starts and finishes at rest like a single eased pose.
+ */
+function smoothRunState(
+  state: ResolvedKeyframeState,
+  run: readonly Phone3DKeyframePose[],
+  frame: Frame,
+  format: FormatSpec,
+): ResolvedKeyframeState {
+  const waypoints: ResolvedKeyframeState[] = [state];
+  for (const pose of run) waypoints.push(poseTarget(waypoints[waypoints.length - 1]!, pose, format));
+  const ends = run.map((pose) => pose.startFrame + pose.durationFrames);
+  const start = run[0]!.startFrame;
+  const end = ends[ends.length - 1]!;
+  if (frame >= end) return waypoints[waypoints.length - 1]!;
+
+  const ease = resolveEasing(run[0]!.easing);
+  const knots = [0, ...ends.map((f) => ease((f - start) / (end - start)))];
+  const g = ease(clamp((frame - start) / (end - start), 0, 1));
+  const next: ResolvedKeyframeState = { ...state };
+  for (const channel of SPLINE_CHANNELS) {
+    next[channel] = monotoneCubic(
+      knots,
+      waypoints.map((w) => w[channel]),
+    )(g);
   }
 
-  return state;
+  let segment = 0;
+  while (segment < run.length - 1 && frame >= ends[segment]!) segment++;
+  const pose = run[segment]!;
+  const from = knots[segment]!;
+  const to = knots[segment + 1]!;
+  const u = to > from ? clamp((g - from) / (to - from), 0, 1) : 1;
+  // Smoothstep inside the bow keeps the arc's own velocity at zero on both waypoints.
+  const bow = Math.sin(Math.PI * u * u * (3 - 2 * u));
+  next.cx += (pose.arcX ?? 0) * next.height * PHONE_3D_ASPECT * bow;
+  next.cy += (pose.arcY ?? 0) * next.height * bow;
+  next.opacity = clamp(next.opacity, 0, 1);
+  next.activePoseId = pose.id;
+  return next;
+}
+
+/** Keyframe-pose container opacity of a phone beat at a (fractional) frame; 1 when it has no poses. */
+export function phoneBeatPoseOpacity(beat: PhoneBeat, frame: Frame, format: FormatSpec): number {
+  return evaluateKeyframePoses({ beat, frame, format, wideYaw: 0, widePitch: 0, wideRoll: 0 }).opacity;
 }
 
 function linearMove(move: PhoneMove, frame: Frame): number {
@@ -174,7 +270,7 @@ function turnEase(t: number, easing: Easing): number {
   if (easing === 'easeOutQuint' || easing === 'easeOutExpo') {
     return 1 - Math.pow(1 - t, 2.0);
   }
-  return EASINGS[easing](t);
+  return resolveEasing(easing)(t);
 }
 
 /**

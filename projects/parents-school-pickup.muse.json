@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
   "id": "parents-school-pickup",
-  "name": "Parents: school pickup",
-  "notes": "VP-aligned School Pickup Rev 13 (16:9 en-US): Two cream plush Muses firmly holding hands & waving animated Pixar studio intro plate (plate-parents-intro-holdhands v02 .mov, trim 14, true clasped interlocked inner mittens with upward joyful swing + relaxed asymmetrical wave, 0 humans, 0 pins, 0 paw pads, 0 open mouths, 0 jumping) -> lens-warp IN to 3D phone MuseChat proactive pickup alert (monogram eyebrow, zero row avatars) -> 4-beat pin-free plushduo coordination on plate-plush-duo-v7 (larger speaker labels, zero human avatars) -> lens-warp OUT to 3D phone chat confirmation (monogram eyebrow, vector thumbs-up, zero row avatars) -> clean human-free end card (inline plates toggled OFF non-destructively).",
-  "revision": 323,
+  "name": "01 · School Pickup",
+  "notes": "School pickup demo with the bundled intro and desk conversation footage.",
+  "revision": 339,
   "createdAt": "2026-12-04T19:00:00.000Z",
-  "updatedAt": "2026-12-15T14:55:00.000Z",
+  "updatedAt": "2026-12-17T17:40:34.647Z",
   "fps": 24,
   "formats": [
     "9x16",
@@ -43,78 +43,253 @@
     },
     "ja-JP": {
       "text": {
-        "request-1": "上司が木曜のお迎え時間に会議を入れました。ダンさんにお迎えをお願いできるか確認しましょうか？",
         "request-2": "はい！",
-        "pickup-1": "木曜15時のお迎え、ダンさんお願いできますか？",
+        "pickup-1": "今日の学校のお迎え、ダンにお願いできる？",
         "pickup-2": "予定は空いています。本人に確認中…",
         "pickup-3": "はい、お迎えに行けます！",
-        "pickup-4": "了解！家族カレンダーを更新。",
-        "payoff-ctx-1": "上司が木曜のお迎え時間に会議を入れました。ダンさんにお迎えをお願いできるか確認しましょうか？",
+        "pickup-4": "了解！家族のカレンダーを更新。",
         "payoff-ctx-2": "はい！",
-        "payoff-1": "ダンさんが木曜のお迎えを承諾しました。家族カレンダーを更新しました。",
-        "payoff-2": "👍"
+        "payoff-2": "👍",
+        "request-1": "お迎えの時間に大事な会議が入りました。ダンにお迎えを頼めるか聞きますか？",
+        "payoff-ctx-1": "お迎えの時間に大事な会議が入りました。ダンにお迎えを頼めるか聞きますか？",
+        "payoff-1": "ダンがお迎えに行きます。\n家族の予定を更新しました。"
       },
       "timing": {},
       "participants": {
         "you": {
+          "displayName": "マヤ",
           "ownerLabel": "あなた"
         },
         "muse-a": {
+          "displayName": "Jollybot",
           "ownerLabel": "あなたのMuse"
         },
         "muse-b": {
+          "displayName": "Nomos",
           "ownerLabel": "ダンのMuse"
         }
       },
       "strings": {
-        "card:intro-connect": "大切な人のMuseと、\nあなたのMuseをつなごう。",
         "card:intro-connect:left:person": "あなた",
         "card:intro-connect:left:muse": "あなたのMuse",
         "card:intro-connect:right:person": "ダン",
         "card:intro-connect:right:muse": "ダンのMuse",
-        "card:end-card": "Muse Networkで、\n大切な人と予定を {{plate}} ひとつに。",
         "thread:request-phone:0:title": "Muse",
         "thread:payoff-phone:0:title": "Muse",
         "thread:footer:title": "会話履歴はここまでです",
-        "thread:footer:body": "Muse同士のやり取りは上からすべて確認できます。"
+        "thread:footer:body": "Muse同士のやり取りは上からすべて確認できます。",
+        "eyebrow:payoff-1": "ダンのお迎え",
+        "eyebrow:payoff-1:highlight": "ダン",
+        "card:intro-connect": "あなたのMuseと、\n大切な人のMuseがつながる。",
+        "card:end-card": "大切な人と {{plate}} 予定をひとつに。Muse Networkで。 {{plate2}}",
+        "card:muse-endcard": "{{wordmark}}",
+        "space:intro-connect:botName": "あなたのMuse",
+        "space:intro-connect:connection1": "ダン",
+        "space:intro-connect:connection2": "お母さん",
+        "space:intro-connect:requestBody": "つながりリクエストが届きました。",
+        "space:intro-connect:spaceName": "ダン",
+        "space:intro-connect:spaceBody": "家族の共有カレンダーを更新しました。",
+        "space:intro-connect:spaceCardTitle": "家族のお迎え予定",
+        "space:intro-connect:spaceCardKind": "スペース",
+        "space:intro-connect:connectedName": "ダン",
+        "space:intro-connect:connectedBody": "Museでつながりました。",
+        "space:intro-connect:jollyName": "あなたのMuse"
       }
     },
     "de-DE": {
       "text": {
-        "request-1": "Dein Chef hat Donnerstag genau zur Abholzeit ein Meeting gebucht. Soll ich fragen, ob Dan die Kinder abholen kann?",
         "request-2": "Ja!",
-        "pickup-1": "Kann Dan Donnerstag um 15 Uhr abholen?",
+        "pickup-1": "Kann Dan heute die Kinder abholen?",
         "pickup-2": "Sein Kalender ist frei. Ich frage ihn kurz…",
         "pickup-3": "Ja, er holt die Kinder ab!",
         "pickup-4": "Super. Ich aktualisiere den Kalender.",
-        "payoff-ctx-1": "Dein Chef hat Donnerstag genau zur Abholzeit ein Meeting gebucht. Soll ich fragen, ob Dan die Kinder abholen kann?",
         "payoff-ctx-2": "Ja!",
-        "payoff-1": "Dan hat bestätigt, dass er die Kinder Donnerstag abholt. Ich habe den Familienkalender aktualisiert.",
+        "payoff-2": "👍",
+        "request-1": "Ein wichtiges Meeting fällt auf die Abholzeit. Soll ich fragen, ob Dan die Kinder abholen kann?",
+        "payoff-ctx-1": "Ein wichtiges Meeting fällt auf die Abholzeit. Soll ich fragen, ob Dan die Kinder abholen kann?",
+        "payoff-1": "Dan holt die Kinder ab.\nDer Familienkalender ist aktualisiert."
+      },
+      "timing": {},
+      "participants": {
+        "you": {
+          "displayName": "Maya",
+          "ownerLabel": "Du"
+        },
+        "muse-a": {
+          "displayName": "Jollybot",
+          "ownerLabel": "Deine Muse"
+        },
+        "muse-b": {
+          "displayName": "Nomos",
+          "ownerLabel": "Dans Muse"
+        }
+      },
+      "strings": {
+        "card:intro-connect:left:person": "Du",
+        "card:intro-connect:left:muse": "Deine Muse",
+        "card:intro-connect:right:person": "Dan",
+        "card:intro-connect:right:muse": "Dans Muse",
+        "thread:request-phone:0:title": "Muse",
+        "thread:payoff-phone:0:title": "Muse",
+        "thread:footer:title": "Ende des Gesprächsverlaufs",
+        "thread:footer:body": "Du kannst oben den gesamten Austausch zwischen euren Muses nachlesen.",
+        "eyebrow:payoff-1": "Abholen mit Dan",
+        "eyebrow:payoff-1:highlight": "Dan",
+        "card:intro-connect": "Deine Muse. Ihre Muse.\nVernetzt.",
+        "card:end-card": "Menschen {{plate}} und Pläne verbinden mit Muse Network. {{plate2}}",
+        "card:muse-endcard": "{{wordmark}}",
+        "space:intro-connect:botName": "Deine Muse",
+        "space:intro-connect:connection1": "Dan",
+        "space:intro-connect:connection2": "Mama",
+        "space:intro-connect:requestBody": "Hat dir eine Kontaktanfrage gesendet.",
+        "space:intro-connect:spaceName": "Dan",
+        "space:intro-connect:spaceBody": "Hat den Familienkalender aktualisiert.",
+        "space:intro-connect:spaceCardTitle": "Abholplan der Familie",
+        "space:intro-connect:spaceCardKind": "Bereich",
+        "space:intro-connect:connectedName": "Dan",
+        "space:intro-connect:connectedBody": "Ihr seid auf Muse vernetzt.",
+        "space:intro-connect:jollyName": "Deine Muse"
+      }
+    },
+    "en-GB": {
+      "text": {
+        "request-1": "An important meeting’s come up during the school run. Shall I ask Dan to pick up the kids?",
+        "request-2": "Yes!",
+        "pickup-1": "Can Dan do the school run today?",
+        "pickup-2": "His calendar looks free. Confirming with him…",
+        "pickup-3": "He said yes, he’ll get the kids!",
+        "pickup-4": "Great. Updating the family calendar.",
+        "payoff-ctx-1": "An important meeting’s come up during the school run. Shall I ask Dan to pick up the kids?",
+        "payoff-ctx-2": "Yes!",
+        "payoff-1": "Dan confirmed he’ll pick up the kids.\nI updated the family calendar.",
         "payoff-2": "👍"
       },
       "timing": {},
       "participants": {
         "you": {
-          "ownerLabel": "Du"
+          "displayName": "Maya",
+          "ownerLabel": "You"
         },
         "muse-a": {
-          "ownerLabel": "Deine Muse"
+          "displayName": "Jollybot",
+          "ownerLabel": "Your Muse"
         },
         "muse-b": {
-          "ownerLabel": "Dans Muse"
+          "displayName": "Nomos",
+          "ownerLabel": "Dan’s Muse"
         }
       },
       "strings": {
-        "card:intro-connect": "Verbinde deine Muse mit\nden Menschen, die dir nahestehen.",
-        "card:intro-connect:left:person": "Du",
-        "card:intro-connect:left:muse": "Deine Muse",
-        "card:intro-connect:right:person": "Dan",
-        "card:intro-connect:right:muse": "Dans Muse",
-        "card:end-card": "Gemeinsam mehr erledigen – mit Muse.",
-        "thread:request-phone:0:title": "Muse",
-        "thread:payoff-phone:0:title": "Muse",
-        "thread:footer:title": "Ende des Gesprächsverlaufs",
-        "thread:footer:body": "Du kannst oben den gesamten Austausch zwischen euren Muses nachlesen."
+        "eyebrow:payoff-1": "School run with Dan",
+        "eyebrow:payoff-1:highlight": "Dan",
+        "card:intro-connect": "Your Muse. Their Muse.\nConnected.",
+        "card:end-card": "Bring your people {{plate}} and plans together with Muse Network. {{plate2}}",
+        "card:muse-endcard": "{{wordmark}}",
+        "space:intro-connect:botName": "Your Muse",
+        "space:intro-connect:connection1": "Dan",
+        "space:intro-connect:connection2": "Mum",
+        "space:intro-connect:requestBody": "Sent you a connection request.",
+        "space:intro-connect:spaceName": "Dan",
+        "space:intro-connect:spaceBody": "Updated the shared family calendar.",
+        "space:intro-connect:spaceCardTitle": "Family School Run",
+        "space:intro-connect:spaceCardKind": "Space",
+        "space:intro-connect:connectedName": "Dan",
+        "space:intro-connect:connectedBody": "You are connected on Muse.",
+        "space:intro-connect:jollyName": "Your Muse"
+      }
+    },
+    "pt-BR": {
+      "text": {
+        "request-1": "Marcaram uma reunião importante na hora da saída da escola. Quer que eu pergunte se o Dan pode buscar as crianças?",
+        "request-2": "Sim!",
+        "pickup-1": "O Dan pode buscar as crianças hoje?",
+        "pickup-2": "A agenda dele está livre. Vou confirmar…",
+        "pickup-3": "Ele disse que sim, vai buscar as crianças!",
+        "pickup-4": "Ótimo. Vou atualizar a agenda da família.",
+        "payoff-ctx-1": "Marcaram uma reunião importante na hora da saída da escola. Quer que eu pergunte se o Dan pode buscar as crianças?",
+        "payoff-ctx-2": "Sim!",
+        "payoff-1": "O Dan vai buscar as crianças.\nAtualizei a agenda da família.",
+        "payoff-2": "👍"
+      },
+      "timing": {},
+      "participants": {
+        "you": {
+          "displayName": "Maya",
+          "ownerLabel": "Você"
+        },
+        "muse-a": {
+          "displayName": "Jollybot",
+          "ownerLabel": "Seu Muse"
+        },
+        "muse-b": {
+          "displayName": "Nomos",
+          "ownerLabel": "Muse do Dan"
+        }
+      },
+      "strings": {
+        "eyebrow:payoff-1": "Dan busca as crianças",
+        "eyebrow:payoff-1:highlight": "Dan",
+        "card:intro-connect": "Seu Muse. O Muse deles.\nConectados.",
+        "card:end-card": "Reúna sua turma {{plate}} e seus planos com o Muse Network. {{plate2}}",
+        "card:muse-endcard": "{{wordmark}}",
+        "space:intro-connect:botName": "Seu Muse",
+        "space:intro-connect:connection1": "Dan",
+        "space:intro-connect:connection2": "Mamãe",
+        "space:intro-connect:requestBody": "Enviou uma solicitação de conexão.",
+        "space:intro-connect:spaceName": "Dan",
+        "space:intro-connect:spaceBody": "Atualizou a agenda da família.",
+        "space:intro-connect:spaceCardTitle": "Saída da escola",
+        "space:intro-connect:spaceCardKind": "Espaço",
+        "space:intro-connect:connectedName": "Dan",
+        "space:intro-connect:connectedBody": "Vocês estão conectados no Muse.",
+        "space:intro-connect:jollyName": "Seu Muse"
+      }
+    },
+    "es-419": {
+      "text": {
+        "request-1": "Surgió una reunión importante a la salida de la escuela. ¿Le pregunto a Dan si puede recoger a los niños?",
+        "request-2": "¡Sí!",
+        "pickup-1": "¿Dan puede recoger a los niños hoy?",
+        "pickup-2": "Tiene la agenda libre. Le pregunto…",
+        "pickup-3": "¡Dijo que sí, él los recoge!",
+        "pickup-4": "Genial. Actualizo el calendario familiar.",
+        "payoff-ctx-1": "Surgió una reunión importante a la salida de la escuela. ¿Le pregunto a Dan si puede recoger a los niños?",
+        "payoff-ctx-2": "¡Sí!",
+        "payoff-1": "Dan confirmó que los recogerá.\nActualicé el calendario familiar.",
+        "payoff-2": "👍"
+      },
+      "timing": {},
+      "participants": {
+        "you": {
+          "displayName": "Maya",
+          "ownerLabel": "Tú"
+        },
+        "muse-a": {
+          "displayName": "Jollybot",
+          "ownerLabel": "Tu Muse"
+        },
+        "muse-b": {
+          "displayName": "Nomos",
+          "ownerLabel": "Muse de Dan"
+        }
+      },
+      "strings": {
+        "eyebrow:payoff-1": "Dan recoge a los niños",
+        "eyebrow:payoff-1:highlight": "Dan",
+        "card:intro-connect": "Tu Muse y su Muse.\nEn conexión.",
+        "card:end-card": "Reúne a tu gente {{plate}} y tus planes con Muse Network. {{plate2}}",
+        "card:muse-endcard": "{{wordmark}}",
+        "space:intro-connect:botName": "Tu Muse",
+        "space:intro-connect:connection1": "Dan",
+        "space:intro-connect:connection2": "Mamá",
+        "space:intro-connect:requestBody": "Te envió una solicitud de conexión.",
+        "space:intro-connect:spaceName": "Dan",
+        "space:intro-connect:spaceBody": "Actualizó el calendario familiar.",
+        "space:intro-connect:spaceCardTitle": "Salidas de la escuela",
+        "space:intro-connect:spaceCardKind": "Espacio",
+        "space:intro-connect:connectedName": "Dan",
+        "space:intro-connect:connectedBody": "Se conectaron en Muse.",
+        "space:intro-connect:jollyName": "Tu Muse"
       }
     }
   },
@@ -230,7 +405,6 @@
       "id": "plate-hamster-dog",
       "kind": "video",
       "path": "assets/plates/seedance-hamster-dog-21-14-02.mov",
-      "proxyPath": "cache/proxies/seedance-hamster-dog-21-14-02.mp4",
       "width": 3852,
       "height": 2152,
       "fps": 24,
@@ -250,7 +424,6 @@
       "id": "plate-plush-duo",
       "kind": "video",
       "path": "assets/plates/seedance-muse-network-2026-12-04-21-31-05.mov",
-      "proxyPath": "cache/proxies/seedance-muse-network-2026-12-04-21-31-05.mp4",
       "width": 3852,
       "height": 2152,
       "fps": 24,
@@ -527,7 +700,6 @@
       "id": "asset-zlz0v9ns",
       "kind": "video",
       "path": "assets/videos/muse-network-seedance-2-5-2026-12-05-17-14-45-3a23f9a7.mov",
-      "proxyPath": "cache/proxies/muse-network-seedance-2-5-2026-12-05-17-14-45-3a23f9a7.mp4",
       "width": 3852,
       "height": 2152,
       "fps": 24,
@@ -547,7 +719,6 @@
       "id": "plate-plush-duo-v3",
       "kind": "video",
       "path": "assets/plates/seedance-muse-network-2026-12-05-20-49-31.mov",
-      "proxyPath": "cache/proxies/seedance-muse-network-2026-12-05-20-49-31.mp4",
       "width": 3852,
       "height": 2152,
       "fps": 24,
@@ -561,106 +732,6 @@
         "originalPath": "/Users/ericfilkins/Desktop/Motion/120226 – Muse Network/Assets/Muse Network_Seedance 2.5_2026-12-05_20-49-31.mov",
         "sha256": "d7e201d3bb60c2bcf78fcfe5c8388212ab930abbdea23aed32d22e61853e1cac",
         "importedAt": "2026-12-05T20:52:34.964Z"
-      }
-    },
-    {
-      "id": "plate-parents-closing-poc",
-      "kind": "video",
-      "path": "assets/plates/mn-parents-closing-plushduo-poc.mov",
-      "proxyPath": "cache/proxies/mn-parents-closing-plushduo-poc.mp4",
-      "width": 1926,
-      "height": 1076,
-      "fps": 24,
-      "durationSec": 5.041667,
-      "frameCount": 121,
-      "hasAudio": true,
-      "edgeColor": "#ffffff",
-      "label": "Parents plushduo closing fist bump POC v4 open-eyed (Weave Seedance 2.5 1080p, 1926x1076, 5s 24fps, open eyes, chest-level fist bump, 0 tails, 0 far-shoulder paws, pure #FFFFFF edges)",
-      "source": {
-        "type": "generated",
-        "originalPath": "https://app.weavy.ai/flow/qbL7SYk1gcOv8H5X0kG2KJ#8607cc6b-e244-4fcb-b42c-614b4c11fd33",
-        "sha256": "0bb17751dd0f8cb2a7b8a17b082c3a7f672eec8dd0e05edb833c49c773b02272",
-        "importedAt": "2026-12-07T16:15:00.000Z"
-      }
-    },
-    {
-      "id": "plate-plush-duo-v5",
-      "kind": "video",
-      "path": "assets/plates/mn-parents-pickup-plushduo-v03.mov",
-      "proxyPath": "cache/proxies/mn-parents-pickup-plushduo-v03.mp4",
-      "width": 1926,
-      "height": 1076,
-      "fps": 24,
-      "durationSec": 10.041667,
-      "frameCount": 241,
-      "hasAudio": true,
-      "edgeColor": "#ffffff",
-      "label": "Parents plushduo v5 non-verbal 4-beat (Seedance 2.5 1080p, 1926x1076, 10s 24fps): wave/ask f24-60, notepad check f64-96, nod+paw lift f98-118, laptop typing f126-164, chest-level fist bump f166-186, settle f190-240; 0 open mouths, 0 tails, pure #FFFFFF edges",
-      "source": {
-        "type": "file",
-        "originalPath": "/Users/ericfilkins/Desktop/Motion/120226 – Muse Network/Assets/mn_parents_pickup_plushduo_v03_1080p.mov",
-        "sha256": "86e341d2916067f99a18bee6d41ef5920c4a2662db7ea8fe5b0b5a1c29ef3e5e",
-        "importedAt": "2026-12-09T14:21:00.000Z"
-      }
-    },
-    {
-      "id": "plate-parents-closing-pickup",
-      "kind": "video",
-      "path": "assets/plates/mn-parents-closing-pickup-v02.mov",
-      "proxyPath": "cache/proxies/mn-parents-closing-pickup-v02.mp4",
-      "width": 1926,
-      "height": 1076,
-      "fps": 24,
-      "durationSec": 5.041667,
-      "frameCount": 121,
-      "hasAudio": true,
-      "edgeColor": "#ffffff",
-      "label": "Parents school pickup action closing v02 (Seedance 2.5 1080p, 1926x1076, 5s 24fps): Your Muse (mint cap + pinned denim jacket) and Dan's Muse (sunglasses + lavender hoodie + yellow school backpack + blue lunchbox) cheerfully arriving for pickup and waving on pure #FFFFFF edges; 0 open mouths, 0 tails",
-      "source": {
-        "type": "generated",
-        "originalPath": "assets/plates/mn-parents-closing-pickup-v02.mov",
-        "sha256": "93cfbff4b11988d0a410061255a85519cefbb57f91a0acba62d2ce4603797602",
-        "importedAt": "2026-12-09T22:00:00.000Z"
-      }
-    },
-    {
-      "id": "plate-plush-duo-v6",
-      "kind": "video",
-      "path": "assets/plates/mn-parents-pickup-plushduo-v04.mov",
-      "proxyPath": "cache/proxies/mn-parents-pickup-plushduo-v04.mp4",
-      "width": 1926,
-      "height": 1076,
-      "fps": 24,
-      "durationSec": 10.041667,
-      "frameCount": 241,
-      "hasAudio": true,
-      "edgeColor": "#ffffff",
-      "label": "Parents plushduo v04 canonical non-verbal 4-beat (Seedance 2.5 1080p, 1926x1076, 10s 24fps): hold f0-32, left wave f40-68, right checks notepad f72-84, right eager double nod + paw lift f88-116, left bounce + typing f120-160, fist bump f168-180 (peak f176), settle f184-240; 0 open mouths, 0 tails, pure #FFFFFF edges",
-      "source": {
-        "type": "generated",
-        "originalPath": "assets/plates/mn-parents-pickup-plushduo-v04.mov",
-        "sha256": "f0a350bb0b9f7d270d939e3e5a4fdf83b07c7bddf745c56fb6ed6f44e186b118",
-        "importedAt": "2026-12-10T14:25:00.000Z"
-      }
-    },
-    {
-      "id": "plate-parents-closing-car",
-      "kind": "video",
-      "path": "assets/plates/mn-parents-closing-car-v03.mov",
-      "proxyPath": "cache/proxies/mn-parents-closing-car-v03.mp4",
-      "width": 1926,
-      "height": 1076,
-      "fps": 24,
-      "durationSec": 5.041667,
-      "frameCount": 121,
-      "hasAudio": true,
-      "edgeColor": "#ffffff",
-      "label": "Parents school pickup car action closing v03 canonical (Seedance 2.5 1080p, 1926x1076, 5s 24fps): Dan on RIGHT driving + happy kid on LEFT riding home from school pickup on pure #FFFFFF edges; 0 open mouths, 0 tails",
-      "source": {
-        "type": "generated",
-        "originalPath": "assets/plates/mn-parents-closing-car-v03.mov",
-        "sha256": "d4521b0978ea53879b103d967cb431cf38885018212151c0e534b5ac0527723f",
-        "importedAt": "2026-12-10T14:25:00.000Z"
       }
     },
     {
@@ -695,7 +766,6 @@
       "id": "plate-plush-duo-v7",
       "kind": "video",
       "path": "assets/plates/mn-parents-pickup-plushduo-v05.mov",
-      "proxyPath": "cache/proxies/mn-parents-pickup-plushduo-v05.mp4",
       "width": 1920,
       "height": 1080,
       "fps": 24,
@@ -712,50 +782,9 @@
       }
     },
     {
-      "id": "plate-parents-closing-people-car",
-      "kind": "video",
-      "path": "assets/plates/mn-parents-closing-people-car-v03.mov",
-      "proxyPath": "cache/proxies/mn-parents-closing-people-car-v03.mp4",
-      "width": 1920,
-      "height": 1080,
-      "fps": 24,
-      "durationSec": 5.041667,
-      "frameCount": 121,
-      "hasAudio": false,
-      "edgeColor": "#ffffff",
-      "label": "Parents school pickup happy cruising car reveal v03 (Seedance 2.5 1080p, 1920x1080, 5s 24fps): Dan & beaming kid cruising happily home in sky-blue open-top car with carefree kid wave & Dan nodding (0 fist bumps, 0 open mouths, pure #FFFFFF margins)",
-      "source": {
-        "type": "generated",
-        "originalPath": "assets/plates/stills/pickup-people-car-v2.png",
-        "sha256": "44496f4f1d3641d1f2a661de4228174c0115a742d820b8a2067b732102c4a0bb",
-        "importedAt": "2026-12-15T00:15:00.000Z"
-      }
-    },
-    {
-      "id": "plate-parents-intro-lineup",
-      "kind": "video",
-      "path": "assets/plates/mn-parents-intro-lineup-v03.mov",
-      "proxyPath": "cache/proxies/mn-parents-intro-lineup-v03.mp4",
-      "width": 1920,
-      "height": 1080,
-      "fps": 24,
-      "durationSec": 4.041667,
-      "frameCount": 97,
-      "hasAudio": false,
-      "edgeColor": "#ffffff",
-      "label": "Parents pin-free Pixar 4-character intro lineup v03 (Seedance 2.5 1080p, 1920x1080, 4s 24fps): plain pin-free blue denim jacket, grounded feet, ONE chest-level mitten fist bump, 0 paw pads, 0 open mouths, pure #FFFFFF",
-      "source": {
-        "type": "generated",
-        "originalPath": "assets/plates/stills/pickup-intro-lineup-v3.png",
-        "sha256": "a4dcc624bc382ad1cb1a7be823118d21978f2e186d0e48aaf550f6a490995613",
-        "importedAt": "2026-12-15T00:15:00.000Z"
-      }
-    },
-    {
       "id": "plate-parents-intro-holdhands",
       "kind": "video",
       "path": "assets/plates/mn-parents-intro-holdhands-v02.mov",
-      "proxyPath": "cache/proxies/mn-parents-intro-holdhands-v02.mp4",
       "width": 1920,
       "height": 1080,
       "fps": 24,
@@ -769,6 +798,39 @@
         "originalPath": "assets/plates/stills/pickup-muses-holdhands-v2.png",
         "sha256": "2a3dbc256a4cf33aaa039e42176830767ba7a0c29d24276f896f037a28375ac5",
         "importedAt": "2026-12-15T14:52:00.000Z"
+      }
+    },
+    {
+      "id": "brand-muse-wordmark-figma",
+      "kind": "image",
+      "path": "assets/brand/endcard/muse-wordmark-union.svg",
+      "width": 584.943,
+      "height": 208,
+      "label": "Muse script wordmark (Figma 7KJoATvRTQIpCjlAzWMmdw 8279:3511 › Union)",
+      "source": {
+        "type": "file"
+      }
+    },
+    {
+      "id": "brand-muse-wordmark-writeon-cover",
+      "kind": "image",
+      "path": "assets/brand/endcard/muse-wordmark-writeon-cover.png",
+      "width": 1170,
+      "height": 7904,
+      "label": "Muse wordmark write-on covers (19 × 24 fps, from Docs/muse_endcard.mp4)",
+      "source": {
+        "type": "file"
+      }
+    },
+    {
+      "id": "brand-muse-endcard-footer-16x9",
+      "kind": "image",
+      "path": "assets/brand/endcard/muse-endcard-footer-16x9.svg",
+      "width": 1920,
+      "height": 1080,
+      "label": "Muse end card footer: black, muse.ai/security-and-privacy, Meta logo (Figma 8279:3511)",
+      "source": {
+        "type": "file"
       }
     }
   ],
@@ -786,12 +848,7 @@
           "id": "request-1",
           "speaker": "muse-a",
           "text": "A big meeting just landed during school pickup. Want me to ask if Dan can get the kids?",
-          "inFrame": 0,
-          "eyebrow": {
-            "text": "School pick-up",
-            "initial": "D",
-            "avatar": "avatar-pickup-dan"
-          }
+          "inFrame": 0
         },
         {
           "id": "request-2",
@@ -814,7 +871,7 @@
         {
           "id": "pickup-1",
           "speaker": "muse-a",
-          "text": "Can Dan cover Thursday’s school pickup?",
+          "text": "Can Dan cover school pickup today?",
           "inFrame": 5,
           "positions": {
             "16x9": {
@@ -868,12 +925,7 @@
           "id": "payoff-ctx-1",
           "speaker": "muse-a",
           "text": "A big meeting just landed during school pickup. Want me to ask if Dan can get the kids?",
-          "inFrame": -100,
-          "eyebrow": {
-            "text": "School pick-up",
-            "initial": "D",
-            "avatar": "avatar-pickup-dan"
-          }
+          "inFrame": -100
         },
         {
           "id": "payoff-ctx-2",
@@ -884,11 +936,12 @@
         {
           "id": "payoff-1",
           "speaker": "muse-a",
-          "text": "Dan confirmed he’ll pick up the kids. I updated the family calendar.",
+          "text": "Dan confirmed he’ll pick up the kids.\nI updated the family calendar.",
           "inFrame": 14,
           "typing": false,
           "eyebrow": {
-            "text": "School pick-up",
+            "text": "School pickup with Dan",
+            "highlight": "Dan",
             "initial": "D",
             "avatar": "avatar-pickup-dan"
           }
@@ -920,14 +973,14 @@
       "text": "Your Muse. Their Muse.\nConnected.",
       "background": "#FFFFFF",
       "color": "#111112",
-      "fadeInFrames": 16,
+      "fadeInFrames": 18,
       "fontScale": 0.76,
       "fontScales": {
         "9x16": 0.8,
         "16x9": 0.62,
         "4x5": 0.76
       },
-      "reveal": "words",
+      "reveal": "staccato",
       "plate": "plate-parents-intro-holdhands",
       "plateStyle": "full",
       "plateTrimInFrame": 14,
@@ -1045,7 +1098,7 @@
           "sendPauseSeconds": 0.4,
           "typeVariation": 1,
           "showChatAvatars": false,
-          "showEyebrow": true,
+          "showEyebrow": false,
           "showEyebrowAvatar": false
         }
       ],
@@ -1244,23 +1297,22 @@
         "warp": 0.65
       },
       "type": "card",
-      "text": "Bring your people {{plate}} and plans together, with Muse Network. {{plate2}}",
+      "text": "Bring your people {{plate}} and plans together with Muse Network. {{plate2}}",
       "headlinesByFormat": {
-        "9x16": "Bring your people\n{{plate}} and plans\ntogether, with\nMuse Network. {{plate2}}",
-        "16x9": "Bring your people {{plate}} and plans\ntogether, with Muse Network. {{plate2}}",
-        "4x5": "Bring your people\n{{plate}} and plans\ntogether, with Muse Network. {{plate2}}"
+        "9x16": "Bring your people\n{{plate}} and plans\ntogether with\nMuse Network. {{plate2}}",
+        "16x9": "Bring your people {{plate}} and plans\ntogether with Muse Network. {{plate2}}",
+        "4x5": "Bring your people\n{{plate}} and plans\ntogether with Muse Network. {{plate2}}"
       },
       "background": "#FFFFFF",
       "color": "#111112",
-      "fadeInFrames": 16,
+      "fadeInFrames": 26,
       "fontScale": 0.86,
       "fontScales": {
         "9x16": 0.92,
         "16x9": 0.84,
         "4x5": 0.88
       },
-      "reveal": "words",
-      "plate": "plate-parents-closing-people-car",
+      "reveal": "staccato",
       "plateStyle": "inline",
       "showInlinePlates": false,
       "plateCrop": {
@@ -1278,6 +1330,67 @@
       },
       "secondaryPlateSize": 1.42,
       "secondaryPlateTrimInFrame": 150
+    },
+    {
+      "id": "muse-endcard",
+      "label": "Muse end card (wordmark write-on)",
+      "durationFrames": 43,
+      "enabled": true,
+      "type": "card",
+      "text": "{{wordmark}}",
+      "background": "#000000",
+      "color": "#FFFFFF",
+      "reveal": "none",
+      "fontScales": {
+        "16x9": 1.27
+      },
+      "positions": {
+        "16x9": {
+          "x": 960,
+          "y": 540
+        }
+      },
+      "plate": "brand-muse-endcard-footer-16x9",
+      "plateStyle": "full",
+      "plateLayout": {
+        "16x9": {
+          "mode": "cover",
+          "scale": 1,
+          "offsetX": 0,
+          "offsetY": 0,
+          "fill": "#000000"
+        }
+      },
+      "wordmark": {
+        "asset": "brand-muse-wordmark-figma",
+        "scale": 1.9942,
+        "writeOn": {
+          "cover": "brand-muse-wordmark-writeon-cover",
+          "frames": 19,
+          "fps": 24,
+          "slide": [
+            0.13336,
+            0.11302,
+            0.0853,
+            0.06571,
+            0.05073,
+            0.04152,
+            0.03274,
+            0.02696,
+            0.02033,
+            0.01621,
+            0.01305,
+            0.01016,
+            0.00749,
+            0.0045,
+            0.0045,
+            0.0016,
+            0.0015,
+            0.0015,
+            0.00096
+          ]
+        }
+      }
     }
   ],
   "deviceOverlays": []

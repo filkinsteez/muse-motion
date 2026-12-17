@@ -1,4 +1,4 @@
-import { useId, type CSSProperties, type JSX } from 'react';
+import type { CSSProperties, JSX } from 'react';
 import { EASINGS } from '../../engine/easing';
 import { span } from './familyHub/timeline';
 
@@ -69,11 +69,12 @@ export const CHECKS = {
 } as const satisfies Record<string, CheckIcon>;
 
 /**
- * A check that draws itself: the exact Figma outline is revealed through a mask whose round-capped centreline
- * grows with `t` (strokeDashoffset), so the finished frame is the asset itself. Hidden at t <= 0.
+ * A check that draws itself: strokes the rounded centerline with `strokeDashoffset` while `0 < t < 1`,
+ * then swaps cleanly to the exact Figma outline `icon.d` at `t >= 1`. Avoids SVG `<mask>` alpha-mask
+ * `saveLayer`s, which otherwise force Chromium's Skia GPU compositor to switch text rasterization mode
+ * across the entire `Phone3D` `matrix3d` screen on the frames the mask mounts and unmounts.
  */
 export function DrawnCheck(props: { icon: CheckIcon; size: number; t: number; style?: CSSProperties }): JSX.Element | null {
-  const maskId = `check-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const { icon, t } = props;
   if (t <= 0) return null;
   const drawing = t < 1;
@@ -86,21 +87,20 @@ export function DrawnCheck(props: { icon: CheckIcon; size: number; t: number; st
       style={{ display: 'block', overflow: 'visible', ...props.style }}
     >
       {drawing ? (
-        <mask id={maskId} maskUnits="userSpaceOnUse" x={-icon.box} y={-icon.box} width={icon.box * 3} height={icon.box * 3}>
-          <path
-            d={icon.centerline}
-            pathLength={1}
-            fill="none"
-            stroke="#fff"
-            strokeWidth={icon.cover}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeDasharray="1 1"
-            strokeDashoffset={1 - t}
-          />
-        </mask>
-      ) : null}
-      <path d={icon.d} fill={icon.fill} mask={drawing ? `url(#${maskId})` : undefined} />
+        <path
+          d={icon.centerline}
+          pathLength={1}
+          fill="none"
+          stroke={icon.fill}
+          strokeWidth={icon.cover * 0.42}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeDasharray="1 1"
+          strokeDashoffset={1 - t}
+        />
+      ) : (
+        <path d={icon.d} fill={icon.fill} />
+      )}
     </svg>
   );
 }

@@ -1,19 +1,22 @@
 import { useMemo, useRef, type JSX } from 'react';
 import { primaryLanguage } from '../../../engine/locale';
 import type { Frame, Locale, Participant, Project } from '../../../engine/schema';
-import { getAsset, type ResolvedLine } from '../../../engine/timeline';
+import { getAsset, resolveParticipant, type ResolvedLine } from '../../../engine/timeline';
 import { FONT_STACK, langAttr } from '../../../styles/text';
 import { useHoldsReadiness } from '../readiness';
 import { useThreadLayout } from '../useThreadLayout';
 import { HomeIndicator, Header, StatusBar, TabBar } from './Chrome';
-import { Composer } from './Composer';
+import { Composer, useComposerWrapBreaks } from './Composer';
 import { Keyboard } from './Keyboard';
 import { AgentRow, EYEBROW_ROW_HEIGHT, TYPING_ROW_HEIGHT, UserRow, type AgentEyebrow } from './Messages';
 import {
   caretBlink,
   chatTimeline,
+  composerExpansion,
+  composerWrapStops,
   keyboardProgress,
   keyPress,
+  perspectiveKind,
   rowFrames,
   typedText,
   typingPlan,
@@ -28,6 +31,7 @@ import {
   DEFAULT_HEADER_NAME,
   FONT_VARIATION,
   KEYBOARD,
+  LINE_HEIGHT,
   MUSE_CHAT_ASSETS,
   SCREEN,
   SLOT,
@@ -179,19 +183,6 @@ function ownMuse(
   );
 }
 
-function perspectiveKind(
-  line: ResolvedLine,
-  owner: string | undefined,
-  ownerParticipant: Participant | undefined,
-  hasUserLine: boolean,
-): 'user' | 'agent' {
-  if (!owner) return line.speaker.kind;
-  if (ownerParticipant?.kind === 'agent' && hasUserLine) {
-    return line.speaker.kind;
-  }
-  return line.speaker.id === owner ? 'user' : 'agent';
-}
-
 // Figma Page 1 user-to-Muse chat (56:927 typing → 54:3475 sent → 56:1599 reply) at SCREEN (393x852) logical px.
 // An opening user line is typed into the composer from its inFrame and sent up into a bubble; every later line
 // lands at its inFrame and pushes the history up.
@@ -202,6 +193,7 @@ export function MuseChat(props: MuseChatProps): JSX.Element {
   const showEyebrowAvatar = props.showEyebrowAvatar !== false;
   const holdsReadiness = useHoldsReadiness();
   const listRef = useRef<HTMLDivElement>(null);
+  const composerMeasureRef = useRef<HTMLParagraphElement>(null);
   const layoutKey = `${lines.map((l) => l.id).join('\n')}|${showChatAvatars ? 1 : 0}${showEyebrow ? 1 : 0}${showEyebrowAvatar ? 1 : 0}`;
   const layout = useThreadLayout(listRef, holdsReadiness, layoutKey);
 
@@ -270,14 +262,22 @@ export function MuseChat(props: MuseChatProps): JSX.Element {
     [eyebrows],
   );
 
-  const composerTop = composerBottom - COMPOSER.marginY * 2 - COMPOSER.height;
-  const listBottom = composerTop - SLOT.paddingBottom;
+  const wrapBreaks = useComposerWrapBreaks(composerMeasureRef, typed ? opening : undefined, locale, holdsReadiness);
+  const wrapStops = useMemo(
+    () => composerWrapStops(plan, intro, wrapBreaks ?? [], LINE_HEIGHT, COMPOSER.maxLines),
+    [plan, intro, wrapBreaks],
+  );
+  const { growExtra, pillExtra } = composerExpansion(frame, intro, wrapStops, fps);
+
+  const restComposerTop = composerBottom - COMPOSER.marginY * 2 - COMPOSER.height;
+  const composerTop = restComposerTop - pillExtra;
+  const listBottom = restComposerTop - SLOT.paddingBottom;
   const heights = layout ? layout.rows.map((r) => r.height) : [];
-  const rows = rowFrames(timeline, heights, typingHeights, SLOT.gap, frame, fps);
+  const rows = rowFrames(timeline, heights, typingHeights, SLOT.gap, frame, fps, growExtra);
 
   const pairedMuse = ownMuse(project, lines, owner, ownerParticipant, conversationParticipants);
   const muse = avatarFor(project, pairedMuse, assetUrl);
-  const headerName = props.name ?? (owner && pairedMuse ? pairedMuse.displayName : DEFAULT_HEADER_NAME);
+  const headerName = props.name ?? (owner && pairedMuse ? resolveParticipant(project, pairedMuse.id, locale).displayName : DEFAULT_HEADER_NAME);
   const placeholder = COMPOSER_PLACEHOLDER[primaryLanguage(locale)] ?? COMPOSER_PLACEHOLDER.en!;
 
   return (
@@ -360,6 +360,9 @@ export function MuseChat(props: MuseChatProps): JSX.Element {
         text={text}
         fullText={typed ? opening : undefined}
         holdsReadiness={holdsReadiness}
+        measureRef={composerMeasureRef}
+        wrapBreaks={wrapBreaks}
+        extraHeight={pillExtra}
         caretOpacity={caretOpacity}
         placeholder={placeholder}
         locale={locale}

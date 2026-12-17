@@ -65,6 +65,7 @@ export function deviceOverlayAsPhoneBeat(overlay: DeviceOverlay): PhoneBeat {
     exit: overlay.exit,
     punchIn: overlay.punchIn,
     poses: overlay.poses,
+    poseInterpolation: overlay.poseInterpolation,
     layout: overlay.layout,
     screen: overlay.screen,
     screenStartFrame: overlay.screenStartFrame,
@@ -97,7 +98,12 @@ export function resolveLines(project: Project, conversationId: string, locale: L
     const eyebrowText = line.eyebrow ? overrides?.strings[`eyebrow:${line.id}`] : undefined;
     const eyebrow = line.eyebrow
       ? nonEmpty(eyebrowText)
-        ? { ...line.eyebrow, text: eyebrowText }
+        ? {
+            ...line.eyebrow,
+            text: eyebrowText,
+            highlight: overrides?.strings['eyebrow:' + line.id + ':highlight'] ?? line.eyebrow.highlight,
+            initial: overrides?.strings['eyebrow:' + line.id + ':initial'] ?? line.eyebrow.initial,
+          }
         : line.eyebrow
       : undefined;
     return {
@@ -107,7 +113,7 @@ export function resolveLines(project: Project, conversationId: string, locale: L
       text: nonEmpty(localized) ? localized : line.text,
       inFrame,
       outFrame: out === undefined ? beatDuration : out + offset,
-      timestamp: line.timestamp,
+      timestamp: overrides?.strings['timestamp:' + line.id] ?? line.timestamp,
       typing: line.typing ?? false,
       showAvatar: line.showAvatar,
       eyebrow,
@@ -172,6 +178,17 @@ export function resolveCardSecondaryPlate(beat: CardBeat): { assetId: string | u
 /** Base-locale headline actually rendered for `formatId` (per-format override when present, else `beat.text`). */
 export function getCardHeadline(beat: Pick<CardBeat, 'text' | 'headlinesByFormat'>, formatId: FormatId): string {
   return beat.headlinesByFormat?.[formatId] ?? beat.text;
+}
+
+/** Headline copy that is nothing but the `{{wordmark}}` token. */
+export function isLoneWordmarkText(text: string): boolean {
+  return text.trim() === '{{wordmark}}';
+}
+
+/** A card whose only content is its wordmark in every format (e.g. the closing animated Muse wordmark reveal). */
+export function isWordmarkRevealCard(beat: CardBeat): boolean {
+  if (!beat.wordmark || !isLoneWordmarkText(beat.text)) return false;
+  return Object.values(beat.headlinesByFormat ?? {}).every((text) => text === undefined || isLoneWordmarkText(text));
 }
 
 export function secondsToFrames(seconds: number, fps: number): Frame {

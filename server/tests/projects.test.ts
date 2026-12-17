@@ -87,11 +87,13 @@ describe('projects API', () => {
 
   it('duplicates a project with fromId', async () => {
     const source = (await call('POST', '/api/projects', { name: 'Source' })).body as Project;
-    const edited = (await call('PUT', '/api/projects/source', { ...source, notes: 'keep me' })).body as Project;
+    const edited = (await call('PUT', '/api/projects/source', { ...source, notes: 'keep me', archived: true })).body as Project;
+    expect((await call('GET', '/api/projects')).body.projects[0].archived).toBe(true);
 
     const copy = await call('POST', '/api/projects', { name: 'Source copy', fromId: 'source' });
     expect(copy.status).toBe(201);
     expect(copy.body).toMatchObject({ id: 'source-copy', name: 'Source copy', revision: 1, notes: 'keep me' });
+    expect(copy.body.archived).toBeUndefined();
     expect(copy.body.beats).toEqual(edited.beats);
     expect((await call('POST', '/api/projects', { name: 'X', fromId: 'nope' })).status).toBe(404);
   });

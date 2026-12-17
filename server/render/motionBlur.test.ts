@@ -630,4 +630,18 @@ describe('3D keyframe poses (dual-phone orbital focus swaps)', () => {
     expect(Math.max(...beforeCut.map((s) => s.time))).toBeLessThan(20);
     expect(Math.min(...atCut.map((s) => s.time))).toBe(20);
   });
+
+  it('skips card fade-in motion blur for reveal: staccato while preserving fadeOut and cycle blur spans', () => {
+    const p = project();
+    const card = p.beats[2]!;
+    if (card.type !== 'card') throw new Error('Expected card beat');
+    card.reveal = 'staccato';
+    card.fadeInFrames = 14;
+    card.fadeOut = { startFrame: 16, durationFrames: 6 };
+    const tl = buildTimeline(p);
+    const cardReasons = motionSpans(p, tl, 'combined', 'en-US')
+      .filter((s) => s.beatId === 'card')
+      .map((s) => s.reason);
+    expect(cardReasons).toEqual(['card fade-out']);
+  });
 });

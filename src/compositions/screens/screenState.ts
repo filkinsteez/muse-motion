@@ -15,9 +15,10 @@ export function screenClock(beat: PhoneBeat, frame: Frame): Frame {
   return frame - beat.screenStartFrame;
 }
 
-/** Source frame of a screen recording; holds its first frame until the clock starts. */
+/** Source frame of a screen recording; holds its first frame until the clock starts, scaled by optional playbackRate. */
 export function videoSourceFrame(state: Extract<ScreenState, { kind: 'video' }>, clock: Frame): Frame {
-  return Math.max(0, clock) + (state.trimInFrame ?? 0);
+  const rate = state.playbackRate && state.playbackRate > 0 ? state.playbackRate : 1;
+  return Math.round(Math.max(0, clock) * rate) + (state.trimInFrame ?? 0);
 }
 
 /** Thread clock handed to ConversationHistory; may be negative. */

@@ -79,6 +79,20 @@ describe('planStageDrop', () => {
   });
 });
 
+describe('planStageDrop for a Lottie', () => {
+  it('fills the Wordmark slot of the card under the playhead, else the first card with a {{wordmark}} token', () => {
+    const p = fixture();
+    const lottie = asset('mark.json', 'lottie', { fps: 60, frameCount: 90 });
+    expect(planStageDrop(p, 10, 'lottie', 'left')).toEqual({ action: 'none', label: 'Add {{wordmark}} to a card headline first' });
+    card(p).text = 'Introducing {{wordmark}} shared spaces';
+    expect(planStageDrop(p, 10, 'lottie', 'left')).toEqual({ action: 'wordmark', beatId: 'k1', label: 'Drop to set card wordmark', jump: false });
+    const plan = planStageDrop(p, 200, 'lottie', 'left');
+    expect(plan).toMatchObject({ action: 'wordmark', beatId: 'k1', jump: true });
+    expect(planAccepts(plan, lottie)).toBe(true);
+    expect(planAccepts(plan, video10s)).toBe(false);
+  });
+});
+
 describe('planBeatDrop', () => {
   it('scene beats take a plate, cards take a closing video/background, phone beats a screen or a device', () => {
     const p = fixture();

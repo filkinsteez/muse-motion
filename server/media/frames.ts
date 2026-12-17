@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { resolvePunchInForFormat } from '../../src/compositions/device/motion';
 import { activeScreenIndex, screenClock, videoSourceFrame } from '../../src/compositions/screens/screenState';
 import type { FrameSourceMap, LayerId } from '../../src/engine/contracts';
 import { deviceAspect, getCardPlateFit, getPhoneRest, getPlateFit } from '../../src/engine/defaults';
@@ -262,10 +263,19 @@ function displayWidth(project: Project, need: Need, src: { width: number; height
       case 'background':
         width = fitWidth(src, slot.format, slot.fit);
         break;
-      case 'screen':
-        // The device rect bounds the screen aperture, so covering it covers the screen.
-        width = fitWidth(src, phoneRestRect(getPhoneRest(slot.beat, slot.format), deviceAspect(project, slot.beat)), 'cover');
+      case 'screen': {
+        // Account for keyframe pose heights and punch-in zoom so macro close-ups stay razor-sharp.
+        const baseRest = getPhoneRest(slot.beat, slot.format);
+        let maxHeight = baseRest.height;
+        for (const pose of slot.beat.poses ?? []) {
+          const h = pose.layout?.[slot.format.id]?.height;
+          if (h && h > maxHeight) maxHeight = h;
+        }
+        const punchScale = slot.beat.punchIn ? resolvePunchInForFormat(slot.beat.punchIn, slot.format.id).scale : 1;
+        const maxRest = { ...baseRest, height: maxHeight * Math.max(1, punchScale) };
+        width = fitWidth(src, phoneRestRect(maxRest, deviceAspect(project, slot.beat)), 'cover');
         break;
+      }
       default: {
         const unhandled: never = slot;
         throw new Error(`Unknown display slot: ${JSON.stringify(unhandled)}`);

@@ -25,30 +25,23 @@ export function formatSafeRect(format: FormatSpec): Rect {
   return { x: safe.left, y: safe.top, width: width - safe.left - safe.right, height: height - safe.top - safe.bottom };
 }
 
-/** Rects closer than `gap` on both axes count as colliding. */
-function collides(a: Rect, b: Rect, gap: number): boolean {
-  return (
-    a.x < b.x + b.width + gap &&
-    b.x < a.x + a.width + gap &&
-    a.y < b.y + b.height + gap &&
-    b.y < a.y + a.height + gap
-  );
-}
-
 /**
  * Places every line's bubble block (speaker label + pill) for one format. Pure and deterministic.
  *
  * - A manual `positions[format]` is used as-is (top-left), unclamped.
- * - Otherwise the block sits at its speaker's anchor. If bubbles from the same speaker are still on screen,
- *   it stacks below the lowest of them; then it moves down past any other on-screen bubble it would collide
- *   with, and is clamped inside the safe rect.
- * - Lines are placed in (inFrame, index) order and never move once placed, so a bubble keeps its position
- *   for its whole lifetime. Lines without a size are skipped.
+ * - Otherwise the block takes its horizontal column from its speaker's anchor and flows chronologically
+ *   in `(inFrame, index)` order:
+ *   - First on-screen bubble (no earlier bubble still visible) starts at its speaker anchor's `y`.
+ *   - Consecutive bubble from the same speaker stacks below by `stackGap` (tight paired follow-up).
+ *   - Turn switch to a different speaker stacks below by `turnGap` (exact equidistant turn-spacing
+ *     across opposite columns as well as stacked portrait layouts).
+ * - Layout is computed across ALL lines of the beat together (independent of current frame) and
+ *   lines never move once placed, guaranteeing zero mid-beat jumps. Lines without a size are skipped.
  */
 export function layoutBubbles(args: { lines: ResolvedLine[]; sizes: BubbleSize[]; format: FormatSpec; participants: Participant[] }): Record<string, Rect> {
   const { lines, sizes, format, participants } = args;
   const safe = formatSafeRect(format);
-  const gap = bubbleMetrics(format.id).stackGap;
+  const { stackGap, turnGap } = bubbleMetrics(format.id);
   const sizeById = new Map(sizes.map((s) => [s.lineId, s]));
   const ordered = lines
     .map((line, order) => ({ line, order }))
@@ -78,18 +71,11 @@ export function layoutBubbles(args: { lines: ResolvedLine[]; sizes: BubbleSize[]
       x = Math.max(safe.x, Math.min(x, safe.x + safe.width - width));
 
       let y = anchor.y;
-      for (const p of onScreen) {
-        if (p.line.speaker.id === line.speaker.id) y = Math.max(y, p.rect.y + p.rect.height + gap);
-      }
-
-      let moved = true;
-      while (moved) {
-        moved = false;
+      if (onScreen.length > 0) {
+        y = -Infinity;
         for (const p of onScreen) {
-          if (collides({ x, y, width, height }, p.rect, gap)) {
-            y = p.rect.y + p.rect.height + gap;
-            moved = true;
-          }
+          const minGap = p.line.speaker.id === line.speaker.id ? stackGap : turnGap;
+          y = Math.max(y, p.rect.y + p.rect.height + minGap);
         }
       }
 

@@ -1,4 +1,4 @@
-import { EASINGS, clamp } from '../../../engine/easing.js';
+import { clamp, resolveEasing } from '../../../engine/easing.js';
 import type { Easing } from '../../../engine/schema.js';
 import { revealT } from '../../thread/animation.js';
 
@@ -41,7 +41,7 @@ export function familyHubEndFrame(fps: number): number {
 export function familyHubProgress(frame: number, fps: number): FamilyHubProgress {
   const at = (step: FamilyHubStep) => {
     const f = stepFrames(step, fps);
-    return EASINGS[STEP_EASING](revealT(frame, f.start, f.duration));
+    return resolveEasing(STEP_EASING)(revealT(frame, f.start, f.duration));
   };
   return { assign: at('assign'), todo: at('todo'), activity: at('activity'), reaction: at('reaction') };
 }

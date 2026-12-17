@@ -1,4 +1,4 @@
-import { CheckIcon, ChevronsUpDownIcon, ImageIcon, LinkIcon, UploadIcon, VideoIcon } from 'lucide-react';
+import { CheckIcon, ChevronsUpDownIcon, ImageIcon, LinkIcon, SparklesIcon, UploadIcon, VideoIcon } from 'lucide-react';
 import { useRef, useState, type ClipboardEvent, type DragEvent, type ReactNode } from 'react';
 import { Input } from '../../components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '../../components/ui/popover';
@@ -16,6 +16,13 @@ import { toast, useProject } from '../store';
 function SlotThumb({ asset }: { asset: Asset | undefined }) {
   const [failed, setFailed] = useState(false);
   const box = 'grid size-11 shrink-0 place-items-center overflow-hidden rounded bg-background';
+  if (asset?.kind === 'lottie') {
+    return (
+      <div className={cn(box, 'text-muted-foreground')}>
+        <SparklesIcon className="size-4" />
+      </div>
+    );
+  }
   if (asset && !failed && asset.kind !== 'video' && asset.kind !== 'audio') {
     return (
       <div className={box}>
@@ -75,7 +82,7 @@ export function MediaSlot({
 
   const accept = (a: Asset) => {
     if (!kinds.includes(a.kind)) {
-      toast(`${assetName(a)} is ${a.kind === 'video' ? 'a video' : `an ${a.kind}`}; this slot takes ${kinds.join(' or ')}.`, 'error');
+      toast(`${assetName(a)} is ${a.kind === 'video' || a.kind === 'lottie' ? `a ${a.kind}` : `an ${a.kind}`}; this slot takes ${kinds.join(' or ')}.`, 'error');
       return;
     }
     onAssign(a);
@@ -199,7 +206,11 @@ export function MediaSlot({
             ref={fileRef}
             type="file"
             className="hidden"
-            accept={kinds.includes('video') ? 'image/*,video/*,.mov,.mp4,.m4v' : 'image/*'}
+            accept={[
+              'image/*',
+              ...(kinds.includes('video') ? ['video/*', '.mov', '.mp4', '.m4v'] : []),
+              ...(kinds.includes('lottie') ? ['.json', 'application/json'] : []),
+            ].join(',')}
             onChange={(e) => {
               const file = e.target.files?.[0];
               e.target.value = '';

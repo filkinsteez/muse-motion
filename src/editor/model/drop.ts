@@ -1,3 +1,4 @@
+import { CARD_INLINE_WORDMARK_TOKEN } from '../../compositions/beats/CardBeat';
 import { DEFAULT_CARD_PLATE_TEXT_POS } from '../../engine/defaults';
 import type { Asset, Beat, CardBeat, PhoneBeat, Project, SceneBeat, ScreenState } from '../../engine/schema';
 import { beatAt, buildTimeline } from '../../engine/timeline';
@@ -10,6 +11,7 @@ export type DropPlan =
   | { action: 'screen'; beatId: string; label: string; jump: boolean }
   | { action: 'device'; beatId: string; label: string; jump: boolean }
   | { action: 'avatar'; participantId: string; label: string }
+  | { action: 'wordmark'; beatId: string; label: string; jump: boolean }
   | { action: 'none'; label: string };
 
 export type DropKind = Asset['kind'] | null;
@@ -23,6 +25,10 @@ export function primaryBeat<T extends Beat['type']>(project: Project, type: T): 
 function beatUnder(project: Project, frame: number): Beat | undefined {
   const tl = buildTimeline(project);
   return (beatAt(tl, frame) ?? tl.beats[tl.beats.length - 1])?.beat;
+}
+
+function cardHasWordmarkToken(card: CardBeat): boolean {
+  return [card.text, ...Object.values(card.headlinesByFormat ?? {})].some((t) => t?.includes(CARD_INLINE_WORDMARK_TOKEN));
 }
 
 const plate = (b: SceneBeat, label: string, jump: boolean): DropPlan => ({ action: 'plate', beatId: b.id, label, jump });
@@ -61,6 +67,12 @@ export function planStageDrop(project: Project, frame: number, kind: DropKind, s
       if (!target) return { action: 'none', label: 'No speaker to give an avatar' };
       return { action: 'avatar', participantId: target.id, label: `Drop to set ${target.ownerLabel || target.displayName} avatar` };
     }
+    case 'lottie': {
+      const cards = project.beats.filter((b): b is CardBeat => b.type === 'card' && cardHasWordmarkToken(b));
+      const target = beat?.type === 'card' && cards.includes(beat) ? beat : cards[0];
+      if (!target) return { action: 'none', label: 'Add {{wordmark}} to a card headline first' };
+      return { action: 'wordmark', beatId: target.id, label: 'Drop to set card wordmark', jump: target !== beat };
+    }
     case 'device': {
       const target = beat?.type === 'phone' ? beat : phone;
       if (!target) return { action: 'none', label: 'Add a phone beat first' };
@@ -93,6 +105,8 @@ export function planAccepts(plan: DropPlan, asset: Asset): boolean {
       return asset.kind === 'device';
     case 'avatar':
       return asset.kind === 'avatar' || asset.kind === 'image';
+    case 'wordmark':
+      return asset.kind === 'lottie' || asset.kind === 'image';
     default:
       return false;
   }

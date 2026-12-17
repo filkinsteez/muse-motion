@@ -3,27 +3,32 @@ import type { CSSProperties } from 'react';
 export const GIRLS_SCREEN = { width: 393, height: 852, radius: 52 } as const;
 
 export const GC = {
-  background: '#f8faf9',
+  background: '#eef4ef',
   card: '#ffffff',
-  divider: 'rgba(0, 0, 0, 0.08)',
-  textPrimary: '#111112',
-  textSecondary: 'rgba(0, 4, 9, 0.59)',
+  divider: 'rgba(16, 36, 22, 0.08)',
+  textPrimary: '#102116',
+  textSecondary: 'rgba(16, 33, 22, 0.6)',
   white: '#ffffff',
-  homeIndicator: '#111112',
-  dateChip: '#edeff0',
-  chipText: '#444a53',
-  booked: { bg: '#e7f5ec', text: '#236440' },
-  museBadge: { bg: '#e3f0e5', text: '#265432', border: 'rgba(38, 84, 50, 0.16)' },
-  hikesBorder: 'rgba(38, 84, 50, 0.22)',
-  checkboxEmpty: '#eeeff0',
-  checkboxChecked: '#2c6b3f',
-  checkedRow: '#eff8f1',
+  homeIndicator: '#102116',
+  heroScrim:
+    'linear-gradient(to top, rgba(9, 20, 14, 0.92) 0%, rgba(9, 20, 14, 0.56) 46%, rgba(9, 20, 14, 0.08) 80%, rgba(9, 20, 14, 0) 100%)',
+  statTileBg: 'linear-gradient(155deg, #13291d 0%, #1c3b29 100%)',
+  statTileBorder: 'rgba(134, 239, 172, 0.16)',
+  statEyebrow: '#86efac',
+  heroChip: { bg: 'rgba(255, 255, 255, 0.18)', text: '#ffffff', border: 'rgba(255, 255, 255, 0.28)' },
+  booked: { bg: '#16a34a', text: '#ffffff' },
+  museBadge: { bg: '#166534', text: '#ffffff', border: 'rgba(22, 101, 52, 0.28)' },
+  countPill: { bg: '#e1ece3', text: '#245233' },
+  hikesBorder: 'rgba(22, 101, 52, 0.24)',
+  checkboxEmpty: '#e6ece7',
+  checkboxChecked: '#1f7a44',
+  checkedRow: '#ebf7ef',
   memberA: { bg: '#dceee0', text: '#1f4a2a' },
   memberB: { bg: '#f6e1ec', text: '#75234d' },
   memberC: { bg: '#ffebc0', text: '#734d00' },
-  tagScenic: { bg: '#e7f5ec', text: '#236440' },
-  tagPopular: { bg: '#e8f1ff', text: '#0866ff' },
-  tagSunset: { bg: '#fff2dc', text: '#995400' },
+  tagScenic: { bg: '#dcfce7', text: '#166534' },
+  tagPopular: { bg: '#dbeafe', text: '#1d4ed8' },
+  tagSunset: { bg: '#fef3c7', text: '#b45309' },
 } as const;
 
 const font = (fontSize: number, lineHeight: number, fontWeight: number): CSSProperties => ({
@@ -35,23 +40,23 @@ const font = (fontSize: number, lineHeight: number, fontWeight: number): CSSProp
 const OPSZ_CAP: CSSProperties = { fontVariationSettings: '"DRKM" 0, "opsz" 24' };
 
 export const GT = {
-  heading: { ...font(26, 31, 600), letterSpacing: '-0.02em', ...OPSZ_CAP },
-  cardTitle: font(17, 21, 600),
-  sectionTitle: font(16, 20, 600),
-  body: font(15, 19, 500),
-  subhead: font(14, 18, 400),
+  heading: { ...font(26.5, 30, 700), letterSpacing: '-0.03em', ...OPSZ_CAP },
+  statEyebrow: { ...font(9.5, 12, 700), letterSpacing: '0.08em', textTransform: 'uppercase' as const },
+  statValue: { ...font(13.5, 17, 700), letterSpacing: '-0.01em', fontVariantNumeric: 'tabular-nums' as const },
+  sectionTitle: { ...font(16, 20, 700), letterSpacing: '-0.015em' },
+  body: { ...font(14.5, 18, 600), letterSpacing: '-0.01em' },
   subheadMedium: font(14, 18, 500),
-  footnote: font(12.5, 17, 400),
-  footnoteSemibold: font(12.5, 17, 600),
-  badge: font(11.5, 15, 600),
-  initial24: font(11, 14, 600),
+  footnote: font(12, 16, 500),
+  footnoteSemibold: font(12, 16, 600),
+  badge: font(11.5, 14, 700),
+  initial24: font(11, 14, 700),
 } as const satisfies Record<string, CSSProperties>;
 
 export const SYMBOL_FONT = 'system-ui';
-export const NAV_HEIGHT = 112;
-export const CONTENT = { paddingX: 20, gap: 14, headingGap: 6, sectionGap: 6 } as const;
-export const CHIP = { paddingX: 9, paddingY: 3.5, radius: 9999 } as const;
-export const PERSON = { size: 24, border: 1.5, overlap: -5 } as const;
+export const HERO_HEIGHT = 316;
+export const CONTENT = { paddingX: 16, gap: 12, sectionGap: 7 } as const;
+export const CHIP = { paddingX: 10, paddingY: 4, radius: 9999 } as const;
+export const PERSON = { size: 25, border: 1.75, overlap: -6 } as const;
 export const HOME_INDICATOR = { x: 129, shiftX: 0.5, y: 836, width: 134, height: 5, radius: 3 } as const;
 
 export const GIRLS_ASSETS = {

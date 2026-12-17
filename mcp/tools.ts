@@ -10,6 +10,7 @@ import path from 'node:path';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
+import { COLLABORATOR_STEP_IDS } from '../src/compositions/space/figmaSkiTripCollaborators/steps.js';
 import { SPACE_IDS } from '../src/compositions/space/spaces.js';
 import type { LayerId, MotionBlurSpec, RenderJobSpec, Warning } from '../src/engine/contracts.js';
 import { getPhoneRest, getPlateFit, newId } from '../src/engine/defaults.js';
@@ -28,6 +29,8 @@ import {
 import { autoTime, DEFAULT_GAP_SECONDS, minReadFrames } from '../src/engine/readingTime.js';
 import {
   CARD_REVEALS,
+  EASING_PRESETS,
+  EasingSchema,
   PHONE_PUNCH_IN_MODES,
   THREAD_TEMPLATES,
   type Beat,
@@ -67,7 +70,9 @@ async function loadLocalRunRenderJob(): Promise<typeof RunRenderJobFn> {
 }
 
 const FORMAT_ENUM = z.enum(['9x16', '16x9', '4x5']);
-const EASING_ENUM = z.enum(['linear', 'easeInCubic', 'easeOutCubic', 'easeInOutCubic', 'easeOutQuint', 'easeOutExpo']);
+const EASING_SCHEMA = EasingSchema.describe(
+  `${EASING_PRESETS.join(' | ')}, or a custom curve "cubic-bezier(x1, y1, x2, y2)" (x1, x2 in 0..1; y1, y2 in -1..2)`,
+);
 const PHONE_FINISH_ENUM = z.enum(['natural-titanium', 'black-titanium', 'silver', 'desert-titanium']);
 const MOVE_DIR_ENUM = z.enum(['bottom', 'top', 'left', 'right', 'none']);
 const LAYER_ENUM = z.enum(['phone', 'bubbles', 'combined']);
@@ -81,7 +86,7 @@ const PHONE_MOVE_PATCH_SCHEMA = z.object({
   direction: MOVE_DIR_ENUM.optional(),
   startFrame: z.number().int().min(0).optional(),
   durationFrames: z.number().int().min(0).optional(),
-  easing: EASING_ENUM.optional(),
+  easing: EASING_SCHEMA.optional(),
 });
 
 const PHONE_LAYOUT_ENTRY_SCHEMA = z.object({
@@ -119,6 +124,18 @@ const SCREEN_PATCH_SCHEMA = z.object({
   space: SPACE_ENUM.optional().describe(`Shared space screen design (${SPACE_IDS.join(' | ')})`),
   buildStart: z.number().int().optional().describe('Shared space build animation start frame'),
   animate: z.boolean().optional().describe('Shared space: animate cards building in'),
+  flow: z
+    .array(
+      z.object({
+        id: z.enum(COLLABORATOR_STEP_IDS),
+        atFrame: z.number().int().min(0),
+        durationFrames: z.number().int().min(0).optional(),
+      }),
+    )
+    .optional()
+    .describe(
+      `figma-ski-trip-collaborators: per-step tap cues on the space clock (${COLLABORATOR_STEP_IDS.join(' | ')}); replaces the whole list, omitted steps keep their default timing`,
+    ),
   placeholderReason: z.string().optional(),
 });
 
@@ -288,7 +305,11 @@ function findConversationDurationHint(project: Project, conversationId: string):
 function applyScreenPatch(existing: ScreenState | undefined, patch: ScreenPatch): ScreenState {
   const inferredKind: ScreenState['kind'] =
     patch.kind ??
-    (patch.space !== undefined || patch.template === 'sharedSpace' || patch.buildStart !== undefined || patch.animate !== undefined
+    (patch.space !== undefined ||
+    patch.template === 'sharedSpace' ||
+    patch.buildStart !== undefined ||
+    patch.animate !== undefined ||
+    patch.flow !== undefined
       ? 'space'
       : patch.conversation !== undefined ||
           patch.template === 'museChat' ||
@@ -365,6 +386,7 @@ function applyScreenPatch(existing: ScreenState | undefined, patch: ScreenPatch)
           ? { buildStart: prev.buildStart }
           : {}),
       ...(patch.animate !== undefined ? { animate: patch.animate } : prev?.animate !== undefined ? { animate: prev.animate } : {}),
+      ...(patch.flow !== undefined ? { flow: patch.flow } : prev?.flow !== undefined ? { flow: prev.flow } : {}),
       ...(patch.placeholderReason !== undefined
         ? { placeholderReason: patch.placeholderReason }
         : prev?.placeholderReason !== undefined
@@ -876,7 +898,7 @@ export function registerMuseTools(server: McpServer, opts: RegisterToolsOptions 
     {
       title: 'Update beat properties',
       description:
-        'Update a beat\'s timing, label, enabled flag, and type-specific properties: Phone (device placeholder/asset/webgl3d + finish, per-format scalePercent/cx/cy/height, entrance, exit, punchIn cut|match|zoom, screen/screenUpdate including museChat typeSeconds/sendPauseSeconds/typeVariation/showKeyboard or shared space family-hub/invoices/ski-weekend), Scene (plate, plateTrimInFrame, speakerLabels, per-format plateLayout scale/offsetX/offsetY), or Card (text, background, color, fadeInFrames, reveal, fontScale, mark).',
+        'Update a beat\'s timing, label, enabled flag, and type-specific properties: Phone (device placeholder/asset/webgl3d + finish, per-format scalePercent/cx/cy/height, entrance, exit, punchIn cut|match|zoom, screen/screenUpdate including museChat typeSeconds/sendPauseSeconds/typeVariation/showKeyboard or shared space family-hub/invoices/ski-weekend), Scene (plate, plateTrimInFrame, speakerLabels, per-format plateLayout scale/offsetX/offsetY), or Card (text, background, color, fadeInFrames, reveal, fontScale, mark, wordmark asset/scale/offsetY).',
       inputSchema: {
         projectId: z.string().min(1).describe('Project id'),
         beatId: z.string().min(1).describe('Target beat id'),
@@ -924,7 +946,7 @@ export function registerMuseTools(server: McpServer, opts: RegisterToolsOptions 
             scale: z.number().positive().optional(),
             focusX: z.number().min(0).max(1).optional(),
             focusY: z.number().min(0).max(1).optional(),
-            easing: EASING_ENUM.optional(),
+            easing: EASING_SCHEMA.optional(),
             rampFrames: z.number().int().min(0).optional(),
             easeFrames: z.number().int().min(0).optional(),
           })
@@ -970,7 +992,7 @@ export function registerMuseTools(server: McpServer, opts: RegisterToolsOptions 
         color: z.string().optional().describe('Card beat: text color hex'),
         fadeInFrames: z.number().int().min(0).optional().describe('Card beat: fade-in frames'),
         fontScale: z.number().min(0.4).max(2.5).optional().describe('Card beat: headline size multiplier'),
-        reveal: CARD_REVEAL_ENUM.optional().describe('Card beat: words | fade | none'),
+        reveal: CARD_REVEAL_ENUM.optional().describe('Card beat: staccato | words | fade | none'),
         mark: z
           .object({
             assets: z.array(z.string().min(1)).max(2),
@@ -979,6 +1001,19 @@ export function registerMuseTools(server: McpServer, opts: RegisterToolsOptions 
           .nullable()
           .optional()
           .describe('Card beat: optional 1-2 avatar/mark lockup above headline, or null to remove'),
+        wordmark: z
+          .object({
+            asset: z.string().min(1).optional(),
+            capTop: z.number().min(0).max(1).optional(),
+            baseline: z.number().min(0).max(1).optional(),
+            scale: z.number().min(0.5).max(2).optional(),
+            offsetY: z.number().min(-0.5).max(0.5).optional(),
+          })
+          .nullable()
+          .optional()
+          .describe(
+            'Card beat: inline brand wordmark at the {{wordmark}} headline token, merged into the existing config (asset image id, capTop/baseline 0..1 inside the image, scale 0.5..2 on top of the cap-height match, offsetY -0.5..0.5 of the headline font size, positive = down), or null to remove',
+          ),
         locale: z.string().optional().describe('Card beat: when non-default, write text into locales[locale].strings["card:<beatId>"]'),
       },
     },
@@ -1174,6 +1209,12 @@ export function registerMuseTools(server: McpServer, opts: RegisterToolsOptions 
           if (args.reveal !== undefined) cb.reveal = args.reveal;
           if (args.mark === null) delete cb.mark;
           else if (args.mark !== undefined) cb.mark = args.mark;
+          if (args.wordmark === null) delete cb.wordmark;
+          else if (args.wordmark !== undefined) {
+            const asset = args.wordmark.asset ?? cb.wordmark?.asset;
+            if (!asset) return fail('wordmark.asset is required when the card has no wordmark yet');
+            cb.wordmark = { ...cb.wordmark, ...args.wordmark, asset };
+          }
         }
 
         const saved = await storage.projects.save(args.projectId, next, { expectedRevision: project.revision, actor });

@@ -3,6 +3,56 @@ import type { Anchor, Locale } from '../../engine/schema';
 import { FONT_STACK, localeTextStyle } from '../../styles/text';
 import type { BubbleMetrics } from './metrics';
 
+/** Host-page CSS scope boundary matching `COMPOSITION_CLASS` in `Composition.tsx` (avoids circular import). */
+export const MEASURE_ROOT_CLASS = 'muse-composition';
+
+/**
+ * Inherited typography reset matching `Composition.tsx`'s `RENDER_PAGE_INHERITED` so a hidden
+ * measurement layer portaled onto `document.body` computes bit-for-bit identical font metrics to
+ * `render.html` while remaining 100% immune to ancestor transforms (`TransitionWrap` / editor `Stage`).
+ */
+export const MEASURE_ROOT_STYLE: CSSProperties = {
+  color: '#000',
+  colorScheme: 'light',
+  direction: 'ltr',
+  writingMode: 'horizontal-tb',
+  fontFamily: FONT_STACK,
+  fontSize: 16,
+  lineHeight: 'normal',
+  fontWeight: 400,
+  fontStyle: 'normal',
+  fontStretch: 'normal',
+  fontVariant: 'normal',
+  fontFeatureSettings: 'normal',
+  fontVariationSettings: 'normal',
+  WebkitFontSmoothing: 'auto',
+  MozOsxFontSmoothing: 'auto',
+  textRendering: 'auto',
+  textSizeAdjust: 'auto',
+  letterSpacing: 'normal',
+  wordSpacing: 'normal',
+  textAlign: 'start',
+  textIndent: 0,
+  textTransform: 'none',
+  textShadow: 'none',
+  textUnderlineOffset: 'auto',
+  WebkitTextFillColor: 'currentcolor',
+  whiteSpace: 'normal',
+  textWrap: 'wrap',
+  wordBreak: 'normal',
+  overflowWrap: 'normal',
+  hyphens: 'manual',
+  tabSize: 8,
+  position: 'fixed',
+  left: -100000,
+  top: 0,
+  width: 0,
+  height: 0,
+  overflow: 'visible',
+  visibility: 'hidden',
+  pointerEvents: 'none',
+};
+
 /** Typography reset so host-page CSS (editor, render page) can't change bubble metrics. */
 const TEXT_RESET: CSSProperties = {
   margin: 0,

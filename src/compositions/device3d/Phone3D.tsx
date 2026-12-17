@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import * as THREE from 'three';
+import type { FormatSpec } from '../../engine/formats';
 import type { Asset, Frame, PhoneBeat, ScreenState, WebGL3DDevice } from '../../engine/schema';
 import { getPhoneRest, THREAD_SCREEN } from '../../engine/defaults';
 import { clamp } from '../../engine/easing';
@@ -10,6 +11,7 @@ import { syncVideo, type SyncTarget } from '../../engine/media/videoSync';
 import { continueRender, delayRender } from '../../engine/readiness';
 import { getAsset } from '../../engine/timeline';
 import { deviceBounds, deviceLayout } from '../device/geometry';
+import { resolvePunchInForFormat } from '../device/motion';
 import { PlaceholderAssetTag } from '../screens/PlaceholderScreen';
 import { ScreenStack } from '../screens/ScreenStack';
 import { activeScreenIndex, screenClock, videoSourceFrame } from '../screens/screenState';
@@ -30,16 +32,33 @@ const DEFAULT_SCREEN_CORNERS_LOCAL: [THREE.Vector3, THREE.Vector3, THREE.Vector3
   new THREE.Vector3(-PHONE_DIMS.screenWidth / 2, -PHONE_DIMS.screenHeight / 2, PHONE_DIMS.zOled),
 ];
 
-// Supersample the live DOM screen container at 2x (786x1704) so Chromium rasterizes glyphs
-// and UI chrome at Retina density BEFORE applying the 3/4 perspective `matrix3d` warp.
-const DOM_RASTER_SCALE = 2;
-const DOM_BOX_W = THREAD_SCREEN.width * DOM_RASTER_SCALE;
-const DOM_BOX_H = THREAD_SCREEN.height * DOM_RASTER_SCALE;
+const SCREEN_TO_BODY_HEIGHT = PHONE_DIMS.screenWidth / PHONE_DIMS.height;
 
 // Bleed collar in logical 393x852 screen points tucked underneath the opaque WebGL black bezel
 // so hardware MSAA at the aperture edge NEVER reveals empty pixels at any 3D angle.
 const DOM_BLEED_PT = 3;
-const DOM_BLEED_PX = DOM_BLEED_PT * DOM_RASTER_SCALE;
+
+/**
+ * Picks a beat-constant DOM raster scale (1x = 393x852 or 2x = 786x1704) matched to the beat's
+ * peak projected screen width in this format. Downscaling a 786x1704 `scale(2)` DOM layer below
+ * 0.5x via CSS `matrix3d` (typical 16:9 full-phone framing) drops below Chromium's bilinear
+ * Nyquist limit and triggers partial-raster tile ping-ponging (±6% stroke-weight flicker). Using
+ * 1x (no nested `scale(2)`) when projected width stays within ~1.05x of 393 px eliminates the
+ * flicker cleanly while 9:16 and macro close-up beats retain full 2x Retina supersampling.
+ */
+function domRasterScaleForBeat(beat: PhoneBeat, format: FormatSpec, restHeight: number): 1 | 2 {
+  let maxBodyHeight = restHeight;
+  for (const pose of beat.poses ?? []) {
+    const h = pose.layout?.[format.id]?.height;
+    if (h !== undefined && h > maxBodyHeight) maxBodyHeight = h;
+  }
+  if (beat.punchIn) {
+    const punchScale = resolvePunchInForFormat(beat.punchIn, format.id).scale;
+    if (punchScale > 1) maxBodyHeight *= punchScale;
+  }
+  const maxScreenWidthPx = maxBodyHeight * SCREEN_TO_BODY_HEIGHT;
+  return maxScreenWidthPx <= THREAD_SCREEN.width * 1.05 ? 1 : 2;
+}
 const DOM_CLIP_CONTOUR = offsetContour(
   squircleContour({
     width: PHONE_DIMS.screenWidth,
@@ -227,6 +246,10 @@ export function Phone3D({
   const rest = getPhoneRest(beat, format);
   const restRect = phoneRestRect(rest, PHONE_3D_ASPECT);
   const bounds = deviceBounds(layout2d);
+  const domRasterScale = useMemo(() => domRasterScaleForBeat(beat, format, rest.height), [beat, format, rest.height]);
+  const domBoxW = THREAD_SCREEN.width * domRasterScale;
+  const domBoxH = THREAD_SCREEN.height * domRasterScale;
+  const domBleedPx = DOM_BLEED_PT * domRasterScale;
 
   const pose = computePhone3DPose({ beat, frame, fps, bounds, format, restRect });
   const moving = [frame - 1, frame + 1].some((f) => posesDiffer(pose, computePhone3DPose({ beat, frame: f, fps, bounds, format, restRect })));
@@ -306,11 +329,11 @@ export function Phone3D({
         camera,
         viewportWidth: format.width,
         viewportHeight: format.height,
-        domWidth: DOM_BOX_W,
-        domHeight: DOM_BOX_H,
+        domWidth: domBoxW,
+        domHeight: domBoxH,
         moving,
       }),
-    [screenCornersLocal, modelTransform, camera, format.width, format.height, moving],
+    [screenCornersLocal, modelTransform, camera, format.width, format.height, domBoxW, domBoxH, moving],
   );
 
   const screenIdx = activeScreenIndex(beat.screen, frame);
@@ -608,8 +631,8 @@ export function Phone3D({
             position: 'absolute',
             left: 0,
             top: 0,
-            width: DOM_BOX_W,
-            height: DOM_BOX_H,
+            width: domBoxW,
+            height: domBoxH,
             transformOrigin: '0 0',
             transform: projection.cssTransform,
             overflow: 'visible',
@@ -619,10 +642,10 @@ export function Phone3D({
           <div
             style={{
               position: 'absolute',
-              left: -DOM_BLEED_PX,
-              top: -DOM_BLEED_PX,
-              width: DOM_BOX_W + DOM_BLEED_PX * 2,
-              height: DOM_BOX_H + DOM_BLEED_PX * 2,
+              left: -domBleedPx,
+              top: -domBleedPx,
+              width: domBoxW + domBleedPx * 2,
+              height: domBoxH + domBleedPx * 2,
               background: '#050507',
               clipPath: DOM_CLIP_POLYGON,
               overflow: 'hidden',
@@ -631,14 +654,14 @@ export function Phone3D({
             <div
               style={{
                 position: 'absolute',
-                left: DOM_BLEED_PX,
-                top: DOM_BLEED_PX,
-                width: DOM_BOX_W,
-                height: DOM_BOX_H,
+                left: domBleedPx,
+                top: domBleedPx,
+                width: domBoxW,
+                height: domBoxH,
                 overflow: 'hidden',
               }}
             >
-              <ScreenStack beat={beat} frame={frame} width={DOM_BOX_W} height={DOM_BOX_H} />
+              <ScreenStack beat={beat} frame={frame} width={domBoxW} height={domBoxH} />
             </div>
           </div>
         </div>
@@ -669,15 +692,15 @@ export function Phone3D({
             position: 'absolute',
             left: 0,
             top: 0,
-            width: DOM_BOX_W,
-            height: DOM_BOX_H,
+            width: domBoxW,
+            height: domBoxH,
             transformOrigin: '0 0',
             transform: projection.cssTransform,
             pointerEvents: 'none',
             overflow: 'hidden',
           }}
         >
-          <PlaceholderAssetTag width={DOM_BOX_W} text={screenPlan.placeholderTag} />
+          <PlaceholderAssetTag width={domBoxW} text={screenPlan.placeholderTag} />
         </div>
       )}
 

@@ -16,6 +16,7 @@ export const REVIEW_FORMAT: FormatId = '9x16';
 /** A render job, optionally with review-only copies of the combined 9x16 output that have platform UI burned in. */
 export interface RenderJobRequest extends RenderJobSpec {
   reviewOverlays?: PlatformId[];
+  score?: boolean;
 }
 
 export function reviewAppliesTo(layer: LayerId, format: FormatId): boolean {
@@ -62,6 +63,7 @@ export interface ResolvedJobSpec {
   beatIds?: string[];
   frameRange?: [Frame, Frame];
   includePlateAudio: boolean;
+  score: boolean;
   concurrency: number;
   /** Platforms whose UI is burned into review copies of the combined 9x16 output. */
   reviewOverlays: PlatformId[];
@@ -134,6 +136,9 @@ export function resolveJobSpec(spec: RenderJobRequest, project: Project): Resolv
     stills,
   };
 
+  if (spec.score && (!outputs.mp4 || !layers.includes('combined'))) {
+    throw new Error('--score requires a combined MP4. Include --layers combined and enable MP4 output.');
+  }
   const requested = spec.concurrency ?? DEFAULT_CONCURRENCY;
   if (!Number.isFinite(requested) || requested < 1) throw new Error(`Invalid concurrency ${requested}: expected 1 or more.`);
   const concurrency = Math.min(MAX_CONCURRENCY, Math.floor(requested));
@@ -157,6 +162,7 @@ export function resolveJobSpec(spec: RenderJobRequest, project: Project): Resolv
     beatIds,
     frameRange,
     includePlateAudio: spec.includePlateAudio ?? false,
+    score: spec.score ?? false,
     concurrency,
     reviewOverlays,
     motionBlur: resolveMotionBlur(spec.motionBlur),

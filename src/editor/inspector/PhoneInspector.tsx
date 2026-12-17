@@ -7,12 +7,15 @@ import { getPhoneRest } from '../../engine/defaults';
 import { getFormat } from '../../engine/formats';
 import { resolvePunchInForFormat } from '../../compositions/device/motion';
 import { DEFAULT_FINISH, DEFAULT_TURN, FINISH_PRESETS, resolveTurn } from '../../compositions/device3d/specs';
+import { COLLABORATOR_STEP_IDS, COLLABORATOR_STEP_LABELS } from '../../compositions/space/figmaSkiTripCollaborators/steps';
+import { resolveCollaboratorSteps } from '../../compositions/space/figmaSkiTripCollaborators/timeline';
 import { DEFAULT_SPACE, SPACE_IDS, SPACES } from '../../compositions/space/spaces';
 import { MOTION as MUSE_CHAT_MOTION } from '../../compositions/thread/museChat/tokens';
 import type { Asset, FormatId, Phone3DFinish, Phone3DTurn, PhoneBeat, PhoneMove, PhonePunchIn, PhonePunchInFraming, PhonePunchInMode, PhoneRest, Project, ScreenState, WebGL3DDevice } from '../../engine/schema';
 import { cn } from '../../lib/utils';
 import { DialogueSection } from '../dialogue/DialoguePanel';
 import { isModelAsset, remapScreenStrings, sortScreenStates } from '../model/edit';
+import { setFlowCue } from '../model/spaceFlow';
 import { assetName } from '../panels/AssetsPanel';
 import { getState, toast, useEditor, useProject } from '../store';
 import { currentResolvedBeat, update } from '../actions';
@@ -840,6 +843,30 @@ function PhoneAdvanced({ beat, edit }: { beat: PhoneBeat; edit: Edit }) {
               }
             />
           </FieldRow>
+          {s.space === 'figma-ski-trip-collaborators' && (
+            <>
+              <span className="text-[11px] font-medium text-muted-foreground">Flow taps</span>
+              <div className="grid grid-cols-2 gap-1.5" data-testid={`space-flow-${i}`}>
+                {COLLABORATOR_STEP_IDS.map((id) => (
+                  <GridField key={id} label={COLLABORATOR_STEP_LABELS[id]}>
+                    <NumberInput
+                      aria-label={`${COLLABORATOR_STEP_LABELS[id]} tap frame`}
+                      size="sm"
+                      value={resolveCollaboratorSteps(s.flow, fps)[id].at}
+                      min={0}
+                      suffix="f"
+                      onChange={(v) =>
+                        edit((b) => {
+                          const st = b.screen[i];
+                          if (st?.kind === 'space') st.flow = setFlowCue(st.flow, id, v);
+                        }, `space-flow:${i}:${id}`)
+                      }
+                    />
+                  </GridField>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       ))}
     </>

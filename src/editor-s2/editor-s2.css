@@ -579,6 +579,17 @@
     opacity: 0.55;
   }
 
+  /* Group edit where the selected items disagree: same dial geometry, the readout says Mixed */
+  .s2-dial-group .s2-dial-mixed .dialkit-slider-value {
+    font-size: 0;
+  }
+
+  .s2-dial-group .s2-dial-mixed .dialkit-slider-value::after {
+    content: "Mixed";
+    font-size: 11.5px;
+    opacity: 0.6;
+  }
+
   /* Two-column compact DialKit grid (e.g. Focus X / Focus Y or Start / Duration) */
   .s2-dial-grid-2 {
     display: grid;
@@ -1262,6 +1273,32 @@
     white-space: nowrap;
   }
 
+  .s2-multi-title {
+    flex: 1;
+    min-width: 0;
+    padding: 0 6px;
+    color: #f4f4f5;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .s2-mixed-note {
+    font-size: 11px;
+    color: #71717a;
+  }
+
+  .s2-multi-swatch {
+    width: 8px;
+    height: 8px;
+    flex-shrink: 0;
+    border-radius: 999px;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35);
+  }
+
   .s2-multi-coords {
     font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
     font-size: 10.5px;
@@ -1810,5 +1847,239 @@
     color: #d4d4d8;
     overflow-x: auto;
     user-select: all;
+  }
+
+  /* ---------- Easing picker + curve graphs ---------- */
+  .s2-easing-row {
+    align-items: flex-start;
+  }
+
+  .s2-easing-row > .s2-row-label {
+    line-height: 24px;
+  }
+
+  .s2-easing-control {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    flex: 1;
+    min-width: 0;
+    max-width: 185px;
+  }
+
+  /* Stacked above its neighbours so a handle dragged past the graph's box for overshoot stays visible and grabbable. */
+  .s2-easing-preview {
+    position: relative;
+    z-index: 1;
+    display: block;
+    color: #a1a1aa;
+  }
+
+  .s2-easing-preview-mixed {
+    opacity: 0.35;
+  }
+
+  .s2-easing-graph {
+    flex-shrink: 0;
+    overflow: visible;
+    shape-rendering: geometricPrecision;
+  }
+
+  .s2-easing-graph-preview {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  .s2-easing-frame {
+    fill: rgba(255, 255, 255, 0.035);
+    stroke: rgba(255, 255, 255, 0.075);
+    stroke-width: 1;
+  }
+
+  .s2-easing-linear {
+    fill: none;
+    stroke: currentColor;
+    stroke-opacity: 0.32;
+    stroke-width: 1;
+    stroke-dasharray: 2 2.5;
+  }
+
+  .s2-easing-curve {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .s2-easing-graph-preview .s2-easing-curve {
+    stroke: #6f97f7;
+    stroke-width: 1.75;
+  }
+
+  .s2-easing-rail {
+    stroke: currentColor;
+    stroke-opacity: 0;
+    stroke-width: 1;
+    stroke-linecap: round;
+    transition: stroke-opacity 120ms ease;
+  }
+
+  .s2-easing-dot {
+    fill: #ffffff;
+    opacity: 0;
+    transition: opacity 120ms ease;
+  }
+
+  .s2-easing-graph-thumb .s2-easing-dot {
+    fill: currentColor;
+  }
+
+  .s2-easing-graph-editable {
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  .s2-easing-handle-line {
+    stroke: currentColor;
+    stroke-opacity: 0.55;
+    stroke-width: 1;
+  }
+
+  .s2-easing-handle {
+    cursor: grab;
+  }
+
+  .s2-easing-graph[data-dragging],
+  .s2-easing-graph[data-dragging] .s2-easing-handle {
+    cursor: grabbing;
+  }
+
+  .s2-easing-handle-hit {
+    fill: transparent;
+  }
+
+  .s2-easing-handle-knob {
+    fill: #1b1b1b;
+    stroke: #6f97f7;
+    stroke-width: 1.5;
+    transition: fill 120ms ease;
+  }
+
+  .s2-easing-handle:hover .s2-easing-handle-knob,
+  .s2-easing-handle[data-active] .s2-easing-handle-knob {
+    fill: #6f97f7;
+  }
+
+  .s2-easing-values {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+  }
+
+  .s2-easing-value {
+    min-width: 0;
+    height: 22px;
+    padding: 0 2px;
+    border-radius: 5px;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    background: rgba(255, 255, 255, 0.055);
+    color: #f4f4f5;
+    font-size: 11px;
+    font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+    outline: none;
+    transition: border-color 120ms, background-color 120ms;
+  }
+
+  .s2-easing-value:hover {
+    border-color: rgba(255, 255, 255, 0.18);
+  }
+
+  .s2-easing-value:focus {
+    border-color: #4b7cf3;
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  .s2-easing-value-scrub {
+    cursor: ew-resize;
+  }
+
+  /* A preset's values are its bezier equivalent, the shape that dragging or typing starts from. */
+  .s2-easing-values-preset .s2-easing-value:not(:focus) {
+    color: #a1a1aa;
+  }
+
+  /* Menu option: thumbnail in the icon column, label in the label column (the trigger shows only the label). */
+  [role='option'] > .s2-easing-graph-thumb {
+    grid-area: icon;
+    align-self: center;
+    margin-top: var(--labelPadding, 0);
+    margin-inline-end: 8px;
+  }
+
+  [role='option'] > .s2-easing-option-label {
+    grid-area: label;
+    margin-top: var(--labelPadding, 0);
+    font-weight: 500;
+  }
+
+  .s2-easing-option-label {
+    white-space: nowrap;
+    min-width: 0;
+  }
+
+  .s2-easing-preview:hover .s2-easing-rail {
+    stroke-opacity: 0.22;
+  }
+
+  .s2-easing-preview:hover .s2-easing-dot,
+  [role='option'][data-hovered] .s2-easing-dot,
+  [role='option'][data-focused] .s2-easing-dot {
+    opacity: 1;
+  }
+
+  .s2-easing-preview:hover .s2-easing-time,
+  [role='option'][data-hovered] .s2-easing-time,
+  [role='option'][data-focused] .s2-easing-time {
+    animation: s2-easing-time 1.8s linear infinite;
+  }
+
+  .s2-easing-preview:hover .s2-easing-progress,
+  [role='option'][data-hovered] .s2-easing-progress,
+  [role='option'][data-focused] .s2-easing-progress {
+    animation: s2-easing-progress 1.8s infinite;
+    animation-timing-function: var(--easing-timing);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .s2-easing-dot,
+    .s2-easing-rail {
+      display: none;
+    }
+  }
+}
+
+/* Easing graph dot: x advances linearly in time while y follows the easing via its sampled `linear()` timing. */
+@keyframes s2-easing-time {
+  0% {
+    transform: translateX(0);
+  }
+  65%,
+  100% {
+    transform: translateX(var(--easing-dx));
+  }
+}
+
+@keyframes s2-easing-progress {
+  0% {
+    transform: translateY(0);
+  }
+  65%,
+  100% {
+    transform: translateY(var(--easing-dy));
   }
 }

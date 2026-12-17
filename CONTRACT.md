@@ -94,7 +94,9 @@ export const SCHEMA_VERSION = 1;
 export type FormatId = '9x16' | '16x9' | '4x5';
 export type Locale = string;   // BCP-47, e.g. 'en-US', 'ja-JP'
 export type Frame = number;    // integer frames at project fps
-export type Easing = 'linear' | 'easeInCubic' | 'easeOutCubic' | 'easeInOutCubic' | 'easeOutQuint' | 'easeOutExpo';
+export type EasingPreset = 'linear' | 'easeInCubic' | 'easeOutCubic' | 'easeInOutCubic' | 'easeInOutSine' | 'easeInOutSoft' | 'easeOutQuint' | 'easeOutExpo';
+export type CubicBezierEasing = `cubic-bezier(${string})`;  // x1, x2 in 0..1; y1, y2 in -1..2, e.g. 'cubic-bezier(0.34, 1.56, 0.64, 1)'
+export type Easing = EasingPreset | CubicBezierEasing;
 
 export interface Rect { x: number; y: number; width: number; height: number }
 export interface Point { x: number; y: number }
@@ -219,7 +221,10 @@ export function getFormat(id: FormatId): FormatSpec;
 export function safeRect(id: FormatId): Rect;
 
 // ---------- src/engine/easing.ts (Foundation) ----------
-export const EASINGS: Record<Easing, (t: number) => number>;
+export const EASINGS: Record<EasingPreset, (t: number) => number>;
+export function resolveEasing(easing: Easing): (t: number) => number;   // preset or custom curve; use instead of EASINGS[easing]
+export function parseCubicBezier(value: string): readonly [number, number, number, number] | null;
+export function formatCubicBezier(points: readonly [number, number, number, number]): CubicBezierEasing;  // canonical, 2 decimals
 export function clamp(v: number, min: number, max: number): number;
 export function progress(frame: number, start: number, duration: number, easing?: Easing): number;  // eased 0..1, clamped
 export function interpolate(frame: number, input: [number, number], output: [number, number], opts?: { easing?: Easing; clamp?: boolean }): number;

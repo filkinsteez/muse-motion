@@ -1,23 +1,16 @@
-import { ActionButton, Picker, PickerItem, SegmentedControl, SegmentedControlItem } from '@react-spectrum/s2';
+import { ActionButton, SegmentedControl, SegmentedControlItem } from '@react-spectrum/s2';
 import { ArrowLeftIcon, ArrowRightIcon, RotateCcwIcon } from 'lucide-react';
 import { punchInMode } from '../../compositions/device/motion';
 import { DEFAULT_TURN, resolveTurn } from '../../compositions/device3d/specs';
-import type { DeviceOverlay, Easing, FormatId, Phone3DTurn, PhoneBeat, PhoneMove, PhonePunchIn } from '../../engine/schema';
+import type { DeviceOverlay, FormatId, Phone3DTurn, PhoneBeat, PhoneMove, PhonePunchIn } from '../../engine/schema';
 import { resolvedBeat, resolvedDeviceOverlay, seek, select, setPlaying } from '../../editor/actions';
 import { editBeat } from '../../editor/inspector/common';
 import { beatName } from '../../editor/model/beats';
 import { getState, useProject } from '../../editor/store';
 import { deviceOverlayName, editDeviceOverlay } from '../../editor/timeline/deviceOverlayOps';
 import { DialGroup, DialScrub, DialSecondsScrub } from '../components/DialScrub';
-
-export const EASING_OPTIONS: { value: Easing; label: string }[] = [
-  { value: 'easeOutQuint', label: 'Ease out quint' },
-  { value: 'easeOutCubic', label: 'Ease out cubic' },
-  { value: 'easeOutExpo', label: 'Ease out expo' },
-  { value: 'easeInOutCubic', label: 'Ease in-out cubic' },
-  { value: 'easeInCubic', label: 'Ease in cubic' },
-  { value: 'linear', label: 'Linear' },
-];
+import { EasingField } from '../components/EasingPicker';
+import { entranceOffTimeline, useFallbackTiming, withEntranceDirection } from './timelineTiming';
 
 const DIRECTIONS: { value: PhoneMove['direction']; label: string }[] = [
   { value: 'bottom', label: 'Bottom' },
@@ -97,9 +90,29 @@ export function ensureTurnPreviewFrame(beat: PhoneBeat, key: keyof Phone3DTurn, 
   }
 }
 
+/** Seeks halfway into the entrance unless the playhead is already mid-entrance, so reshaping its easing shows on canvas. */
+export function ensureEntrancePreviewFrame(beat: PhoneBeat, clipStartOverride?: number): void {
+  const s = getState();
+  if (!s.project || beat.entrance.direction === 'none' || beat.entrance.durationFrames <= 0) return;
+  const clipStart =
+    clipStartOverride ??
+    resolvedBeat(s.project, beat.id)?.start ??
+    resolvedDeviceOverlay(s.project, beat.id)?.start;
+  if (clipStart === undefined) return;
+
+  const maxRel = Math.max(0, beat.durationFrames - 1);
+  const from = Math.min(maxRel, beat.entrance.startFrame);
+  const to = Math.min(maxRel, beat.entrance.startFrame + beat.entrance.durationFrames);
+  const rel = s.frame - clipStart;
+  if (rel > from && rel < to) return;
+  setPlaying(false);
+  seek(clipStart + from + Math.round((to - from) / 2));
+}
+
 /**
  * Focused inspector when a Phone beat's or Device overlay's `In` entrance pill is selected on the timeline.
- * Shows Direction, DialKit Start/Duration, Easing, 3D Wide/Rest angle + Start angle + Drift (when 3D device), and Screen starts.
+ * Shows Direction, Easing, 3D Wide/Rest angle + Start angle + Drift (when 3D device), and Screen starts. Start and
+ * length are set by dragging and trimming the In pill; only an entrance the timeline can't show gets Start/Duration dials.
  */
 export function EntranceInspectorS2({
   beat,
@@ -121,6 +134,7 @@ export function EntranceInspectorS2({
   const { entrance, device } = beat;
   const settle = entrance.startFrame + entrance.durationFrames;
   const title = overlay ? deviceOverlayName(overlay) : beatName(beat);
+  const fallbackTiming = useFallbackTiming(`${beat.id}:entrance`, entranceOffTimeline(entrance, beat.durationFrames));
 
   const turn = device.kind === 'webgl3d' ? resolveTurn(device.turn) : null;
   const setTurn = (key: keyof Phone3DTurn, value: number) => {
@@ -146,7 +160,7 @@ export function EntranceInspectorS2({
       </div>
 
       <div className="s2-scroll">
-        {/* Direction, Timing & Easing */}
+        {/* Direction & Easing */}
         <div className="s2-focus-section">
           <div className="s2-subhead">
             <span className="s2-subhead-label">From</span>
@@ -159,7 +173,7 @@ export function EntranceInspectorS2({
             selectedKey={entrance.direction}
             onSelectionChange={(k) =>
               edit((b) => {
-                b.entrance = { ...b.entrance, direction: String(k) as PhoneMove['direction'] };
+                b.entrance = withEntranceDirection(b.entrance, String(k) as PhoneMove['direction'], b.durationFrames, fps);
               }, 'entrance')
             }
             data-testid="entrance-direction"
@@ -173,51 +187,40 @@ export function EntranceInspectorS2({
 
           {entrance.direction !== 'none' && (
             <>
-              <DialGroup testId="entrance-timing-dials">
-                <div className="s2-dial-grid-2">
-                  <DialSecondsScrub
-                    label="Start"
-                    frames={entrance.startFrame}
-                    fps={fps}
-                    maxFrames={beat.durationFrames}
-                    testId="dial-entrance-start"
-                    onChange={(startFrame) => edit((b) => (b.entrance = { ...b.entrance, startFrame }), 'entrance-start')}
-                  />
-                  <DialSecondsScrub
-                    label="Duration"
-                    frames={entrance.durationFrames}
-                    fps={fps}
-                    minFrames={1}
-                    maxFrames={beat.durationFrames}
-                    testId="dial-entrance-duration"
-                    onChange={(durationFrames) => edit((b) => (b.entrance = { ...b.entrance, durationFrames }), 'entrance-dur')}
-                  />
-                </div>
-              </DialGroup>
-              <div className="s2-row">
-                <span className="s2-row-label">Easing</span>
-                <div className="s2-row-control-full" style={{ maxWidth: 185 }}>
-                  <Picker
-                    aria-label="Entrance easing"
-                    size="S"
-                    selectedKey={entrance.easing}
-                    onSelectionChange={(k) => {
-                      if (k === null) return;
-                      edit((b) => {
-                        b.entrance = { ...b.entrance, easing: String(k) as Easing };
-                      }, 'entrance-easing');
-                    }}
-                    UNSAFE_style={{ width: '100%' }}
-                    data-testid="entrance-easing"
-                  >
-                    {EASING_OPTIONS.map((opt) => (
-                      <PickerItem key={opt.value} id={opt.value}>
-                        {opt.label}
-                      </PickerItem>
-                    ))}
-                  </Picker>
-                </div>
-              </div>
+              {fallbackTiming && (
+                <DialGroup testId="entrance-timing-dials">
+                  <div className="s2-dial-grid-2">
+                    <DialSecondsScrub
+                      label="Start"
+                      frames={entrance.startFrame}
+                      fps={fps}
+                      maxFrames={beat.durationFrames}
+                      testId="dial-entrance-start"
+                      onChange={(startFrame) => edit((b) => (b.entrance = { ...b.entrance, startFrame }), 'entrance-start')}
+                    />
+                    <DialSecondsScrub
+                      label="Duration"
+                      frames={entrance.durationFrames}
+                      fps={fps}
+                      minFrames={1}
+                      maxFrames={beat.durationFrames}
+                      testId="dial-entrance-duration"
+                      onChange={(durationFrames) => edit((b) => (b.entrance = { ...b.entrance, durationFrames }), 'entrance-dur')}
+                    />
+                  </div>
+                </DialGroup>
+              )}
+              <EasingField
+                ariaLabel="Entrance easing"
+                value={entrance.easing}
+                onChange={(easing, source) => {
+                  if (source === 'curve') ensureEntrancePreviewFrame(beat, overlay?.startFrame);
+                  edit((b) => {
+                    b.entrance = { ...b.entrance, easing };
+                  }, 'entrance-easing');
+                }}
+                testId="entrance-easing"
+              />
             </>
           )}
         </div>

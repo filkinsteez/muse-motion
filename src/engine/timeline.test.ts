@@ -42,8 +42,9 @@ const withDisabledBeat = (() => {
 })();
 
 describe('timeline', () => {
-  const [d0, d1, d2, d3, d4] = project.beats.map((b) => b.durationFrames) as [number, number, number, number, number];
-  const total = d0 + d1 + d2 + d3 + d4;
+  const [d0, d1, d2, d3, d4, d5] = project.beats.map((b) => b.durationFrames) as [number, number, number, number, number, number];
+  const tagline = d0 + d1 + d2 + d3 + d4;
+  const total = tagline + d5;
 
   it('lays enabled beats end to end and skips disabled ones', () => {
     const tl = buildTimeline(project);
@@ -54,7 +55,8 @@ describe('timeline', () => {
       ['request-phone', 1, d0, d0 + d1],
       ['agents-scene', 2, d0 + d1, d0 + d1 + d2],
       ['payoff-phone', 3, d0 + d1 + d2, d0 + d1 + d2 + d3],
-      ['end-card', 4, d0 + d1 + d2 + d3, total],
+      ['end-card', 4, d0 + d1 + d2 + d3, tagline],
+      ['muse-endcard', 5, tagline, total],
     ]);
 
     const skipped = buildTimeline(withDisabledBeat);
@@ -64,7 +66,8 @@ describe('timeline', () => {
       ['request-phone', 1, d0, d0 + d1],
       ['agents-scene', 2, d0 + d1, d0 + d1 + d2],
       ['payoff-phone', 3, d0 + d1 + d2, d0 + d1 + d2 + d3],
-      ['end-card', 5, d0 + d1 + d2 + d3, total],
+      ['end-card', 5, d0 + d1 + d2 + d3, tagline],
+      ['muse-endcard', 6, tagline, total],
     ]);
   });
 
@@ -82,7 +85,8 @@ describe('timeline', () => {
     expect(beatAt(tl, d0 - 1)?.beat.id).toBe('intro-connect');
     expect(beatAt(tl, d0)?.beat.id).toBe('request-phone');
     expect(beatAt(tl, d0 + d1)?.beat.id).toBe('agents-scene');
-    expect(beatAt(tl, total - 1)?.beat.id).toBe('end-card');
+    expect(beatAt(tl, tagline - 1)?.beat.id).toBe('end-card');
+    expect(beatAt(tl, total - 1)?.beat.id).toBe('muse-endcard');
     expect(beatAt(tl, total)).toBeUndefined();
     expect(beatAt(tl, -1)).toBeUndefined();
   });

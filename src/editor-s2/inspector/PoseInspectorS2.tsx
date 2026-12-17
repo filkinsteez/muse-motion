@@ -1,11 +1,10 @@
-import { ActionButton, Picker, PickerItem } from '@react-spectrum/s2';
+import { ActionButton } from '@react-spectrum/s2';
 import { ArrowDownToLineIcon, ArrowLeftIcon, CrosshairIcon, RotateCcwIcon, Trash2Icon } from 'lucide-react';
 import { resolveTurn } from '../../compositions/device3d/specs';
 import { getPhoneRest } from '../../engine/defaults';
 import { getFormat } from '../../engine/formats';
 import type {
   DeviceOverlay,
-  Easing,
   Phone3DKeyframePose,
   PhoneBeat,
   PhoneRest,
@@ -23,13 +22,15 @@ import {
   isSwapPose,
 } from '../../editor/timeline/deviceOverlayOps';
 import { DialGroup, DialScrub, DialSecondsScrub } from '../components/DialScrub';
-import { EASING_OPTIONS } from './EntranceInspectorS2';
+import { EasingField } from '../components/EasingPicker';
+import { poseLengthOffTimeline, useFallbackTiming } from './timelineTiming';
 
 export { ensurePosePreviewFrame };
 
 /**
  * Selection-driven WYSIWYG inspector for a single `Phone3DKeyframePose` on a `DeviceOverlay` or `PhoneBeat`.
- * Scrubbing any timing, layout, 3D angle, depth, orbital arc, or opacity dial reflects live on canvas 1:1.
+ * Scrubbing any layout, 3D angle, depth, orbital arc, or opacity dial reflects live on canvas 1:1. Start and length are
+ * set by dragging and trimming the pose's pill; only a cut pose (a marker with no length to trim) keeps a Duration dial.
  */
 export function PoseInspectorS2({
   beat,
@@ -49,6 +50,7 @@ export function PoseInspectorS2({
   const formatLabel = formatId.replace('x', ':');
   const title = overlay ? deviceOverlayName(overlay) : beatName(beat);
   const swap = isSwapPose(pose);
+  const fallbackDuration = useFallbackTiming(`pose:${pose.id}`, poseLengthOffTimeline(pose));
 
   // Resolve effective displayed values (falling back to preceding pose or clip rest state).
   const baseRest = getPhoneRest(beat, format);
@@ -85,7 +87,7 @@ export function PoseInspectorS2({
   const editPose = (
     fn: (target: Phone3DKeyframePose) => void,
     key: string,
-    previewMode: 'target' | 'arc' | 'none' = 'target',
+    previewMode: 'target' | 'transition' | 'none' = 'target',
   ) => {
     if (previewMode !== 'none') {
       ensurePosePreviewFrame(beat, pose, previewMode, overlay?.startFrame);
@@ -158,16 +160,8 @@ export function PoseInspectorS2({
               </span>
             </ActionButton>
           </div>
-          <DialGroup testId="pose-timing-dials">
-            <div className="s2-dial-grid-2">
-              <DialSecondsScrub
-                label="Start"
-                frames={pose.startFrame}
-                fps={fps}
-                maxFrames={Math.max(1, beat.durationFrames - 1)}
-                testId="dial-pose-start"
-                onChange={(startFrame) => editPose((p) => (p.startFrame = startFrame), 'start')}
-              />
+          {fallbackDuration && (
+            <DialGroup testId="pose-timing-dials">
               <DialSecondsScrub
                 label="Duration"
                 frames={pose.durationFrames}
@@ -177,30 +171,14 @@ export function PoseInspectorS2({
                 testId="dial-pose-duration"
                 onChange={(durationFrames) => editPose((p) => (p.durationFrames = durationFrames), 'duration')}
               />
-            </div>
-          </DialGroup>
-          <div className="s2-row">
-            <span className="s2-row-label">Easing</span>
-            <div className="s2-row-control-full" style={{ maxWidth: 185 }}>
-              <Picker
-                aria-label="Pose easing"
-                size="S"
-                selectedKey={pose.easing}
-                onSelectionChange={(k) => {
-                  if (k === null) return;
-                  editPose((p) => (p.easing = String(k) as Easing), 'easing', 'none');
-                }}
-                UNSAFE_style={{ width: '100%' }}
-                data-testid="pose-easing"
-              >
-                {EASING_OPTIONS.map((opt) => (
-                  <PickerItem key={opt.value} id={opt.value}>
-                    {opt.label}
-                  </PickerItem>
-                ))}
-              </Picker>
-            </div>
-          </div>
+            </DialGroup>
+          )}
+          <EasingField
+            ariaLabel="Pose easing"
+            value={pose.easing}
+            onChange={(easing, source) => editPose((p) => (p.easing = easing), 'easing', source === 'curve' ? 'transition' : 'none')}
+            testId="pose-easing"
+          />
         </div>
 
         {/* Layout per format */}
@@ -351,7 +329,7 @@ export function PoseInspectorS2({
                 step={0.05}
                 unit="×"
                 testId="dial-pose-arc-x"
-                onChange={(v) => editPose((p) => (p.arcX = Math.round(v * 20) / 20), 'arcX', 'arc')}
+                onChange={(v) => editPose((p) => (p.arcX = Math.round(v * 20) / 20), 'arcX', 'transition')}
               />
               <DialScrub
                 label="Arc Y"
@@ -361,7 +339,7 @@ export function PoseInspectorS2({
                 step={0.05}
                 unit="×"
                 testId="dial-pose-arc-y"
-                onChange={(v) => editPose((p) => (p.arcY = Math.round(v * 20) / 20), 'arcY', 'arc')}
+                onChange={(v) => editPose((p) => (p.arcY = Math.round(v * 20) / 20), 'arcY', 'transition')}
               />
             </div>
           </DialGroup>

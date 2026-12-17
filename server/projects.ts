@@ -22,6 +22,7 @@ export interface ProjectSummary {
   revision: number;
   updatedAt: string;
   dev?: boolean;
+  archived?: boolean;
   error?: string;
 }
 
@@ -151,10 +152,11 @@ async function summarizeFile(root: string, rel: string, id: string, dev: boolean
   });
   if (!stat) return undefined;
   try {
-    const raw = JSON.parse(await fs.readFile(abs, 'utf8')) as { name?: unknown; updatedAt?: unknown };
+    const raw = JSON.parse(await fs.readFile(abs, 'utf8')) as Partial<Project>;
     return {
       ...base,
       name: typeof raw.name === 'string' && raw.name ? raw.name : id,
+      ...(raw.archived === true ? { archived: true } : {}),
       revision: readRevision(raw),
       updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : stat.mtime.toISOString(),
     };
@@ -244,6 +246,7 @@ export async function createProject(root: string, input: { name?: unknown; fromI
     throw new HTTPException(400, { message: '"fromId" must be a project id string' });
   }
   const base = input.fromId === undefined ? createEmptyProject(name) : structuredClone(await readProject(root, input.fromId));
+  delete base.archived;
   const now = new Date().toISOString();
   const slug = slugify(name) || 'project';
   for (let n = 1; n <= 999; n++) {

@@ -349,10 +349,11 @@ describe('CardBeatView', () => {
         </FrameContext.Provider>,
       );
 
-    // Explicit {{plate}} in 9:16 + word reveal slides pill up from bottom mask (matching words) and settles cleanly
+    // Explicit {{plate}} in 9:16 + word reveal rises smoothly without clipping (matching words) and settles cleanly
     const f0 = renderInline(inlineBeat, '9x16', 0);
     expect(f0).toContain('data-muse-card-plate-style="inline"');
-    expect(f0).toContain('clip-path:inset(-28% -28% 0% -28%)');
+    expect(f0).not.toContain('clip-path:');
+    expect(f0).toMatch(/data-muse-card-plate-slot="primary"[^>]*overflow:visible/);
     expect(f0).toMatch(/data-muse-card-plate="card"[^>]*transform:translateY\([0-9.]+px\)/);
     expect(f0).not.toContain('scale(0.72)');
     expect(f0).not.toContain('{{plate}}');
@@ -361,7 +362,7 @@ describe('CardBeatView', () => {
     expect(f24).toContain('data-muse-card-plate-style="inline"');
     expect(f24).toContain('/cache/frames/closing/000046.jpg');
     expect(f24).toContain('<br/>');
-    expect(f24).not.toContain('clip-path:inset(-28% -28% 0% -28%)');
+    expect(f24).not.toContain('clip-path:');
     expect(f24).not.toMatch(/data-muse-card-plate="card"[^>]*\btransform:/);
 
     // Fallback when {{plate}} is omitted (e.g. toggling to Inline in the Editor without editing text)

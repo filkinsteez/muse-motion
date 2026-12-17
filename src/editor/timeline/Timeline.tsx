@@ -1,5 +1,15 @@
 import { PauseIcon, PlayIcon, PlusIcon, ScissorsIcon, SmartphoneIcon, ZoomInIcon } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject, type WheelEvent } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type RefObject,
+} from 'react';
 import { Button } from '../../components/ui/button';
 import {
   ContextMenu,
@@ -16,7 +26,17 @@ import { finishSwatchHex } from '../../compositions/device3d/specs';
 import { resolveTransitionZoomMagnitude, type TransitionPhase } from '../../compositions/transitions/lensWarp';
 import { formatTimecode, resolveLines, type ResolvedLine } from '../../engine/timeline';
 import { cn } from '../../lib/utils';
-import { seek, select, setPlaying, toggleLineSelection, togglePlay, update, useTimeline } from '../actions';
+import {
+  seek,
+  select,
+  selectedDeviceOverlayIds,
+  setPlaying,
+  toggleDeviceOverlaySelection,
+  toggleLineSelection,
+  togglePlay,
+  update,
+  useTimeline,
+} from '../actions';
 import { useElementSize } from '../hooks';
 import { beatConversationId, beatName, conversationDisplays, type ConversationDisplay } from '../model/beats';
 import { effectiveTiming, findLine, setTiming } from '../model/edit';
@@ -53,18 +73,91 @@ import {
   packDeviceOverlayLanes,
   setDeviceOverlayEnabled,
 } from './deviceOverlayOps';
+import {
+  deleteDeviceOverlaysByIds,
+  duplicateDeviceOverlaysByIds,
+  editDeviceOverlays,
+  overlaysByIds,
+  retimeDeviceOverlays,
+  shiftDeviceOverlays,
+  trimDeviceOverlays,
+} from './deviceOverlayGroupOps';
+import { edgeRetimeFactor, retimeAnchorForEdge, type ClipEdge } from './groupTiming';
+import { assignLanes, type LaneItem, type LaneLayout, type LaneSlot } from './lanes';
+import type { MarqueeTarget } from './marquee';
+import {
+  createDragSnap,
+  ownerPillSnapTargets,
+  pillDragEdges,
+  snapTargetsExcluding,
+  type DragSnap,
+  type Snap,
+  type SnapExclude,
+  type SnapTarget,
+} from './snap';
+import { ownerSubPillItems, subPillId, transitionPillItems } from './subPillLanes';
+import { useTimelineMarquee } from './useTimelineMarquee';
+import { registerTimelineZoom, type TimelineZoomCommand } from './zoom';
 
 const PAD = 12;
+const MIN_ZOOM = 1;
+const MAX_ZOOM = 40;
+const KEY_ZOOM_STEP = 1.5;
+
+function clampZoom(zoom: number): number {
+  return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom));
+}
 const RULER_H = 22;
 const DEVICE_H = 34;
 const BEAT_H = 40;
 const LANE_H = 18;
 const LANE_GAP = 3;
 const PUNCH_H = 14;
+const SUB_ROW_H = PUNCH_H + 4;
+const SUB_LANE_STEP = PUNCH_H + 3;
 const TRACK_HEADER_W = 86;
+const RETIME_HUD_W = 44;
 
 let gestureSeq = 0;
 let transitionFocusSeq = 0;
+
+type SubPillTop = (id: string) => number;
+
+/** Live percentage beside the dragged clip edge while ⌥-drag retimes phones. */
+interface RetimeHud {
+  x: number;
+  y: number;
+  edge: ClipEdge;
+  label: string;
+}
+
+const NO_SNAP: DragSnap = { apply: (rawDf) => rawDf, release: () => {}, end: () => {} };
+
+/** Starts Shift-snapping for one drag, excluding what that drag moves. */
+const TimelineSnapContext = createContext<((exclude: SnapExclude) => DragSnap) | null>(null);
+
+function useDragSnap(): (exclude: SnapExclude) => DragSnap {
+  return useContext(TimelineSnapContext) ?? (() => NO_SNAP);
+}
+
+/** Height of a sub-pill rail holding `laneCount` lanes (0 when the rail is empty). */
+function subRailHeight(laneCount: number): number {
+  return laneCount > 0 ? SUB_ROW_H + (laneCount - 1) * SUB_LANE_STEP : 0;
+}
+
+function subPillTops(lanes: LaneLayout | undefined, firstTop: number): SubPillTop {
+  return (id) => firstTop + (lanes?.slots.get(id)?.lane ?? 0) * SUB_LANE_STEP;
+}
+
+/** Lane layouts that remember the previous pass, so only items that moved can switch lanes. */
+function useStableLanes(groups: readonly (readonly LaneItem[])[]): LaneLayout[] {
+  const previous = useRef<ReadonlyMap<string, LaneSlot>>(new Map());
+  const layouts = useMemo(() => groups.map((items) => assignLanes(items, previous.current)), [groups]);
+  useEffect(() => {
+    previous.current = new Map(layouts.flatMap((l) => [...l.slots]));
+  }, [layouts]);
+  return layouts;
+}
 
 export function Timeline() {
   const project = useProject();
@@ -82,53 +175,59 @@ export function Timeline() {
   const ppf = frozenPpf ?? fit * zoom;
   const layout = useMemo(() => buildEditLayout(project, timeline, { ppf, pad: PAD }), [project, timeline, ppf]);
 
+  const formatId = useEditor((s) => s.format);
   const deviceOverlays = project.deviceOverlays ?? [];
   const packedDevices = useMemo(() => packDeviceOverlayLanes(deviceOverlays), [deviceOverlays]);
+  const selectedOverlayIds = useMemo(() => new Set(selectedDeviceOverlayIds(selection)), [selection]);
+  const overlayGroup = selection.deviceOverlayIds;
   const deviceLaneCount = packedDevices.laneCount;
+
+  // Entrance / punch-in / pose / transition pills that overlap in time stack into extra lanes of their rail.
+  const subLaneGroups = useMemo(() => {
+    const beatItems = layout.beats.flatMap((eb) => [
+      ...(eb.resolved && eb.beat.type === 'phone' ? ownerSubPillItems(eb.beat, eb.left, layout.ppf, formatId) : []),
+      ...transitionPillItems(eb, layout.ppf),
+    ]);
+    const deviceItems: LaneItem[][] = Array.from({ length: deviceLaneCount }, () => []);
+    for (const { overlay, lane } of packedDevices.items) {
+      if (overlay.enabled === false) continue;
+      const leftBase = seqToX(layout, Math.max(0, Math.round(overlay.startFrame)));
+      deviceItems[lane]?.push(...ownerSubPillItems(overlay, leftBase, layout.ppf, formatId));
+    }
+    return [beatItems, ...deviceItems];
+  }, [layout, packedDevices, deviceLaneCount, formatId]);
+  const subLanes = useStableLanes(subLaneGroups);
+  const beatSubLanes = subLanes[0];
+
   const laneMetrics = useMemo(() => {
     const lanes: {
       lane: number;
       top: number;
       clipTop: number;
-      subPillTop: number;
+      subPillTop: SubPillTop;
       hasSubPills: boolean;
       height: number;
     }[] = [];
     let y = RULER_H;
     for (let lane = 0; lane < deviceLaneCount; lane++) {
-      const laneOverlays = packedDevices.items
-        .filter((item) => item.lane === lane && item.overlay.enabled !== false)
-        .map((item) => item.overlay);
-      const hasSubPills = laneOverlays.some(
-        (o) =>
-          o.punchIn ||
-          (o.entrance.direction !== 'none' && o.entrance.durationFrames > 0) ||
-          (o.poses && o.poses.length > 0),
-      );
-      const subRowH = hasSubPills ? PUNCH_H + 4 : 0;
+      const laneSubLanes = subLanes[lane + 1];
+      const subRowH = subRailHeight(laneSubLanes?.laneCount ?? 0);
       const height = DEVICE_H + 10 + (subRowH ? subRowH + 2 : 0);
       const clipTop = y + 5;
-      const subPillTop = clipTop + DEVICE_H + 3 + Math.max(0, (subRowH - PUNCH_H) / 2);
-      lanes.push({ lane, top: y, clipTop, subPillTop, hasSubPills, height });
+      const subPillTop = subPillTops(laneSubLanes, clipTop + DEVICE_H + 3 + (SUB_ROW_H - PUNCH_H) / 2);
+      lanes.push({ lane, top: y, clipTop, subPillTop, hasSubPills: subRowH > 0, height });
       y += height;
     }
     return { lanes, totalHeight: y - RULER_H, bottom: y };
-  }, [deviceLaneCount, packedDevices]);
+  }, [deviceLaneCount, subLanes]);
   const deviceTrackBottom = laneMetrics.bottom;
 
   // Phone entrance/punch-in/pose pills and beat edge transition pills share one compact sub-pill rail under the beats.
   const beatTop = deviceTrackBottom + 5;
   const phoneBeats = layout.beats.filter((eb): eb is EditBeat & { beat: PhoneBeat } => !!eb.resolved && eb.beat.type === 'phone');
   const transitionBeats = layout.beats.filter((eb) => !!eb.resolved && hasActiveBeatTransition(eb.beat));
-  const hasSubPills =
-    phoneBeats.some(
-      (eb) =>
-        eb.beat.punchIn ||
-        (eb.beat.entrance.direction !== 'none' && eb.beat.entrance.durationFrames > 0) ||
-        (eb.beat.poses && eb.beat.poses.length > 0),
-    ) || transitionBeats.length > 0;
-  const rowH = hasSubPills ? PUNCH_H + 4 : 0;
-  const subPillTop = beatTop + BEAT_H + 5 + Math.max(0, (rowH - PUNCH_H) / 2);
+  const rowH = subRailHeight(beatSubLanes?.laneCount ?? 0);
+  const subPillTop = useMemo(() => subPillTops(beatSubLanes, beatTop + BEAT_H + 5 + (SUB_ROW_H - PUNCH_H) / 2), [beatSubLanes, beatTop]);
   const beatsTrackH = BEAT_H + 10 + (rowH ? rowH + 4 : 0);
   const beatsTrackBottom = deviceTrackBottom + beatsTrackH;
   const lanesTop = beatsTrackBottom + 5;
@@ -154,24 +253,164 @@ export function Timeline() {
   const contentH = lanesTop + laneCount * (LANE_H + LANE_GAP) + 8;
 
   const [reorder, setReorder] = useState<{ x: number } | null>(null);
+  const [retimeHud, setRetimeHud] = useState<RetimeHud | null>(null);
 
-  const onWheel = (e: WheelEvent<HTMLDivElement>) => {
-    if (!(e.metaKey || e.ctrlKey)) return;
-    e.preventDefault();
+  // Everything a rubber-band selection can touch, in content pixels: phone clips (and their pills) and cue lines.
+  const marqueeTargets = useMemo(() => {
+    const targets: MarqueeTarget[] = [];
+    for (const { overlay, lane } of packedDevices.items) {
+      const laneInfo = laneMetrics.lanes[lane] ?? laneMetrics.lanes[0]!;
+      const start = Math.max(0, Math.round(overlay.startFrame));
+      const left = seqToX(layout, start);
+      const right = seqToX(layout, start + Math.max(1, Math.round(overlay.durationFrames)));
+      const clipTop = laneInfo.clipTop;
+      targets.push({ kind: 'overlay', id: overlay.id, box: { left, top: clipTop, right: left + Math.max(10, right - left), bottom: clipTop + DEVICE_H } });
+      if (overlay.enabled === false || !laneInfo.hasSubPills) continue;
+      for (const pill of ownerSubPillItems(overlay, left, layout.ppf, formatId)) {
+        const top = laneInfo.subPillTop(pill.id);
+        targets.push({ kind: 'overlay', id: overlay.id, box: { left: pill.left, top, right: pill.right, bottom: top + PUNCH_H } });
+      }
+    }
+    for (const { display, lines, museChat } of cues) {
+      const eb = layout.beats.find((b) => b.beat.id === display.beat.id);
+      if (!eb) continue;
+      for (const line of lines) {
+        const { left, width } = cueBarSpan(eb, line, museChat, layout.ppf);
+        const top = lanesTop + line.index * (LANE_H + LANE_GAP);
+        targets.push({
+          kind: 'line',
+          beatId: display.beat.id,
+          conversationId: display.conversationId,
+          lineId: line.id,
+          box: { left, top, right: left + width, bottom: top + LANE_H },
+        });
+      }
+    }
+    return targets;
+  }, [packedDevices, laneMetrics, layout, formatId, cues, lanesTop]);
+
+  const marquee = useTimelineMarquee({
+    scrollRef,
+    targets: marqueeTargets,
+    zones: { overlaysBottom: deviceTrackBottom, linesTop: beatsTrackBottom },
+    contentWidth: layout.width,
+    contentHeight: contentH,
+    topInset: RULER_H,
+  });
+
+  // In/out points a Shift-drag snaps to; the playhead joins (where it stood) when a drag begins.
+  const snapTargets = useMemo(() => {
+    const targets: SnapTarget[] = [{ frame: 0, item: 'origin', top: 0, bottom: contentH }];
+    for (const eb of layout.beats) {
+      const rb = eb.resolved;
+      if (!rb) continue;
+      for (const frame of [rb.start, rb.end]) {
+        targets.push({ frame, item: `beat:${eb.beat.id}`, owner: eb.beat.id, top: beatTop, bottom: beatTop + BEAT_H });
+      }
+      if (eb.beat.type === 'phone') targets.push(...ownerPillSnapTargets(eb.beat, rb.start, subPillTop, PUNCH_H));
+    }
+    for (const { overlay, lane } of packedDevices.items) {
+      const laneInfo = laneMetrics.lanes[lane] ?? laneMetrics.lanes[0]!;
+      const start = Math.max(0, Math.round(overlay.startFrame));
+      const top = laneInfo.clipTop;
+      for (const frame of [start, start + Math.max(1, Math.round(overlay.durationFrames))]) {
+        targets.push({ frame, item: `clip:${overlay.id}`, owner: overlay.id, top, bottom: top + DEVICE_H });
+      }
+      if (overlay.enabled !== false && laneInfo.hasSubPills) {
+        targets.push(...ownerPillSnapTargets(overlay, start, laneInfo.subPillTop, PUNCH_H));
+      }
+    }
+    return targets;
+  }, [layout, packedDevices, laneMetrics, beatTop, subPillTop, contentH]);
+
+  const [snapView, setSnapView] = useState<Snap | null>(null);
+  const snapContext = useRef({ targets: snapTargets, ppf: layout.ppf, height: contentH });
+  snapContext.current = { targets: snapTargets, ppf: layout.ppf, height: contentH };
+  const beginSnap = useMemo(
+    () =>
+      (exclude: SnapExclude): DragSnap => {
+        const { targets, ppf, height } = snapContext.current;
+        const playhead: SnapTarget = { frame: getState().frame, item: 'playhead', top: 0, bottom: height };
+        const drag = createDragSnap(snapTargetsExcluding([...targets, playhead], exclude), ppf, setSnapView);
+        const onKeyUp = (e: globalThis.KeyboardEvent) => {
+          if (e.key === 'Shift') drag.release();
+        };
+        window.addEventListener('keyup', onKeyUp);
+        return {
+          apply: drag.apply,
+          release: drag.release,
+          end: () => {
+            window.removeEventListener('keyup', onKeyUp);
+            drag.end();
+          },
+        };
+      },
+    [],
+  );
+
+  const zoomContext = useRef({ project, timeline, fit, layout });
+  zoomContext.current = { project, timeline, fit, layout };
+
+  // ⌥/⌘-scroll and ⌘+ / ⌘− / ⌘0 zoom around the cursor or playhead. Native listener: React's wheel
+  // handler is passive, so it can't stop the browser from scrolling or page-zooming.
+  useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const frame = xToSeq(layout, e.clientX - rect.left + el.scrollLeft) ?? 0;
-    const next = Math.max(1, Math.min(40, zoom * Math.exp(-e.deltaY * 0.01)));
-    setState({ timelineZoom: next });
-    requestAnimationFrame(() => {
-      const nextLayout = buildEditLayout(project, timeline, { ppf: fit * next, pad: PAD });
-      el.scrollLeft = seqToX(nextLayout, frame) - (e.clientX - rect.left);
-    });
-  };
+    const zoomAround = (next: number, anchorX: number) => {
+      const { project: p, timeline: tl, fit: fitPx, layout: current } = zoomContext.current;
+      const frame = xToSeq(current, anchorX + el.scrollLeft) ?? 0;
+      setState({ timelineZoom: next });
+      requestAnimationFrame(() => {
+        const nextLayout = buildEditLayout(p, tl, { ppf: fitPx * next, pad: PAD });
+        el.scrollLeft = seqToX(nextLayout, frame) - anchorX;
+      });
+    };
+    const onWheel = (e: globalThis.WheelEvent) => {
+      if (!(e.metaKey || e.ctrlKey || e.altKey)) return;
+      e.preventDefault();
+      const deltaY = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? e.deltaY * 16 : e.deltaY;
+      zoomAround(clampZoom(getState().timelineZoom * Math.exp(-deltaY * 0.01)), e.clientX - el.getBoundingClientRect().left);
+    };
+    const onZoomCommand = (command: TimelineZoomCommand) => {
+      switch (command) {
+        case 'fit':
+          setState({ timelineZoom: MIN_ZOOM });
+          return;
+        case 'in':
+        case 'out': {
+          const playheadX = seqToX(zoomContext.current.layout, getState().frame) - el.scrollLeft;
+          const anchorX = playheadX >= 0 && playheadX <= el.clientWidth ? playheadX : el.clientWidth / 2;
+          const factor = command === 'in' ? KEY_ZOOM_STEP : 1 / KEY_ZOOM_STEP;
+          zoomAround(clampZoom(getState().timelineZoom * factor), anchorX);
+          return;
+        }
+        default: {
+          const unhandled: never = command;
+          return unhandled;
+        }
+      }
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    registerTimelineZoom(onZoomCommand);
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      registerTimelineZoom(null);
+    };
+  }, []);
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const sel = getState().selection;
+    const group = sel.deviceOverlayIds;
+    if (group && group.length > 1) {
+      if (e.key === 'Backspace' || e.key === 'Delete') {
+        e.preventDefault();
+        deleteDeviceOverlaysByIds(group);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'd') {
+        e.preventDefault();
+        duplicateDeviceOverlaysByIds(group);
+      }
+      return;
+    }
     if (sel.deviceOverlayId) {
       if (e.key === 'Backspace' || e.key === 'Delete') {
         e.preventDefault();
@@ -195,7 +434,7 @@ export function Timeline() {
     }
   };
 
-  return (
+  const tracks = (
     <div className="flex h-full min-h-0 flex-col bg-sidebar" data-testid="timeline">
       <TransportBar zoomed={zoom !== 1} />
       <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -264,7 +503,6 @@ export function Timeline() {
           ref={scrollRef}
           className="relative min-h-0 flex-1 overflow-auto outline-none"
           tabIndex={0}
-          onWheel={onWheel}
           onKeyDown={onKeyDown}
           onScroll={(e) => {
             if (headerRef.current) headerRef.current.scrollTop = e.currentTarget.scrollTop;
@@ -273,9 +511,7 @@ export function Timeline() {
           {viewW > 0 && (
             <div
               style={{ position: 'relative', width: layout.width, height: contentH, minHeight: '100%', minWidth: '100%' }}
-              onPointerDown={(e) => {
-                if (e.target === e.currentTarget) select({ lineId: undefined, punchIn: undefined, entrance: undefined, poseId: undefined });
-              }}
+              onPointerDown={marquee.onPointerDown}
             >
               <Ruler layout={layout} fps={project.fps} />
 
@@ -304,8 +540,10 @@ export function Timeline() {
                     overlay={overlay}
                     layout={layout}
                     top={laneInfo.clipTop}
-                    selected={overlay.id === selection.deviceOverlayId}
+                    selected={selectedOverlayIds.has(overlay.id)}
+                    group={overlayGroup && selectedOverlayIds.has(overlay.id) ? overlayGroup : undefined}
                     onFreeze={setFrozenPpf}
+                    onRetimeHud={setRetimeHud}
                   />
                 );
               })}
@@ -318,8 +556,8 @@ export function Timeline() {
                     key={`ov-sub:${overlay.id}`}
                     overlay={overlay}
                     layout={layout}
-                    top={laneInfo.subPillTop}
-                    selected={overlay.id === selection.deviceOverlayId}
+                    topOf={laneInfo.subPillTop}
+                    selected={selectedOverlayIds.has(overlay.id)}
                     entranceSelected={overlay.id === selection.deviceOverlayId && !!selection.entrance}
                     punchInSelected={overlay.id === selection.deviceOverlayId && !!selection.punchIn}
                     selectedPoseId={overlay.id === selection.deviceOverlayId ? selection.poseId : undefined}
@@ -345,7 +583,7 @@ export function Timeline() {
                     key={eb.beat.id}
                     eb={eb}
                     ppf={layout.ppf}
-                    top={subPillTop}
+                    topOf={subPillTop}
                     selected={eb.beat.id === selection.beatId}
                     entranceSelected={eb.beat.id === selection.beatId && !!selection.entrance}
                     punchInSelected={eb.beat.id === selection.beatId && !!selection.punchIn}
@@ -359,7 +597,7 @@ export function Timeline() {
                     eb={eb}
                     ppf={layout.ppf}
                     fps={project.fps}
-                    top={subPillTop}
+                    topOf={subPillTop}
                     selected={eb.beat.id === selection.beatId}
                   />
                 ))}
@@ -390,6 +628,63 @@ export function Timeline() {
                   style={{ left: reorder.x - 1, top: beatTop - 4, height: BEAT_H + 8 }}
                 />
               )}
+              {marquee.box && (
+                <div
+                  aria-hidden
+                  data-testid="timeline-marquee"
+                  className="pointer-events-none absolute z-[3] rounded-[2px]"
+                  style={{
+                    left: Math.round(marquee.box.left),
+                    top: Math.round(marquee.box.top),
+                    width: Math.round(marquee.box.right) - Math.round(marquee.box.left),
+                    height: Math.round(marquee.box.bottom) - Math.round(marquee.box.top),
+                    border: `1px solid ${C.accent}`,
+                    background: C.accentSoft,
+                  }}
+                />
+              )}
+              {retimeHud && (
+                <div
+                  data-testid="retime-readout"
+                  className="pointer-events-none absolute z-[6] rounded-sm bg-[#0c0d10]/90 py-px text-center font-mono text-[10.5px] leading-[14px] text-white tabular-nums ring-1 ring-[#7aa2ff]/70"
+                  style={{
+                    // outside the dragged edge, but never past the content (that would grow the scroll area mid-drag)
+                    left:
+                      retimeHud.edge === 'in'
+                        ? Math.max(0, retimeHud.x - 6 - RETIME_HUD_W)
+                        : Math.min(Math.max(layout.width, viewW) - RETIME_HUD_W, retimeHud.x + 6),
+                    top: retimeHud.y,
+                    width: RETIME_HUD_W,
+                    transform: 'translateY(-50%)',
+                  }}
+                >
+                  {retimeHud.label}
+                </div>
+              )}
+              {snapView && (
+                <>
+                  <div
+                    aria-hidden
+                    data-testid="snap-line"
+                    data-frame={snapView.target.frame}
+                    className="pointer-events-none absolute top-0 bottom-0 z-[5] w-px bg-white/70"
+                    style={{ left: Math.round(seqToX(layout, snapView.target.frame)) }}
+                  />
+                  <div
+                    aria-hidden
+                    data-testid="snap-target"
+                    data-item={snapView.target.item}
+                    className="pointer-events-none absolute z-[5] w-[3px] rounded-full"
+                    style={{
+                      left: Math.round(seqToX(layout, snapView.target.frame)) - 1,
+                      top: snapView.target.top - 2,
+                      height: snapView.target.bottom - snapView.target.top + 4,
+                      background: C.accent,
+                      boxShadow: `0 0 6px ${C.accent}`,
+                    }}
+                  />
+                </>
+              )}
               <Playhead layout={layout} scrollRef={scrollRef} />
             </div>
           )}
@@ -397,6 +692,7 @@ export function Timeline() {
       </div>
     </div>
   );
+  return <TimelineSnapContext.Provider value={beginSnap}>{tracks}</TimelineSnapContext.Provider>;
 }
 
 // ---------- transport ----------
@@ -445,7 +741,7 @@ function TransportBar({ zoomed }: { zoomed: boolean }) {
       </div>
       <div className="flex flex-1 justify-end">
         {zoomed && (
-          <Tip label="Fit the timeline · ⌘-scroll to zoom">
+          <Tip label="Fit the timeline (⌘0) · ⌥-scroll or ⌘+ / ⌘− to zoom">
             <Button variant="ghost" size="sm" onClick={() => setState({ timelineZoom: 1 })}>
               Fit
             </Button>
@@ -544,15 +840,21 @@ function DeviceOverlayBlock({
   layout,
   top,
   selected,
+  group,
   onFreeze,
+  onRetimeHud,
 }: {
   overlay: DeviceOverlay;
   layout: EditLayout;
   top: number;
   selected: boolean;
+  /** The multi-selected phones when this clip is one of them. */
+  group?: readonly string[];
   onFreeze: (ppf: number | null) => void;
+  onRetimeHud: (hud: RetimeHud | null) => void;
 }) {
   const fps = useEditor((s) => s.project?.fps ?? 24);
+  const beginSnap = useDragSnap();
   const enabled = overlay.enabled !== false;
   const start = Math.max(0, Math.round(overlay.startFrame));
   const dur = Math.max(1, Math.round(overlay.durationFrames));
@@ -562,17 +864,142 @@ function DeviceOverlayBlock({
   const colors = DEVICE_OVERLAY_COLORS;
   const swatchHex = overlay.device.kind === 'webgl3d' ? finishSwatchHex(overlay.device.finish) : null;
 
-  const begin = (e: ReactPointerEvent<HTMLDivElement>, mode: 'move' | 'in' | 'out') => {
+  // A click (no drag) selects just this clip and puts the playhead under the pointer.
+  const clickSelect = (el: HTMLElement, ev: PointerEvent, mode: 'move' | 'in' | 'out') => {
+    select({ deviceOverlayId: overlay.id, lineId: undefined, punchIn: undefined, entrance: undefined, poseId: undefined });
+    if (mode === 'move') {
+      const rel = Math.floor((ev.clientX - el.getBoundingClientRect().left) / layout.ppf);
+      setPlaying(false);
+      seek(start + Math.max(0, Math.min(dur - 1, rel)));
+    }
+  };
+
+  // Keep canvas WYSIWYG: if the playhead is outside the dragged clip's span, seek cleanly to a visible frame.
+  const keepVisible = (nextStart: number, nextDur: number, mode: 'move' | 'in' | 'out') => {
+    const curFrame = getState().frame;
+    if (curFrame >= nextStart && curFrame < nextStart + nextDur) return;
+    const settle =
+      overlay.entrance.direction === 'none'
+        ? 0
+        : Math.min(nextDur - 1, overlay.entrance.startFrame + overlay.entrance.durationFrames);
+    const target = mode === 'out' ? nextStart + nextDur - 1 : nextStart + settle;
+    seek(Math.max(nextStart, Math.min(nextStart + nextDur - 1, target)));
+  };
+
+  // A click without a drag: Shift toggles the clip in the selection, otherwise it selects just this clip.
+  const clickOrToggle = (el: HTMLElement, ev: PointerEvent, mode: 'move' | ClipEdge, toggle: boolean) => {
+    if (!toggle) {
+      clickSelect(el, ev, mode);
+      return;
+    }
+    setPlaying(false);
+    toggleDeviceOverlaySelection(overlay.id);
+  };
+
+  // Dragging any multi-selected clip moves every selected phone by the same number of frames.
+  const beginGroupMove = (e: ReactPointerEvent<HTMLDivElement>, ids: readonly string[], toggle: boolean) => {
+    const project0 = getState().project;
+    if (!project0) return;
+    const el = e.currentTarget;
+    const startX = e.clientX;
+    const members = overlaysByIds(project0, ids);
+    const starts = members.map((o) => ({ id: o.id, startFrame: o.startFrame }));
+    const key = `device-overlay-group-move:${++gestureSeq}`;
+    const snap = beginSnap({ owners: ids });
+    let moved = false;
+    onFreeze(layout.ppf);
+    trackPointerDrag(el, e.pointerId, {
+      onMove: (ev) => {
+        if (!moved && Math.abs(ev.clientX - startX) < 3) return;
+        moved = true;
+        setPlaying(false);
+        const df = snap.apply(Math.round((ev.clientX - startX) / layout.ppf), ev.shiftKey, (d) =>
+          members.flatMap((o) => [o.startFrame + d, o.startFrame + o.durationFrames + d]),
+        );
+        const shift = shiftDeviceOverlays(starts, df, key);
+        keepVisible(start + shift, dur, 'move');
+      },
+      onEnd: (how, ev) => {
+        snap.end();
+        onFreeze(null);
+        if (moved || how !== 'up' || !ev) return;
+        clickOrToggle(el, ev, 'move', toggle);
+      },
+    });
+  };
+
+  // Edge drags trim every selected phone by the same frames, pills carried along; holding ⌥ retimes them instead.
+  const beginEdge = (e: ReactPointerEvent<HTMLDivElement>, edge: ClipEdge, ids: readonly string[], inGroup: boolean, toggle: boolean) => {
+    const project0 = getState().project;
+    if (!project0) return;
+    const base = overlaysByIds(project0, ids).map((o) => structuredClone(o));
+    const dragged = base.find((o) => o.id === overlay.id);
+    if (!dragged) return;
+    const el = e.currentTarget;
+    const startX = e.clientX;
+    const opts = {
+      key: `device-overlay-${edge}:${overlay.id}:${++gestureSeq}`,
+      // trimming one phone of a multi-selection keeps the group selected
+      select: inGroup ? undefined : { deviceOverlayId: overlay.id, lineId: undefined, punchIn: undefined, entrance: undefined, poseId: undefined },
+    };
+    const edgeOf = (o: DeviceOverlay) => (edge === 'in' ? o.startFrame : o.startFrame + o.durationFrames);
+    const snap = beginSnap({ owners: ids });
+    let moved = false;
+    onFreeze(layout.ppf);
+    trackPointerDrag(el, e.pointerId, {
+      onMove: (ev) => {
+        if (!moved && Math.abs(ev.clientX - startX) < 3) return;
+        moved = true;
+        setPlaying(false);
+        // a retime moves only the dragged edge by df (the others scale); a trim moves every selected edge by df
+        const df = snap.apply(Math.round((ev.clientX - startX) / layout.ppf), ev.shiftKey, (d) =>
+          (ev.altKey ? [dragged] : base).map((o) => edgeOf(o) + d),
+        );
+        let label: string | null = null;
+        if (ev.altKey) {
+          const factor = retimeDeviceOverlays(base, edgeRetimeFactor(base, dragged, edge, df), retimeAnchorForEdge(edge), opts);
+          label = `${Math.round(factor * 100)}%`;
+        } else {
+          trimDeviceOverlays(base, edge, df, opts);
+        }
+        const live = getState().project?.deviceOverlays?.find((o) => o.id === overlay.id);
+        if (!live) return;
+        const edgeFrame = edge === 'in' ? live.startFrame : live.startFrame + live.durationFrames;
+        onRetimeHud(label === null ? null : { x: seqToX(layout, edgeFrame), y: top + DEVICE_H / 2, edge, label });
+        keepVisible(live.startFrame, live.durationFrames, edge);
+      },
+      onEnd: (how, ev) => {
+        snap.end();
+        onFreeze(null);
+        onRetimeHud(null);
+        if (moved || how !== 'up' || !ev) return;
+        clickOrToggle(el, ev, edge, toggle);
+      },
+    });
+  };
+
+  const begin = (e: ReactPointerEvent<HTMLDivElement>, mode: 'move' | ClipEdge) => {
     if (e.button !== 0) return;
     e.stopPropagation();
     e.preventDefault();
+    // Shift-click toggles the clip in the selection on release; Shift held while dragging snaps instead
+    const toggle = e.shiftKey;
+    const liveGroup = getState().selection.deviceOverlayIds;
+    const inGroup = !!liveGroup && liveGroup.length > 1 && liveGroup.includes(overlay.id);
+    if (mode !== 'move') {
+      beginEdge(e, mode, inGroup ? liveGroup : [overlay.id], inGroup, toggle);
+      return;
+    }
+    if (inGroup) {
+      beginGroupMove(e, liveGroup, toggle);
+      return;
+    }
     const el = e.currentTarget;
     const ppf = layout.ppf;
     const startX = e.clientX;
     const start0 = start;
-    const dur0 = dur;
-    const end0 = start0 + dur0;
-    const key = `device-overlay-${mode}:${overlay.id}:${++gestureSeq}`;
+    const key = `device-overlay-move:${overlay.id}:${++gestureSeq}`;
+    const snap = beginSnap({ owners: [overlay.id] });
     let moved = false;
     onFreeze(ppf);
 
@@ -581,51 +1008,28 @@ function DeviceOverlayBlock({
         if (!moved && Math.abs(ev.clientX - startX) < 3) return;
         moved = true;
         setPlaying(false);
-        const df = Math.round((ev.clientX - startX) / ppf);
-        let nextStart = start0;
-        let nextDur = dur0;
-        if (mode === 'move') {
-          nextStart = Math.max(0, start0 + df);
-        } else if (mode === 'in') {
-          nextStart = Math.max(0, Math.min(end0 - 1, start0 + df));
-          nextDur = end0 - nextStart;
-        } else {
-          nextDur = Math.max(1, dur0 + df);
-        }
-
+        const df = snap.apply(Math.round((ev.clientX - startX) / ppf), ev.shiftKey, (d) => [start0 + d, start0 + dur + d]);
+        const nextStart = Math.max(0, start0 + df);
         update(
           (d) => {
             const o = d.deviceOverlays?.find((x) => x.id === overlay.id);
-            if (!o) return;
-            o.startFrame = nextStart;
-            o.durationFrames = nextDur;
+            if (o) o.startFrame = nextStart;
           },
           { key, select: { deviceOverlayId: overlay.id, lineId: undefined, punchIn: undefined, entrance: undefined, poseId: undefined } },
         );
-
-        // Keep canvas WYSIWYG: if playhead is outside the dragged clip's span, seek cleanly to a visible frame.
-        const curFrame = getState().frame;
-        if (curFrame < nextStart || curFrame >= nextStart + nextDur) {
-          const settle =
-            overlay.entrance.direction === 'none'
-              ? 0
-              : Math.min(nextDur - 1, overlay.entrance.startFrame + overlay.entrance.durationFrames);
-          const target = mode === 'out' ? nextStart + nextDur - 1 : nextStart + settle;
-          seek(Math.max(nextStart, Math.min(nextStart + nextDur - 1, target)));
-        }
+        keepVisible(nextStart, dur, 'move');
       },
       onEnd: (how, ev) => {
+        snap.end();
         onFreeze(null);
         if (moved || how !== 'up' || !ev) return;
-        select({ deviceOverlayId: overlay.id, lineId: undefined, punchIn: undefined, entrance: undefined, poseId: undefined });
-        if (mode === 'move') {
-          const rel = Math.floor((ev.clientX - el.getBoundingClientRect().left) / ppf);
-          setPlaying(false);
-          seek(start0 + Math.max(0, Math.min(dur0 - 1, rel)));
-        }
+        clickOrToggle(el, ev, 'move', toggle);
       },
     });
   };
+
+  const grouped = !!group && group.length > 1;
+  const groupSuffix = grouped ? ` ${group.length} phones` : '';
 
   return (
     <ContextMenu>
@@ -680,27 +1084,39 @@ function DeviceOverlayBlock({
             data-testid={`device-overlay-${overlay.id}-in`}
             className="absolute top-0 bottom-0 -left-px z-[2] w-1.5 cursor-ew-resize hover:bg-white/35"
             onPointerDown={(e) => begin(e, 'in')}
-            title="Drag left edge to adjust start frame"
+            title="Drag to trim the start · ⌥-drag to retime"
           />
           <div
             data-testid={`device-overlay-${overlay.id}-out`}
             className="absolute top-0 right-0 bottom-0 z-[2] w-1.5 cursor-ew-resize hover:bg-white/35"
             onPointerDown={(e) => begin(e, 'out')}
-            title="Drag right edge to change duration"
+            title="Drag to trim the end · ⌥-drag to retime"
           />
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent>
-        <ContextMenuItem onSelect={() => setDeviceOverlayEnabled(overlay.id, !enabled)}>
+        <ContextMenuItem
+          onSelect={() =>
+            grouped
+              ? editDeviceOverlays(group, (o) => {
+                  o.enabled = !enabled;
+                })
+              : setDeviceOverlayEnabled(overlay.id, !enabled)
+          }
+        >
           {enabled ? 'Disable' : 'Enable'}
+          {groupSuffix}
         </ContextMenuItem>
-        <ContextMenuItem onSelect={() => duplicateDeviceOverlayById(overlay.id)}>
-          Duplicate
+        <ContextMenuItem onSelect={() => (grouped ? duplicateDeviceOverlaysByIds(group) : duplicateDeviceOverlayById(overlay.id))}>
+          Duplicate{groupSuffix}
           <ContextMenuShortcut>⌘D</ContextMenuShortcut>
         </ContextMenuItem>
         <ContextMenuSeparator />
-        <ContextMenuItem variant="destructive" onSelect={() => deleteDeviceOverlayById(overlay.id)}>
-          Delete
+        <ContextMenuItem
+          variant="destructive"
+          onSelect={() => (grouped ? deleteDeviceOverlaysByIds(group) : deleteDeviceOverlayById(overlay.id))}
+        >
+          Delete{groupSuffix}
           <ContextMenuShortcut>⌫</ContextMenuShortcut>
         </ContextMenuItem>
       </ContextMenuContent>
@@ -711,7 +1127,7 @@ function DeviceOverlayBlock({
 function DeviceOverlaySubTrack({
   overlay,
   layout,
-  top,
+  topOf,
   selected,
   entranceSelected,
   punchInSelected,
@@ -719,7 +1135,7 @@ function DeviceOverlaySubTrack({
 }: {
   overlay: DeviceOverlay;
   layout: EditLayout;
-  top: number;
+  topOf: SubPillTop;
   selected: boolean;
   entranceSelected: boolean;
   punchInSelected: boolean;
@@ -737,7 +1153,7 @@ function DeviceOverlaySubTrack({
           overlay={overlay}
           leftBase={leftBase}
           ppf={layout.ppf}
-          top={top}
+          top={topOf(subPillId.entrance(overlay.id))}
           selected={selected}
           active={entranceSelected}
         />
@@ -748,7 +1164,7 @@ function DeviceOverlaySubTrack({
           punchIn={overlay.punchIn}
           leftBase={leftBase}
           ppf={layout.ppf}
-          top={top}
+          top={topOf(subPillId.punchIn(overlay.id))}
           selected={selected}
           active={punchInSelected}
         />
@@ -759,7 +1175,7 @@ function DeviceOverlaySubTrack({
           target={{ kind: 'overlay', overlay, leftBase }}
           pose={pose}
           ppf={layout.ppf}
-          top={top}
+          top={topOf(subPillId.pose(overlay.id, pose.id))}
           selected={selected}
           active={selectedPoseId === pose.id}
         />
@@ -787,6 +1203,7 @@ function PoseBar({
   selected: boolean;
   active: boolean;
 }) {
+  const beginSnap = useDragSnap();
   let ownerId: string;
   let dur: number;
   let leftBase: number;
@@ -867,13 +1284,16 @@ function PoseBar({
     const end0 = p0.startFrame + p0.durationFrames;
     const key = `pose:${ownerId}:${pose.id}:${++gestureSeq}`;
     const sx = e.clientX;
+    const snap = beginSnap({ items: [subPillId.pose(ownerId, pose.id)] });
     let moved = false;
 
     trackPointerDrag(e.currentTarget, e.pointerId, {
       onMove: (ev) => {
         if (!moved && Math.abs(ev.clientX - sx) < 3) return;
         moved = true;
-        const df = Math.round((ev.clientX - sx) / ppf);
+        const df = snap.apply(Math.round((ev.clientX - sx) / ppf), ev.shiftKey, (d) =>
+          pillDragEdges(clipStart ?? 0, p0.startFrame, p0.durationFrames, mode, d),
+        );
         let startFrame = p0.startFrame;
         let durationFrames = p0.durationFrames;
         if (mode === 'move') {
@@ -895,6 +1315,7 @@ function PoseBar({
         );
       },
       onEnd: (how) => {
+        snap.end();
         if (moved || how !== 'up') return;
         select(selectPatch);
         if (clipStart !== undefined) {
@@ -985,6 +1406,7 @@ function DeviceOverlayEntranceBar({
   selected: boolean;
   active: boolean;
 }) {
+  const beginSnap = useDragSnap();
   const dur = Math.max(1, overlay.durationFrames);
   const { entrance } = overlay;
   const start = Math.max(0, Math.min(dur - 1, entrance.startFrame));
@@ -1002,12 +1424,15 @@ function DeviceOverlayEntranceBar({
     const end0 = t0.startFrame + t0.durationFrames;
     const key = `entrance:${overlay.id}:${++gestureSeq}`;
     const sx = e.clientX;
+    const snap = beginSnap({ items: [subPillId.entrance(overlay.id)] });
     let moved = false;
     trackPointerDrag(e.currentTarget, e.pointerId, {
       onMove: (ev) => {
         if (!moved && Math.abs(ev.clientX - sx) < 3) return;
         moved = true;
-        const df = Math.round((ev.clientX - sx) / ppf);
+        const df = snap.apply(Math.round((ev.clientX - sx) / ppf), ev.shiftKey, (d) =>
+          pillDragEdges(overlay.startFrame, t0.startFrame, t0.durationFrames, mode, d),
+        );
         let startFrame = t0.startFrame;
         let durationFrames = t0.durationFrames;
         if (mode === 'move') startFrame = Math.max(0, Math.min(dur - Math.max(1, t0.durationFrames), t0.startFrame + df));
@@ -1026,6 +1451,7 @@ function DeviceOverlayEntranceBar({
         );
       },
       onEnd: (how) => {
+        snap.end();
         if (moved || how !== 'up') return;
         select({ deviceOverlayId: overlay.id, lineId: undefined, punchIn: undefined, entrance: true });
         seek(overlay.startFrame + Math.min(dur - 1, t0.startFrame + Math.max(2, Math.round(t0.durationFrames * 0.35))));
@@ -1090,6 +1516,7 @@ function DeviceOverlayPunchInBar({
   const len = Math.max(1, Math.min(dur - start, punchIn.durationFrames));
   const width = Math.max(10, len * ppf);
   const zoom = `${Math.round(resolvePunchInForFormat(punchIn, formatId).scale * 100)}%`;
+  const beginSnap = useDragSnap();
 
   const begin = (e: ReactPointerEvent<HTMLDivElement>, mode: 'move' | 'in' | 'out') => {
     if (e.button !== 0) return;
@@ -1102,12 +1529,15 @@ function DeviceOverlayPunchInBar({
     const end0 = t0.startFrame + t0.durationFrames;
     const key = `punch-in:${overlay.id}:${++gestureSeq}`;
     const sx = e.clientX;
+    const snap = beginSnap({ items: [subPillId.punchIn(overlay.id)] });
     let moved = false;
     trackPointerDrag(e.currentTarget, e.pointerId, {
       onMove: (ev) => {
         if (!moved && Math.abs(ev.clientX - sx) < 3) return;
         moved = true;
-        const df = Math.round((ev.clientX - sx) / ppf);
+        const df = snap.apply(Math.round((ev.clientX - sx) / ppf), ev.shiftKey, (d) =>
+          pillDragEdges(overlay.startFrame, t0.startFrame, isPointCut ? 0 : t0.durationFrames, mode, d),
+        );
         let startFrame = t0.startFrame;
         let durationFrames = t0.durationFrames;
         if (mode === 'move') startFrame = Math.max(0, Math.min(dur - Math.max(1, t0.durationFrames), t0.startFrame + df));
@@ -1126,6 +1556,7 @@ function DeviceOverlayPunchInBar({
         );
       },
       onEnd: (how) => {
+        snap.end();
         if (moved || how !== 'up') return;
         select({ deviceOverlayId: overlay.id, lineId: undefined, punchIn: true, entrance: undefined });
         seek(overlay.startFrame + t0.startFrame);
@@ -1221,6 +1652,7 @@ function BeatBlock({
     if (!draggingAsset) setDropLabel(null);
   }, [draggingAsset]);
   const fps = useEditor((s) => s.project?.fps ?? 24);
+  const beginSnap = useDragSnap();
 
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -1266,10 +1698,16 @@ function BeatBlock({
     const d0 = beat.durationFrames;
     const ppf = layout.ppf;
     const key = `duration:${beat.id}:${++gestureSeq}`;
+    const beatStart = eb.resolved?.start;
+    // this beat and every later one shift while its duration changes
+    const snap = beginSnap({ owners: layout.beats.filter((b) => b.index >= eb.index).map((b) => b.beat.id) });
     onFreeze(ppf);
     trackPointerDrag(e.currentTarget, e.pointerId, {
       onMove: (ev) => {
-        const next = Math.max(1, d0 + Math.round((ev.clientX - startX) / ppf));
+        const df = snap.apply(Math.round((ev.clientX - startX) / ppf), ev.shiftKey, (d) =>
+          beatStart === undefined ? [] : [beatStart + d0 + d],
+        );
+        const next = Math.max(1, d0 + df);
         update(
           (d) => {
             const b = d.beats.find((x) => x.id === beat.id);
@@ -1278,7 +1716,10 @@ function BeatBlock({
           { key, select: { beatId: beat.id } },
         );
       },
-      onEnd: () => onFreeze(null),
+      onEnd: () => {
+        snap.end();
+        onFreeze(null);
+      },
     });
   };
 
@@ -1374,13 +1815,13 @@ function TransitionTrack({
   eb,
   ppf,
   fps,
-  top,
+  topOf,
   selected,
 }: {
   eb: EditBeat;
   ppf: number;
   fps: number;
-  top: number;
+  topOf: SubPillTop;
   selected: boolean;
 }) {
   const { beat } = eb;
@@ -1395,7 +1836,7 @@ function TransitionTrack({
           frames={inFrames}
           ppf={ppf}
           fps={fps}
-          top={top}
+          top={topOf(subPillId.transition(beat.id, 'in'))}
           selected={selected}
         />
       )}
@@ -1407,7 +1848,7 @@ function TransitionTrack({
           frames={outFrames}
           ppf={ppf}
           fps={fps}
-          top={top}
+          top={topOf(subPillId.transition(beat.id, 'out'))}
           selected={selected}
         />
       )}
@@ -1540,7 +1981,7 @@ function SplitMenuItem({ beatId }: { beatId: string }) {
 function PhoneTrack({
   eb,
   ppf,
-  top,
+  topOf,
   selected,
   entranceSelected,
   punchInSelected,
@@ -1548,7 +1989,7 @@ function PhoneTrack({
 }: {
   eb: EditBeat & { beat: PhoneBeat };
   ppf: number;
-  top: number;
+  topOf: SubPillTop;
   selected: boolean;
   entranceSelected: boolean;
   punchInSelected: boolean;
@@ -1562,16 +2003,25 @@ function PhoneTrack({
   return (
     <>
       {entrance.direction !== 'none' && inLen > 0 && (
-        <EntranceBar eb={eb} ppf={ppf} top={top} selected={selected} active={entranceSelected} />
+        <EntranceBar eb={eb} ppf={ppf} top={topOf(subPillId.entrance(beat.id))} selected={selected} active={entranceSelected} />
       )}
-      {beat.punchIn && <PunchInBar eb={eb} punchIn={beat.punchIn} ppf={ppf} top={top} selected={selected} active={punchInSelected} />}
+      {beat.punchIn && (
+        <PunchInBar
+          eb={eb}
+          punchIn={beat.punchIn}
+          ppf={ppf}
+          top={topOf(subPillId.punchIn(beat.id))}
+          selected={selected}
+          active={punchInSelected}
+        />
+      )}
       {(beat.poses ?? []).map((pose) => (
         <PoseBar
           key={pose.id}
           target={{ kind: 'beat', eb }}
           pose={pose}
           ppf={ppf}
-          top={top}
+          top={topOf(subPillId.pose(beat.id, pose.id))}
           selected={selected}
           active={selectedPoseId === pose.id}
         />
@@ -1599,6 +2049,7 @@ function EntranceBar({
   const start = Math.max(0, Math.min(dur - 1, entrance.startFrame));
   const len = Math.max(1, Math.min(dur - start, entrance.durationFrames));
   const width = Math.max(10, len * ppf);
+  const beginSnap = useDragSnap();
 
   const begin = (e: ReactPointerEvent<HTMLDivElement>, mode: 'move' | 'in' | 'out') => {
     if (e.button !== 0) return;
@@ -1611,12 +2062,15 @@ function EntranceBar({
     const end0 = t0.startFrame + t0.durationFrames;
     const key = `entrance:${beat.id}:${++gestureSeq}`;
     const sx = e.clientX;
+    const snap = beginSnap({ items: [subPillId.entrance(beat.id)] });
     let moved = false;
     trackPointerDrag(e.currentTarget, e.pointerId, {
       onMove: (ev) => {
         if (!moved && Math.abs(ev.clientX - sx) < 3) return;
         moved = true;
-        const df = Math.round((ev.clientX - sx) / ppf);
+        const df = snap.apply(Math.round((ev.clientX - sx) / ppf), ev.shiftKey, (d) =>
+          pillDragEdges(eb.resolved?.start ?? 0, t0.startFrame, t0.durationFrames, mode, d),
+        );
         let startFrame = t0.startFrame;
         let durationFrames = t0.durationFrames;
         if (mode === 'move') startFrame = Math.max(0, Math.min(dur - Math.max(1, t0.durationFrames), t0.startFrame + df));
@@ -1635,6 +2089,7 @@ function EntranceBar({
         );
       },
       onEnd: (how) => {
+        snap.end();
         if (moved || how !== 'up') return;
         select({ beatId: beat.id, lineId: undefined, punchIn: undefined, entrance: true });
         if (eb.resolved) seek(eb.resolved.start + t0.startFrame);
@@ -1698,6 +2153,7 @@ function PunchInBar({
   const len = Math.max(1, Math.min(dur - start, punchIn.durationFrames));
   const width = Math.max(10, len * ppf);
   const zoom = `${Math.round(resolvePunchInForFormat(punchIn, formatId).scale * 100)}%`;
+  const beginSnap = useDragSnap();
 
   const begin = (e: ReactPointerEvent<HTMLDivElement>, mode: 'move' | 'in' | 'out') => {
     if (e.button !== 0) return;
@@ -1710,12 +2166,15 @@ function PunchInBar({
     const end0 = t0.startFrame + t0.durationFrames;
     const key = `punch-in:${beat.id}:${++gestureSeq}`;
     const sx = e.clientX;
+    const snap = beginSnap({ items: [subPillId.punchIn(beat.id)] });
     let moved = false;
     trackPointerDrag(e.currentTarget, e.pointerId, {
       onMove: (ev) => {
         if (!moved && Math.abs(ev.clientX - sx) < 3) return;
         moved = true;
-        const df = Math.round((ev.clientX - sx) / ppf);
+        const df = snap.apply(Math.round((ev.clientX - sx) / ppf), ev.shiftKey, (d) =>
+          pillDragEdges(eb.resolved?.start ?? 0, t0.startFrame, isPointCut ? 0 : t0.durationFrames, mode, d),
+        );
         let startFrame = t0.startFrame;
         let durationFrames = t0.durationFrames;
         if (mode === 'move') startFrame = Math.max(0, Math.min(dur - Math.max(1, t0.durationFrames), t0.startFrame + df));
@@ -1734,6 +2193,7 @@ function PunchInBar({
         );
       },
       onEnd: (how) => {
+        snap.end();
         if (moved || how !== 'up') return;
         select({ beatId: beat.id, lineId: undefined, punchIn: true, entrance: undefined });
         if (eb.resolved) seek(eb.resolved.start + t0.startFrame);
@@ -1805,6 +2265,23 @@ function PunchInBar({
 
 // ---------- cues ----------
 
+/** Where a cue line's bar sits on its beat (the museChat typing visual when there is one), clamped to the beat. */
+function cueBarSpan(eb: EditBeat, line: ResolvedLine, museChat: ResolvedMuseChatTiming | null, ppf: number) {
+  const dur = eb.beat.durationFrames;
+  const visual =
+    museChat && eb.beat.type === 'phone'
+      ? museChatCueVisual(eb.beat, museChat.timeline, line.index, museChat.offset, line.inFrame)
+      : null;
+  const rawStart = visual ? visual.startFrame : line.inFrame;
+  const rawEnd = visual ? visual.endFrame : line.outFrame;
+  const start = Math.max(0, Math.min(dur, rawStart));
+  const end = Math.max(start, Math.min(dur, rawEnd));
+  const outside = rawStart >= dur;
+  const left = eb.left + (outside ? dur : start) * ppf;
+  const width = outside ? 6 : Math.max(6, (end - start) * ppf);
+  return { visual, start, end, outside, left, width };
+}
+
 function CueBar({
   project,
   display,
@@ -1828,17 +2305,7 @@ function CueBar({
 }) {
   const dur = eb.beat.durationFrames;
   const isMuseChat = !!museChat && eb.beat.type === 'phone';
-  const visual =
-    museChat && eb.beat.type === 'phone'
-      ? museChatCueVisual(eb.beat, museChat.timeline, line.index, museChat.offset, line.inFrame)
-      : null;
-  const rawStart = visual ? visual.startFrame : line.inFrame;
-  const rawEnd = visual ? visual.endFrame : line.outFrame;
-  const start = Math.max(0, Math.min(dur, rawStart));
-  const end = Math.max(start, Math.min(dur, rawEnd));
-  const outside = rawStart >= dur;
-  const left = eb.left + (outside ? dur : start) * ppf;
-  const width = outside ? 6 : Math.max(6, (end - start) * ppf);
+  const { visual, start, end, outside, left, width } = cueBarSpan(eb, line, museChat, ppf);
   const speakerIndex = Math.max(0, project.participants.findIndex((p) => p.id === line.speaker.id));
   const color = SPEAKER_COLORS[speakerIndex % SPEAKER_COLORS.length];
   const base = findLine(project, display.conversationId, line.id);

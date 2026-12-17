@@ -1,15 +1,21 @@
-import { Fragment, useMemo, type CSSProperties } from 'react';
+import { Fragment, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { AVATAR_CROPS } from '../thread/museChat/tokens';
 import type {
   Asset,
   CardBeat,
   CardConnection,
   CardConnectionNode,
+  CardCycleDirection,
+  CardFadeOut,
   CardPhoneOverlay,
   CardPlateAspect,
   CardPlateCrop,
   CardPlateStyle,
   CardPlateTreatment,
+  CardReveal,
+  CardWordmark,
+  CardWordmarkWriteOn,
+  Easing,
   FormatId,
   Frame,
   Locale,
@@ -19,20 +25,48 @@ import type {
 } from '../../engine/schema';
 import { useBeat, useFrameContext } from '../../engine/FrameContext';
 import { defaultCardTextPos, getCardPlateCrop, getCardPlateFit } from '../../engine/defaults';
-import { clamp, progress } from '../../engine/easing';
+import { clamp, progress, resolveEasing } from '../../engine/easing';
 import { safeRect } from '../../engine/formats';
 import { plateRect } from '../../engine/geometry';
+import { lottieFrameAt } from '../../engine/lottie';
 import { ImageAsset } from '../../engine/media/ImageAsset';
+import { LottieAsset } from '../../engine/media/LottieAsset';
 import { VideoFrame } from '../../engine/media/VideoFrame';
-import { getAsset, getCardHeadline, localizedString, resolveCardPlate, resolveCardSecondaryPlate } from '../../engine/timeline';
+import {
+  getAsset,
+  getCardHeadline,
+  isLoneWordmarkText,
+  localizedString,
+  resolveCardPlate,
+  resolveCardSecondaryPlate,
+} from '../../engine/timeline';
 import { FONT_STACK, langAttr, localeTextStyle } from '../../styles/text';
 import { PhoneOverlayRenderer } from '../device/PhoneOverlayRenderer';
 
 export const CARD_BASE_FONT_PX = 88;
 export const CARD_DEFAULT_MARK_SIZE = 88;
 export const CARD_DEFAULT_REVEAL_SEC = 0.75; // 18 frames at 24 fps
+/** Reference staccato word pop-on metrics measured 1:1 from `Docs/5f7768a4` (24 fps). */
+export const CARD_STACCATO_RISE_EM = 0.34;
+export const CARD_STACCATO_STAGGER_24FPS = 2; // 83.3 ms per word at 24 fps
+export const CARD_STACCATO_SETTLE_24FPS = 10; // 417 ms exponential snap per word at 24 fps
+const STACCATO_DECAY_K = CARD_STACCATO_SETTLE_24FPS * -Math.log(0.63); // 0.63× per 24fps frame
+const STACCATO_DECAY_FLOOR = Math.exp(-STACCATO_DECAY_K);
+const STACCATO_EPS = 1e-6;
 export const CARD_INLINE_PLATE_TOKEN = '{{plate}}';
 export const CARD_INLINE_PLATE2_TOKEN = '{{plate2}}';
+export const CARD_CYCLE_TOKEN = '{{cycle}}';
+export const CARD_INLINE_WORDMARK_TOKEN = '{{wordmark}}';
+/** Headline cap height in em (Optimistic AI VF: OS/2 sCapHeight 1400 / 2000 UPM). */
+export const CARD_CAP_HEIGHT_EM = 0.7;
+export const CARD_CYCLE_DEFAULT_HOLD_SEC = 0.5; // 12 frames at 24 fps
+export const CARD_CYCLE_DEFAULT_TRANSITION_SEC = 1 / 3; // 8 frames at 24 fps
+export const CARD_CYCLE_DEFAULT_START_DELAY_SEC = 0.5; // 12 frames after reveal finishes at 24 fps
+export const CARD_CYCLE_DEFAULT_EASING: Easing = 'easeInOutCubic';
+export const CARD_CYCLE_TRAVEL_PCT = 108;
+export const CARD_FADEOUT_DEFAULT_SCALE = 0.96;
+export const CARD_FADEOUT_DEFAULT_EASING: Easing = 'easeInOutCubic';
+const CARD_LETTER_SPACING_EM = -0.025;
 
 /** Default frame-centered headline position when a CardBeat carries a rising phone overlay (which passes over the text). */
 export const CARD_PHONE_DEFAULT_TEXT_POS: Record<FormatId, Point> = {
@@ -104,8 +138,88 @@ function cardPlateTreatmentStyle(
 }
 
 export function cardRevealFrames(beat: CardBeat, fps: number): number {
-  if (beat.reveal === 'none') return 0;
-  return beat.fadeInFrames ?? Math.max(1, Math.round(fps * CARD_DEFAULT_REVEAL_SEC));
+  const reveal: CardReveal = beat.reveal ?? 'words';
+  switch (reveal) {
+    case 'none':
+      return 0;
+    case 'staccato':
+    case 'words':
+    case 'fade':
+      return beat.fadeInFrames ?? Math.max(1, Math.round(fps * CARD_DEFAULT_REVEAL_SEC));
+    default: {
+      const unhandled: never = reveal;
+      throw new Error(`Unhandled CardReveal: ${String(unhandled)}`);
+    }
+  }
+}
+
+/** Beat-relative frame where the card's headline / mark / plate reveal begins. */
+export function cardRevealStartFrame(beat: CardBeat): number {
+  return Math.max(0, beat.revealStartFrame ?? 0);
+}
+
+/**
+ * Computes per-word stagger and exponential settle duration for `reveal: 'staccato'` matching `Docs/5f7768a4`
+ * (2-frame word stagger + 10-frame exponential snap at 24 fps), scaling proportionally so the last word
+ * settles cleanly at exact `wordSpan`.
+ */
+export function staccatoRevealTiming(
+  wordCount: number,
+  wordSpan: number,
+  fps: number,
+): { wordStagger: number; wordDur: number } {
+  if (wordCount <= 1) return { wordStagger: 0, wordDur: wordSpan };
+  const safeFps = fps > 0 ? fps : 24;
+  const idealStagger = Math.max(1, Math.round((safeFps * CARD_STACCATO_STAGGER_24FPS) / 24));
+  const idealSettle = Math.max(2, Math.round((safeFps * CARD_STACCATO_SETTLE_24FPS) / 24));
+  const refTotal = (wordCount - 1) * idealStagger + idealSettle;
+  const ratio = wordSpan / refTotal;
+  return {
+    wordStagger: idealStagger * ratio,
+    wordDur: idealSettle * ratio,
+  };
+}
+
+/**
+ * Crisp zero-fade staccato word pop-on matching `Docs/5f7768a4`:
+ * - Strictly binary opacity: `0` before `start`, `1` on and after `start` (zero alpha fade).
+ * - Unclipped upward exponential snap from `+maxRisePx` (~`0.34em`) at `0.63×` per 24fps frame,
+ *   normalized to exact `0` at `frame >= start + duration`.
+ */
+export function evaluateStaccatoReveal(
+  frame: number,
+  start: number,
+  duration: number,
+  maxRisePx: number,
+): { opacity: 0 | 1; risePx: number } {
+  if (frame + STACCATO_EPS < start) {
+    return { opacity: 0, risePx: maxRisePx };
+  }
+  if (duration <= 0 || frame + STACCATO_EPS >= start + duration) {
+    return { opacity: 1, risePx: 0 };
+  }
+  const u = clamp((frame - start) / duration, 0, 1);
+  const decay = (Math.exp(-STACCATO_DECAY_K * u) - STACCATO_DECAY_FLOOR) / (1 - STACCATO_DECAY_FLOOR);
+  const risePx = decay <= 0 ? 0 : Math.round(maxRisePx * decay * 100) / 100;
+  return { opacity: 1, risePx };
+}
+
+export interface CardFadeOutState {
+  progress: number;
+  opacity: number;
+  scale: number;
+}
+
+/** Deterministically evaluates CardBeat `fadeOut` progress, opacity multiplier `(1 - p)`, and subtle recession scale from fractional beat-relative `frame`. */
+export function evaluateCardFadeOut(fadeOut: CardFadeOut | undefined, frame: number): CardFadeOutState {
+  if (!fadeOut) return { progress: 0, opacity: 1, scale: 1 };
+  const p = progress(frame, fadeOut.startFrame, fadeOut.durationFrames, CARD_FADEOUT_DEFAULT_EASING);
+  const scaleTo = fadeOut.scaleTo ?? CARD_FADEOUT_DEFAULT_SCALE;
+  return {
+    progress: p,
+    opacity: clamp(1 - p, 0, 1),
+    scale: 1 + (scaleTo - 1) * p,
+  };
 }
 
 /** Subtle ease-out-back overshoot that settles cleanly to exact 1 at t = 1. */
@@ -115,11 +229,10 @@ function easeOutBack(t: number, overshoot = 1.35): number {
   return 1 + c3 * u * u * u + overshoot * u * u;
 }
 
-/** Removes any `{{plate}}` / `{{plate2}}` tokens when rendering in non-inline modes (or when `showInlinePlates` is false) so raw tokens and stray spaces never leak onto screen. */
-export function stripPlateToken(text: string): string {
-  if (!text.includes(CARD_INLINE_PLATE_TOKEN) && !text.includes(CARD_INLINE_PLATE2_TOKEN)) return text;
+/** `pattern` must be global and capture-group free so the replacer receives `(match, offset, full)`. */
+function removeInlineTokens(text: string, pattern: RegExp): string {
   return text
-    .replace(/[ \t]*\{\{plate2?\}\}[ \t]*/g, (match, offset: number, full: string) => {
+    .replace(pattern, (match, offset: number, full: string) => {
       const before = offset > 0 ? full[offset - 1] : '';
       const after = full[offset + match.length] ?? '';
       if (!before || before === '\n' || !after || after === '\n') return '';
@@ -131,6 +244,329 @@ export function stripPlateToken(text: string): string {
     .replace(/ +\n/g, '\n')
     .replace(/\n +/g, '\n')
     .trim();
+}
+
+/** Removes any `{{plate}}` / `{{plate2}}` tokens when rendering in non-inline modes (or when `showInlinePlates` is false) so raw tokens and stray spaces never leak onto screen. */
+export function stripPlateToken(text: string): string {
+  if (!text.includes(CARD_INLINE_PLATE_TOKEN) && !text.includes(CARD_INLINE_PLATE2_TOKEN)) return text;
+  return removeInlineTokens(text, /[ \t]*\{\{plate2?\}\}[ \t]*/g);
+}
+
+/** Removes any `{{cycle}}` tokens when `cycleWords` is absent or empty so raw tokens and stray spaces never leak onto screen. */
+export function stripCycleToken(text: string): string {
+  if (!text.includes(CARD_CYCLE_TOKEN)) return text;
+  return removeInlineTokens(text, /[ \t]*\{\{cycle\}\}[ \t]*/g);
+}
+
+/** Removes any `{{wordmark}}` tokens when the card has no drawable `wordmark` image so raw tokens and stray spaces never leak onto screen. */
+export function stripWordmarkToken(text: string): string {
+  if (!text.includes(CARD_INLINE_WORDMARK_TOKEN)) return text;
+  return removeInlineTokens(text, /[ \t]*\{\{wordmark\}\}[ \t]*/g);
+}
+
+/** Asset kinds an inline `{{wordmark}}` can draw. */
+export const CARD_WORDMARK_KINDS: readonly Asset['kind'][] = ['image', 'lottie'];
+
+export function isCardWordmarkKind(kind: Asset['kind']): boolean {
+  return CARD_WORDMARK_KINDS.includes(kind);
+}
+
+export interface CardWordmarkMetrics {
+  width: number;
+  height: number;
+  /** Portion of the image below the wordmark's baseline, hung under the text baseline via a negative bottom margin. */
+  descent: number;
+  /** Visual-only vertical nudge in px (positive = down), applied as a transform so the line never reflows. */
+  offsetY: number;
+  /** Full asset canvas relative to the slot when the asset has a `contentBox`; the padding overflows the slot. */
+  media?: { left: number; top: number; width: number; height: number };
+}
+
+/**
+ * Sizes an inline wordmark so its visual cap height (`capTop` → `baseline`) equals the headline cap height times
+ * `scale`. Scaling the layout box (not a transform) keeps the baseline anchored and the neighbouring word spaces natural.
+ * An asset `contentBox` (e.g. a padded Lottie canvas) becomes the layout box, so only the drawn wordmark takes space.
+ */
+export function cardWordmarkMetrics(wordmark: CardWordmark, asset: Asset, fontSize: number): CardWordmarkMetrics {
+  const capTop = wordmark.capTop ?? 0;
+  const baseline = wordmark.baseline ?? 1;
+  const scale = wordmark.scale ?? 1;
+  const height = (fontSize * CARD_CAP_HEIGHT_EM * scale) / Math.max(0.01, baseline - capTop);
+  const box = asset.contentBox && asset.width && asset.height ? asset.contentBox : undefined;
+  const aspect = box ? box.width / box.height : asset.width && asset.height ? asset.width / asset.height : 1;
+  const round2 = (v: number) => Math.round(v * 100) / 100;
+  const metrics: CardWordmarkMetrics = {
+    width: round2(height * aspect),
+    height: round2(height),
+    descent: round2(height * (1 - baseline)),
+    offsetY: round2(fontSize * (wordmark.offsetY ?? 0)),
+  };
+  if (!box) return metrics;
+  const k = height / box.height;
+  metrics.media = {
+    left: round2(-box.x * k),
+    top: round2(-box.y * k),
+    width: round2(asset.width! * k),
+    height: round2(asset.height! * k),
+  };
+  return metrics;
+}
+
+export interface CardWordmarkWriteOnState {
+  /** Cover drawn over the not-yet-written strokes, or null once the wordmark is fully written. */
+  coverIndex: number | null;
+  /** Horizontal offset as a fraction of the wordmark width. */
+  slide: number;
+}
+
+/** Write-on cover and slide on beat-relative `clock` (whole cover frames, mapped from the project fps). */
+export function cardWordmarkWriteOnState(writeOn: CardWordmarkWriteOn, clock: number, fps: number): CardWordmarkWriteOnState {
+  const coverFps = writeOn.fps ?? fps;
+  const index = Math.floor((Math.max(0, clock) * coverFps) / (fps > 0 ? fps : coverFps) + 1e-6);
+  if (index >= writeOn.frames) return { coverIndex: null, slide: 0 };
+  return { coverIndex: index, slide: writeOn.slide?.[index] ?? 0 };
+}
+
+/** Draws the wordmark asset inside its slot: a Lottie seeks to `lottieFrame`; a `contentBox` canvas overflows the slot. */
+function CardWordmarkMedia({
+  asset,
+  metrics,
+  lottieFrame,
+}: {
+  asset: Asset;
+  metrics: CardWordmarkMetrics;
+  lottieFrame: number | null;
+}) {
+  const style: CSSProperties = metrics.media
+    ? { position: 'absolute', left: metrics.media.left, top: metrics.media.top, width: metrics.media.width, height: metrics.media.height }
+    : { width: '100%', height: '100%' };
+  switch (asset.kind) {
+    case 'lottie':
+      return <LottieAsset asset={asset} frame={lottieFrame} style={style} />;
+    case 'image':
+      return <ImageAsset asset={asset} fit="contain" style={style} />;
+    case 'video':
+    case 'audio':
+    case 'avatar':
+    case 'device':
+      return null;
+    default: {
+      const unhandled: never = asset.kind;
+      throw new Error(`Unhandled Asset kind: ${String(unhandled)}`);
+    }
+  }
+}
+
+export interface CardCycleSchedule {
+  words: readonly string[];
+  startFrame: number;
+  holdFrames: number;
+  transitionFrames: number;
+  easing: Easing;
+  direction: CardCycleDirection;
+  color?: string;
+}
+
+export interface CardCycleWindow {
+  fromIndex: number;
+  toIndex: number;
+  from: number;
+  to: number;
+}
+
+export interface CardCycleState {
+  fromIndex: number;
+  toIndex: number;
+  fromWord: string;
+  toWord: string;
+  transitioning: boolean;
+  rawT: number;
+  t: number;
+  outYPct: number;
+  outOpacity: number;
+  inYPct: number;
+  inOpacity: number;
+}
+
+function cycleDirectionSign(direction: CardCycleDirection): -1 | 1 {
+  switch (direction) {
+    case 'up':
+      return -1;
+    case 'down':
+      return 1;
+    default: {
+      const unhandled: never = direction;
+      throw new Error(`Unhandled CardCycleDirection: ${String(unhandled)}`);
+    }
+  }
+}
+
+/** Resolves a CardBeat's optional `cycleWords` configuration with fps-aware timing defaults. */
+export function resolveCardCycleSchedule(beat: CardBeat, fps: number): CardCycleSchedule | null {
+  const cfg = beat.cycleWords;
+  if (!cfg || cfg.words.length === 0) return null;
+  const safeFps = fps > 0 ? fps : 24;
+  const revealEnd = cardRevealStartFrame(beat) + cardRevealFrames(beat, safeFps);
+  const startFrame = cfg.startFrame ?? revealEnd + Math.round(safeFps * CARD_CYCLE_DEFAULT_START_DELAY_SEC);
+  const holdFrames = cfg.holdFrames ?? Math.max(0, Math.round(safeFps * CARD_CYCLE_DEFAULT_HOLD_SEC));
+  const transitionFrames = cfg.transitionFrames ?? Math.max(1, Math.round(safeFps * CARD_CYCLE_DEFAULT_TRANSITION_SEC));
+  return {
+    words: cfg.words,
+    startFrame,
+    holdFrames,
+    transitionFrames,
+    easing: cfg.easing ?? CARD_CYCLE_DEFAULT_EASING,
+    direction: cfg.direction ?? 'up',
+    color: cfg.color,
+  };
+}
+
+/** Beat-relative transition windows `[from, to]` for every word swap in `beat.cycleWords`. */
+export function cardCycleWindows(beat: CardBeat, fps: number): CardCycleWindow[] {
+  const schedule = resolveCardCycleSchedule(beat, fps);
+  if (!schedule || schedule.words.length < 2) return [];
+  const { words, startFrame, holdFrames, transitionFrames } = schedule;
+  const step = transitionFrames + holdFrames;
+  const windows: CardCycleWindow[] = [];
+  for (let k = 0; k < words.length - 1; k++) {
+    const from = startFrame + k * step;
+    windows.push({
+      fromIndex: k,
+      toIndex: k + 1,
+      from,
+      to: from + transitionFrames,
+    });
+  }
+  return windows;
+}
+
+/** Deterministically evaluates kinetic word-cycling state from fractional beat-relative `frame`. */
+export function evaluateCardCycle(schedule: CardCycleSchedule, frame: number): CardCycleState {
+  const { words, startFrame, holdFrames, transitionFrames, easing, direction } = schedule;
+  const lastIdx = words.length - 1;
+  const hold = (index: number): CardCycleState => {
+    const word = words[index] ?? words[0] ?? '';
+    return {
+      fromIndex: index,
+      toIndex: index,
+      fromWord: word,
+      toWord: word,
+      transitioning: false,
+      rawT: 0,
+      t: 0,
+      outYPct: 0,
+      outOpacity: 1,
+      inYPct: 0,
+      inOpacity: 0,
+    };
+  };
+
+  if (lastIdx <= 0) return hold(0);
+
+  if (transitionFrames <= 0) {
+    if (frame < startFrame) return hold(0);
+    if (holdFrames <= 0) return hold(lastIdx);
+    const idx = Math.min(lastIdx, 1 + Math.floor((frame - startFrame) / holdFrames));
+    return hold(idx);
+  }
+
+  const elapsed = frame - startFrame;
+  if (elapsed <= 0) return hold(0);
+
+  const step = transitionFrames + holdFrames;
+  const k = Math.floor(elapsed / step);
+  if (k >= lastIdx) return hold(lastIdx);
+
+  const local = elapsed - k * step;
+  if (local <= 0) return hold(k);
+  if (local >= transitionFrames) return hold(k + 1);
+
+  const rawT = clamp(local / transitionFrames, 0, 1);
+  const t = resolveEasing(easing)(rawT);
+  const sign = cycleDirectionSign(direction);
+  return {
+    fromIndex: k,
+    toIndex: k + 1,
+    fromWord: words[k]!,
+    toWord: words[k + 1]!,
+    transitioning: true,
+    rawT,
+    t,
+    outYPct: sign * CARD_CYCLE_TRAVEL_PCT * t,
+    outOpacity: clamp(1 - t, 0, 1),
+    inYPct: -sign * CARD_CYCLE_TRAVEL_PCT * (1 - t),
+    inOpacity: clamp(t, 0, 1),
+  };
+}
+
+let measureCtx: CanvasRenderingContext2D | null | undefined;
+const cycleWidthCache = new Map<string, number>();
+
+function getMeasureContext(): CanvasRenderingContext2D | null {
+  if (measureCtx !== undefined) return measureCtx;
+  if (typeof document === 'undefined' || (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent))) {
+    measureCtx = null;
+    return null;
+  }
+  try {
+    const canvas = document.createElement('canvas');
+    measureCtx = canvas.getContext('2d');
+  } catch {
+    measureCtx = null;
+  }
+  return measureCtx;
+}
+
+/** Deterministic proportional fallback width (px) used during SSR / jsdom when 2D canvas measurement is unavailable. */
+export function estimateCycleWordWidthPx(
+  word: string,
+  fontSize: number,
+  letterSpacingEm = CARD_LETTER_SPACING_EM,
+): number {
+  const chars = Array.from(word);
+  if (chars.length === 0) return 0;
+  let units = 0;
+  for (const ch of chars) {
+    if (ch === ' ') units += 0.28;
+    else if (/^[ilI1.,!|:;'`’‘]$/.test(ch)) units += 0.26;
+    else if (/^[fjrt()\[\]{}\-\/\\]$/.test(ch)) units += 0.36;
+    else if (/^[mwMW@%]$/.test(ch)) units += 0.86;
+    else if (/^[A-Z]$/.test(ch)) units += 0.68;
+    else if (/^[sczea]$/.test(ch)) units += 0.53;
+    else if (/[\u3000-\u9FFF\uF900-\uFAFF\uAC00-\uD7AF]/.test(ch)) units += 1.0;
+    else units += 0.58;
+  }
+  const tracking = Math.max(0, chars.length - 1) * letterSpacingEm;
+  return Math.round(Math.max(0, (units + tracking) * fontSize) * 100) / 100;
+}
+
+function measureCycleWordWidthPx(word: string, fontSize: number, fontEpoch: number): number {
+  const key = `${fontEpoch}:${fontSize}:${word}`;
+  const cached = cycleWidthCache.get(key);
+  if (cached !== undefined) return cached;
+
+  const ctx = getMeasureContext();
+  let width = 0;
+  if (ctx) {
+    ctx.font = `600 ${fontSize}px ${FONT_STACK}`;
+    const letterSpacingCtx = ctx as CanvasRenderingContext2D & { letterSpacing?: string };
+    const hasNativeLetterSpacing = typeof letterSpacingCtx.letterSpacing === 'string';
+    if (hasNativeLetterSpacing) {
+      letterSpacingCtx.letterSpacing = `${(CARD_LETTER_SPACING_EM * fontSize).toFixed(4)}px`;
+    }
+    const measured = ctx.measureText(word).width;
+    if (Number.isFinite(measured) && measured > 0) {
+      const trackingAdjust = hasNativeLetterSpacing
+        ? 0
+        : Math.max(0, Array.from(word).length - 1) * CARD_LETTER_SPACING_EM * fontSize;
+      width = Math.round(Math.max(0, measured + trackingAdjust) * 100) / 100;
+    }
+  }
+  if (width <= 0) {
+    width = estimateCycleWordWidthPx(word, fontSize, CARD_LETTER_SPACING_EM);
+  }
+  cycleWidthCache.set(key, width);
+  return width;
 }
 
 /**
@@ -165,6 +601,8 @@ export function injectInlinePlateToken(text: string): string {
 type TextPart =
   | { kind: 'word'; text: string; wordIndex: number }
   | { kind: 'plate'; slot: 'primary' | 'secondary'; wordIndex: number; hasLeft: boolean; hasRight: boolean }
+  | { kind: 'cycle'; wordIndex: number }
+  | { kind: 'wordmark'; wordIndex: number }
   | { kind: 'space'; text: string }
   | { kind: 'br' };
 
@@ -214,10 +652,17 @@ function appendSegmentedChunk(
 }
 
 /**
- * Splits headline copy into masked word tokens (and optional inline `{{plate}}` tokens) using Intl.Segmenter while
- * keeping adjacent punctuation glued to its word and preserving explicit line breaks.
+ * Splits headline copy into masked word tokens (and optional inline `{{plate}}` / `{{plate2}}` / `{{cycle}}` /
+ * `{{wordmark}}` tokens) using Intl.Segmenter while keeping adjacent punctuation glued to its word and preserving
+ * explicit line breaks.
  */
-function segmentHeadline(text: string, locale: Locale, inlinePlate = false): { parts: TextPart[]; wordCount: number } {
+function segmentHeadline(
+  text: string,
+  locale: Locale,
+  inlinePlate = false,
+  inlineCycle = false,
+  inlineWordmark = false,
+): { parts: TextPart[]; wordCount: number } {
   const parts: TextPart[] = [];
   let wordCount = 0;
   const nextWordIndex = () => wordCount++;
@@ -229,19 +674,21 @@ function segmentHeadline(text: string, locale: Locale, inlinePlate = false): { p
     if (lineIdx > 0) parts.push({ kind: 'br' });
     if (!line) return;
 
-    const hasInlineToken =
+    const hasPlateToken =
       inlinePlate && (line.includes(CARD_INLINE_PLATE_TOKEN) || line.includes(CARD_INLINE_PLATE2_TOKEN));
-    if (!hasInlineToken) {
+    const hasCycleToken = inlineCycle && line.includes(CARD_CYCLE_TOKEN);
+    const hasWordmarkToken = inlineWordmark && line.includes(CARD_INLINE_WORDMARK_TOKEN);
+    if (!hasPlateToken && !hasCycleToken && !hasWordmarkToken) {
       appendSegmentedChunk(line, segmenter, parts, nextWordIndex);
       return;
     }
 
-    const tokenRe = /(\{\{plate2?\}\})/g;
+    const tokenRe = /(\{\{plate2?\}\}|\{\{cycle\}\}|\{\{wordmark\}\})/g;
     const segments = line.split(tokenRe);
     // segments alternates: [text, token, text, token, ..., text]
     for (let i = 0; i < segments.length; i++) {
       const seg = segments[i]!;
-      if (seg === CARD_INLINE_PLATE_TOKEN || seg === CARD_INLINE_PLATE2_TOKEN) {
+      if (inlinePlate && (seg === CARD_INLINE_PLATE_TOKEN || seg === CARD_INLINE_PLATE2_TOKEN)) {
         const prevText = (segments[i - 1] ?? '').replace(/[ \t]+$/, '');
         const nextText = (segments[i + 1] ?? '').replace(/^[ \t]+/, '');
         const hasLeft = prevText.length > 0 || i > 1;
@@ -255,9 +702,26 @@ function segmentHeadline(text: string, locale: Locale, inlinePlate = false): { p
         });
         continue;
       }
+      if (inlineCycle && seg === CARD_CYCLE_TOKEN) {
+        parts.push({
+          kind: 'cycle',
+          wordIndex: nextWordIndex(),
+        });
+        continue;
+      }
+      if (inlineWordmark && seg === CARD_INLINE_WORDMARK_TOKEN) {
+        parts.push({ kind: 'wordmark', wordIndex: nextWordIndex() });
+        continue;
+      }
       let chunk = seg;
-      if (i > 0) chunk = chunk.replace(/^[ \t]+/, '');
-      if (i < segments.length - 1) chunk = chunk.replace(/[ \t]+$/, '');
+      const prevSeg = segments[i - 1];
+      const nextSeg = segments[i + 1];
+      const prevIsPlate =
+        inlinePlate && (prevSeg === CARD_INLINE_PLATE_TOKEN || prevSeg === CARD_INLINE_PLATE2_TOKEN);
+      const nextIsPlate =
+        inlinePlate && (nextSeg === CARD_INLINE_PLATE_TOKEN || nextSeg === CARD_INLINE_PLATE2_TOKEN);
+      if (prevIsPlate) chunk = chunk.replace(/^[ \t]+/, '');
+      if (nextIsPlate) chunk = chunk.replace(/[ \t]+$/, '');
       appendSegmentedChunk(chunk, segmenter, parts, nextWordIndex);
     }
   });
@@ -563,6 +1027,8 @@ function CardConnectionLockup({
   frame,
   scale,
   animate,
+  fadeOutOpacity = 1,
+  fadeOutScale = 1,
 }: {
   beatId: string;
   connection: CardConnection;
@@ -573,6 +1039,8 @@ function CardConnectionLockup({
   frame: Frame;
   scale: number;
   animate: boolean;
+  fadeOutOpacity?: number;
+  fadeOutScale?: number;
 }) {
   const compact = formatId === '9x16' ? 0.92 : formatId === '4x5' ? 0.96 : 1;
   const unit = Math.round(108 * scale * compact);
@@ -623,6 +1091,9 @@ function CardConnectionLockup({
         alignItems: 'flex-start',
         justifyContent: 'center',
         gap: Math.round(unit * 0.14),
+        opacity: fadeOutOpacity < 1 ? fadeOutOpacity : undefined,
+        transform: fadeOutScale !== 1 ? `scale(${fadeOutScale})` : undefined,
+        transformOrigin: fadeOutScale !== 1 ? 'center center' : undefined,
       }}
     >
       <CardConnectionPod
@@ -844,6 +1315,159 @@ function CardPlatePill({
   );
 }
 
+/** Unclipped floating Y-rise + smooth opacity fade-in for a single word/token during `reveal: 'words'`. */
+function evaluateWordReveal(
+  frame: number,
+  start: number,
+  duration: number,
+  maxRisePx: number,
+): { opacity: number; risePx: number } {
+  const riseT = progress(frame, start, duration, 'easeOutCubic');
+  const rawOpacity = progress(frame, start, Math.max(0.5, duration * 0.85), 'easeOutCubic');
+  const opacity = rawOpacity >= 1 ? 1 : Math.round(rawOpacity * 10000) / 10000;
+  const risePx = riseT >= 1 ? 0 : Math.round(maxRisePx * (1 - riseT) * 100) / 100;
+  return { opacity, risePx };
+}
+
+/** Inline-block slot for kinetic word cycling with smooth width interpolation and fractional-frame Y/opacity motion. */
+function CardCycleSlot({
+  beatId,
+  schedule,
+  state,
+  fontSize,
+  revealActive,
+  revealOpacity,
+  revealRisePx,
+}: {
+  beatId: string;
+  schedule: CardCycleSchedule;
+  state: CardCycleState;
+  fontSize: number;
+  revealActive: boolean;
+  revealOpacity: number;
+  revealRisePx: number;
+}) {
+  const [fontEpoch, setFontEpoch] = useState(0);
+  useEffect(() => {
+    if (typeof document === 'undefined' || !('fonts' in document) || !document.fonts?.ready) return;
+    if (document.fonts.status === 'loaded') return;
+    let cancelled = false;
+    void document.fonts.ready.then(() => {
+      if (!cancelled) setFontEpoch((n) => n + 1);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const fromWidth = measureCycleWordWidthPx(state.fromWord, fontSize, fontEpoch);
+  const toWidth = state.transitioning ? measureCycleWordWidthPx(state.toWord, fontSize, fontEpoch) : fromWidth;
+  const slotWidthPx = Math.round((fromWidth + (toWidth - fromWidth) * state.t) * 100) / 100;
+
+  const outYPct = Math.round(state.outYPct * 100) / 100;
+  const inYPct = Math.round(state.inYPct * 100) / 100;
+  const outOpacity = Math.round(state.outOpacity * 10000) / 10000;
+  const inOpacity = Math.round(state.inOpacity * 10000) / 10000;
+
+  const layerBaseStyle: CSSProperties = {
+    position: 'absolute',
+    inset: 0,
+    paddingTop: '0.06em',
+    boxSizing: 'border-box',
+    display: 'flex',
+    justifyContent: 'center',
+    whiteSpace: 'nowrap',
+  };
+
+  const wordContent = state.transitioning ? (
+    <>
+      <span
+        data-muse-card-cycle-word="outgoing"
+        style={{
+          ...layerBaseStyle,
+          opacity: outOpacity,
+          transform: outYPct !== 0 ? `translateY(${outYPct}%)` : undefined,
+        }}
+      >
+        {state.fromWord}
+      </span>
+      <span
+        data-muse-card-cycle-word="incoming"
+        style={{
+          ...layerBaseStyle,
+          opacity: inOpacity,
+          transform: inYPct !== 0 ? `translateY(${inYPct}%)` : undefined,
+        }}
+      >
+        {state.toWord}
+      </span>
+    </>
+  ) : (
+    <span
+      data-muse-card-cycle-word="active"
+      style={{
+        ...layerBaseStyle,
+        opacity: 1,
+      }}
+    >
+      {state.fromWord}
+    </span>
+  );
+
+  const swapContent = state.transitioning ? (
+    <span
+      style={{
+        position: 'absolute',
+        inset: 0,
+        clipPath: 'inset(0 -9999px 0 -9999px)',
+      }}
+    >
+      {wordContent}
+    </span>
+  ) : (
+    wordContent
+  );
+
+  return (
+    <span
+      data-muse-card-cycle={beatId}
+      data-muse-card-cycle-index={state.transitioning ? `${state.fromIndex}->${state.toIndex}` : String(state.fromIndex)}
+      data-muse-card-cycle-state={state.transitioning ? 'transitioning' : 'holding'}
+      style={{
+        position: 'relative',
+        display: 'inline-block',
+        verticalAlign: 'baseline',
+        width: slotWidthPx,
+        paddingTop: '0.06em',
+        marginTop: '-0.06em',
+        paddingBottom: '0.18em',
+        marginBottom: '-0.18em',
+        overflow: 'visible',
+        whiteSpace: 'nowrap',
+        color: schedule.color || undefined,
+      }}
+    >
+      <span aria-hidden="true" style={{ display: 'inline-block', width: 0, visibility: 'hidden' }}>
+        {'\u200B'}
+      </span>
+      {revealActive ? (
+        <span
+          style={{
+            position: 'absolute',
+            inset: 0,
+            opacity: revealOpacity,
+            transform: revealRisePx > 0 ? `translateY(${revealRisePx}px)` : undefined,
+          }}
+        >
+          {swapContent}
+        </span>
+      ) : (
+        swapContent
+      )}
+    </span>
+  );
+}
+
 /** Rising 3D/2D phone overlay mounted above the card text layer of a composite CardBeat. */
 function CardPhoneOverlayView({ beat, phone, frame }: { beat: CardBeat; phone: CardPhoneOverlay; frame: Frame }) {
   const phoneBeat = useMemo<PhoneBeat>(
@@ -876,7 +1500,7 @@ function CardPhoneOverlayView({ beat, phone, frame }: { beat: CardBeat; phone: C
   );
 }
 
-/** End card: solid or gradient fill with optional closing plate (full-bleed, compact bubble above, or inline inside headline), Muse mark lockup, word-masked (or fade / instant) headline, and optional rising 3D/2D phone overlay. */
+/** End card: solid or gradient fill with optional closing plate (full-bleed, compact bubble above, or inline inside headline), Muse mark lockup, word-by-word floating rise + fade (or block fade / instant) headline, and optional rising 3D/2D phone overlay. */
 export function CardBeatView({ beat }: { beat: CardBeat }) {
   const { project, locale, format, fps, layers, frameSources, showPlaceholderLabels } = useFrameContext();
   const { frame } = useBeat();
@@ -891,8 +1515,11 @@ export function CardBeatView({ beat }: { beat: CardBeat }) {
   const baseText = getCardHeadline(beat, format.id);
   const localizedText = localizedString(project, locale, `card:${beat.id}`, baseText);
 
-  const revealMode = beat.reveal ?? 'words';
+  const revealMode: CardReveal = beat.reveal ?? 'words';
   const totalFrames = cardRevealFrames(beat, fps);
+  const revealClock = frame - cardRevealStartFrame(beat);
+  // Staccato words step on whole frames: motion-blur sub-frames (shutter centered on each frame) must never average a pop-on into a fade.
+  const wordClock = revealMode === 'staccato' ? Math.round(revealClock) : revealClock;
   const scale = Math.sqrt(format.width / 1080);
   const fontScale = beat.fontScales?.[format.id] ?? beat.fontScale ?? 1;
   const fontSize = Math.round(CARD_BASE_FONT_PX * fontScale * scale);
@@ -996,7 +1623,29 @@ export function CardBeatView({ beat }: { beat: CardBeat }) {
     }
   }
 
-  const displayText = hasInlinePlate ? injectInlinePlateToken(localizedText) : stripPlateToken(localizedText);
+  const wordmarkAsset = beat.wordmark ? getAsset(project, beat.wordmark.asset) : undefined;
+  const drawableWordmark = wordmarkAsset && isCardWordmarkKind(wordmarkAsset.kind) ? wordmarkAsset : undefined;
+  const wordmarkMetrics =
+    beat.wordmark && drawableWordmark ? cardWordmarkMetrics(beat.wordmark, drawableWordmark, fontSize) : null;
+  const writeOn = beat.wordmark?.writeOn;
+  const writeOnCover = writeOn ? getAsset(project, writeOn.cover) : undefined;
+  const writeOnState =
+    writeOn && writeOnCover?.kind === 'image' ? cardWordmarkWriteOnState(writeOn, revealClock, fps) : null;
+
+  const cycleSchedule = resolveCardCycleSchedule(beat, fps);
+  if (cycleSchedule) {
+    cycleSchedule.words = cycleSchedule.words.map((word, index) =>
+      localizedString(project, locale, 'card:' + beat.id + ':cycle:' + index, word),
+    );
+  }
+  const plateText = hasInlinePlate ? injectInlinePlateToken(localizedText) : stripPlateToken(localizedText);
+  const hasWordmarkSlot = Boolean(wordmarkMetrics) && plateText.includes(CARD_INLINE_WORDMARK_TOKEN);
+  // A wordmark alone is laid out as a block so its (content) box, not the text line box, centers on the card position.
+  const loneWordmark = hasWordmarkSlot && isLoneWordmarkText(plateText);
+  const rawDisplayText = hasWordmarkSlot ? plateText : stripWordmarkToken(plateText);
+  const hasCycleSlot = Boolean(cycleSchedule) && rawDisplayText.includes(CARD_CYCLE_TOKEN);
+  const displayText = hasCycleSlot ? rawDisplayText : stripCycleToken(rawDisplayText);
+  const cycleState = hasCycleSlot && cycleSchedule ? evaluateCardCycle(cycleSchedule, frame) : null;
 
   const hasConnection = Boolean(beat.connection) && !hasBubblePlate;
   const markAssets = (beat.mark?.assets ?? [])
@@ -1014,17 +1663,17 @@ export function CardBeatView({ beat }: { beat: CardBeat }) {
   const bubbleGap = Math.round(fontSize * 0.5);
   const bubbleCrop = getCardPlateCrop(beat, 'bubble');
   const bubbleEntranceFrames = 10;
-  const bubbleRawT = revealMode === 'none' || totalFrames <= 0 ? 1 : clamp(frame / bubbleEntranceFrames, 0, 1);
+  const bubbleRawT = revealMode === 'none' || totalFrames <= 0 ? 1 : clamp(revealClock / bubbleEntranceFrames, 0, 1);
   const bubbleOpacity =
     revealMode === 'none' || totalFrames <= 0
       ? 1
-      : progress(frame, 0, Math.min(6, Math.max(2, totalFrames * 0.4)), 'easeOutCubic');
+      : progress(revealClock, 0, Math.min(6, Math.max(2, totalFrames * 0.4)), 'easeOutCubic');
   const bubbleScale =
     revealMode === 'none' || totalFrames <= 0 ? 1 : Math.round((0.88 + 0.12 * easeOutBack(bubbleRawT, 1.15)) * 10000) / 10000;
   const bubbleRisePx =
     revealMode === 'none' || totalFrames <= 0
       ? 0
-      : Math.round(12 * scale * (1 - progress(frame, 0, bubbleEntranceFrames, 'easeOutQuint')) * 100) / 100;
+      : Math.round(12 * scale * (1 - progress(revealClock, 0, bubbleEntranceFrames, 'easeOutQuint')) * 100) / 100;
 
   // Inline pill metrics (optically aligned with font cap-height)
   const inlineCrop = getCardPlateCrop(beat, 'inline');
@@ -1045,24 +1694,60 @@ export function CardBeatView({ beat }: { beat: CardBeat }) {
   const markAnimT =
     revealMode === 'none' || totalFrames <= 0
       ? 1
-      : progress(frame, 0, Math.min(totalFrames, Math.max(4, totalFrames * 0.6)), 'easeOutQuint');
+      : progress(revealClock, 0, Math.min(totalFrames, Math.max(4, totalFrames * 0.6)), 'easeOutQuint');
   const markOpacity =
     revealMode === 'none' || totalFrames <= 0
       ? 1
-      : progress(frame, 0, Math.min(totalFrames, Math.max(2, totalFrames * 0.35)), 'easeOutCubic');
+      : progress(revealClock, 0, Math.min(totalFrames, Math.max(2, totalFrames * 0.35)), 'easeOutCubic');
   const markScale = 0.88 + 0.12 * markAnimT;
   const markRisePx = Math.round(14 * scale * (1 - markAnimT) * 100) / 100;
 
   // Block fade / rise (used when revealMode === 'fade')
-  const fadeReveal = revealMode === 'fade' && totalFrames > 0 ? progress(frame, 0, totalFrames, 'easeOutQuint') : 1;
+  const fadeReveal = revealMode === 'fade' && totalFrames > 0 ? progress(revealClock, 0, totalFrames, 'easeOutQuint') : 1;
   const fadeOpacity =
-    revealMode === 'fade' && totalFrames > 0 ? progress(frame, 0, Math.max(1, totalFrames * 0.7), 'easeOutCubic') : 1;
+    revealMode === 'fade' && totalFrames > 0 ? progress(revealClock, 0, Math.max(1, totalFrames * 0.7), 'easeOutCubic') : 1;
   const fadeRisePx = revealMode === 'fade' ? Math.round(28 * scale * (1 - fadeReveal) * 100) / 100 : 0;
 
-  // Word-by-word masked reveal while animating; in inline mode we always render parsed tokens so the inline pill
-  // keeps its exact box width & baseline from frame 0 through the final hold (zero layout shift).
-  const isWordRevealing = revealMode === 'words' && totalFrames > 0 && frame < totalFrames;
-  const segmented = isWordRevealing || hasInlinePlate ? segmentHeadline(displayText, locale, hasInlinePlate) : null;
+  // Optional exit fade-out & subtle depth recession (e.g. headline dissolving behind a rising 3D phone)
+  const fadeOutState = evaluateCardFadeOut(beat.fadeOut, frame);
+  const fadeOutActive = fadeOutState.progress > 0;
+  const fadeOutOpacity = Math.round(fadeOutState.opacity * 10000) / 10000;
+  const fadeOutScale = Math.round(fadeOutState.scale * 10000) / 10000;
+  const baseHeadlineOpacity = revealMode === 'fade' ? fadeOpacity : 1;
+  const headlineOpacity = fadeOutActive
+    ? Math.round(baseHeadlineOpacity * fadeOutState.opacity * 10000) / 10000
+    : baseHeadlineOpacity;
+  const headlineTransforms: string[] = [];
+  if (fadeRisePx > 0) headlineTransforms.push(`translateY(${fadeRisePx}px)`);
+  if (fadeOutScale !== 1) headlineTransforms.push(`scale(${fadeOutScale})`);
+  const effectiveBubbleOpacity = fadeOutActive ? Math.round(bubbleOpacity * fadeOutState.opacity * 10000) / 10000 : bubbleOpacity;
+  const effectiveBubbleScale = fadeOutActive ? Math.round(bubbleScale * fadeOutState.scale * 10000) / 10000 : bubbleScale;
+  const effectiveMarkOpacity = fadeOutActive ? Math.round(markOpacity * fadeOutState.opacity * 10000) / 10000 : markOpacity;
+  const effectiveMarkScale = fadeOutActive ? Math.round(markScale * fadeOutState.scale * 10000) / 10000 : markScale;
+
+  // Word-by-word reveal while animating (`staccato` zero-fade crisp pop-on or `words` floating Y-rise + fade);
+  // in inline-plate, cycle-word, or wordmark mode we always render parsed tokens so inline pills, the cycling word
+  // slot, and the wordmark hold exact geometry & baseline from frame 0 through the final hold.
+  let isWordMode = false;
+  switch (revealMode) {
+    case 'staccato':
+    case 'words':
+      isWordMode = true;
+      break;
+    case 'fade':
+    case 'none':
+      isWordMode = false;
+      break;
+    default: {
+      const unhandled: never = revealMode;
+      throw new Error(`Unhandled CardReveal: ${String(unhandled)}`);
+    }
+  }
+  const isWordRevealing = isWordMode && totalFrames > 0 && wordClock < totalFrames;
+  const segmented =
+    isWordRevealing || hasInlinePlate || hasCycleSlot || hasWordmarkSlot
+      ? segmentHeadline(displayText, locale, hasInlinePlate, hasCycleSlot, hasWordmarkSlot)
+      : null;
   const wordLead = hasConnection
     ? Math.min(4, totalFrames * 0.2)
     : hasMark || hasBubblePlate
@@ -1070,8 +1755,39 @@ export function CardBeatView({ beat }: { beat: CardBeat }) {
       : 0;
   const wordSpan = Math.max(1, totalFrames - wordLead);
   const wordCount = segmented?.wordCount ?? 0;
-  const wordDur = wordCount <= 1 ? wordSpan : Math.max(Math.min(wordSpan, 4), wordSpan * 0.54);
-  const wordStagger = wordCount <= 1 ? 0 : (wordSpan - wordDur) / (wordCount - 1);
+
+  let wordDur = wordSpan;
+  let wordStagger = 0;
+  let wordRisePx = Math.round(22 * scale);
+  if (revealMode === 'staccato') {
+    const timing = staccatoRevealTiming(wordCount, wordSpan, fps);
+    wordStagger = timing.wordStagger;
+    wordDur = timing.wordDur;
+    wordRisePx = Math.round(fontSize * CARD_STACCATO_RISE_EM);
+  } else {
+    wordDur = wordCount <= 1 ? wordSpan : Math.max(Math.min(wordSpan, 4), wordSpan * 0.54);
+    wordStagger = wordCount <= 1 ? 0 : (wordSpan - wordDur) / (wordCount - 1);
+    wordRisePx = Math.round(22 * scale);
+  }
+
+  const tokenRevealStart = (wordIndex: number): number => (isWordMode ? wordLead + wordIndex * wordStagger : 0);
+
+  const evalTokenReveal = (wordIndex: number): { opacity: number; risePx: number } => {
+    const start = wordLead + wordIndex * wordStagger;
+    switch (revealMode) {
+      case 'staccato':
+        return evaluateStaccatoReveal(wordClock, start, wordDur, wordRisePx);
+      case 'words':
+        return evaluateWordReveal(wordClock, start, wordDur, wordRisePx);
+      case 'fade':
+      case 'none':
+        return { opacity: 1, risePx: 0 };
+      default: {
+        const unhandled: never = revealMode;
+        throw new Error(`Unhandled CardReveal: ${String(unhandled)}`);
+      }
+    }
+  };
 
   const lineHeight = hasInlinePlate ? Math.max(1.26, Number((INLINE_PILL_HEIGHT_EM * plateSizeMult + 0.12).toFixed(2))) : 1.08;
   const hasExplicitBreaks = displayText.includes('\n');
@@ -1135,9 +1851,11 @@ export function CardBeatView({ beat }: { beat: CardBeat }) {
               locale={locale}
               formatId={format.id}
               background={beat.background}
-              frame={frame}
+              frame={revealClock}
               scale={scale}
               animate={revealMode !== 'none' && totalFrames > 0}
+              fadeOutOpacity={fadeOutOpacity}
+              fadeOutScale={fadeOutScale}
             />
           )}
 
@@ -1152,8 +1870,8 @@ export function CardBeatView({ beat }: { beat: CardBeat }) {
               variant="bubble"
               treatment={plateTreatment}
               aspect={plateAspect}
-              opacity={bubbleOpacity}
-              scale={bubbleScale}
+              opacity={effectiveBubbleOpacity}
+              scale={effectiveBubbleScale}
               risePx={bubbleRisePx}
             />
           )}
@@ -1163,8 +1881,8 @@ export function CardBeatView({ beat }: { beat: CardBeat }) {
               assets={markAssets}
               size={markSize}
               background={beat.background}
-              opacity={markOpacity}
-              scale={markScale}
+              opacity={effectiveMarkOpacity}
+              scale={effectiveMarkScale}
               risePx={markRisePx}
             />
           )}
@@ -1182,108 +1900,174 @@ export function CardBeatView({ beat }: { beat: CardBeat }) {
               letterSpacing: '-0.025em',
               textAlign: 'center',
               color: beat.color,
-              opacity: revealMode === 'fade' ? fadeOpacity : 1,
-              transform: fadeRisePx > 0 ? `translateY(${fadeRisePx}px)` : undefined,
+              opacity: headlineOpacity,
+              transform: headlineTransforms.length ? headlineTransforms.join(' ') : undefined,
+              transformOrigin: fadeOutScale !== 1 ? 'center center' : undefined,
               whiteSpace: hasExplicitBreaks ? 'pre-line' : undefined,
-              textWrap: hasInlinePlate || hasExplicitBreaks ? undefined : 'balance',
+              textWrap: hasInlinePlate || hasCycleSlot || hasWordmarkSlot || hasExplicitBreaks ? undefined : 'balance',
               ...localeTextStyle(locale),
             }}
           >
             {segmented
               ? segmented.parts.map((part, idx) => {
-                  if (part.kind === 'br') return <br key={idx} />;
-                  if (part.kind === 'space') return <Fragment key={idx}>{part.text}</Fragment>;
-                  if (part.kind === 'plate') {
-                    const isSecondary = part.slot === 'secondary';
-                    const slotAsset = isSecondary ? drawableSecondaryPlate : drawablePlate;
-                    if (!slotAsset) return null;
-                    const slotW = isSecondary ? secondaryPillW : inlinePillW;
-                    const slotH = isSecondary ? secondaryPillH : inlinePillH;
-                    const slotCrop = isSecondary ? secondaryInlineCrop : inlineCrop;
-                    const slotFrame = isSecondary ? secondaryPlateSourceFrame : plateSourceFrame;
-                    let pillOpacity = 1;
-                    let pillRisePx = 0;
-                    if (isWordRevealing) {
-                      const start = wordLead + part.wordIndex * wordStagger;
-                      const slideT = progress(frame, start, wordDur, 'easeOutQuint');
-                      pillOpacity = progress(frame, start, Math.max(0.5, wordDur * 0.45), 'easeOutCubic');
-                      pillRisePx = Math.round(slotH * 1.05 * (1 - slideT) * 100) / 100;
-                    }
-                    return (
-                      <span
-                        key={idx}
-                        data-muse-card-plate-slot={part.slot}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          width: slotW,
-                          height: slotH,
-                          verticalAlign: 'middle',
-                          transform: inlineOpticalOffsetPx !== 0 ? `translateY(${inlineOpticalOffsetPx}px)` : undefined,
-                          marginLeft: part.hasLeft ? inlineMarginPx : 0,
-                          marginRight: part.hasRight ? inlineMarginPx : 0,
-                          ...(isWordRevealing ? { clipPath: 'inset(-28% -28% 0% -28%)' } : null),
-                        }}
-                      >
-                        <CardPlatePill
-                          beatId={isSecondary ? `${beat.id}:secondary` : beat.id}
-                          asset={slotAsset}
-                          sourceFrame={slotFrame}
-                          width={slotW}
-                          height={slotH}
-                          crop={slotCrop}
-                          variant="inline"
-                          treatment={plateTreatment}
-                          aspect={plateAspect}
-                          opacity={pillOpacity}
-                          scale={1}
-                          risePx={pillRisePx}
-                        />
-                      </span>
-                    );
-                  }
-
-                  if (!isWordRevealing) {
-                    return <Fragment key={idx}>{part.text}</Fragment>;
-                  }
-
-                  const start = wordLead + part.wordIndex * wordStagger;
-                  const slideT = progress(frame, start, wordDur, 'easeOutQuint');
-                  const alpha = progress(frame, start, Math.max(0.5, wordDur * 0.45), 'easeOutCubic');
-                  const yPct = Math.round((1 - slideT) * 105 * 100) / 100;
-                  // In inline-pill mode, mask with clip-path instead of overflow:hidden so CSS aligns words on their
-                  // true typographic baseline next to the taller inline pill (zero vertical snap on settle).
-                  const maskStyle: CSSProperties = hasInlinePlate
-                    ? {
-                        display: 'inline-block',
-                        verticalAlign: 'baseline',
-                        clipPath: 'inset(-8% -4% 0% -4%)',
-                        paddingBottom: '0.16em',
-                        marginBottom: '-0.16em',
+                  switch (part.kind) {
+                    case 'br':
+                      return <br key={idx} />;
+                    case 'space':
+                      return <Fragment key={idx}>{part.text}</Fragment>;
+                    case 'plate': {
+                      const isSecondary = part.slot === 'secondary';
+                      const slotAsset = isSecondary ? drawableSecondaryPlate : drawablePlate;
+                      if (!slotAsset) return null;
+                      const slotW = isSecondary ? secondaryPillW : inlinePillW;
+                      const slotH = isSecondary ? secondaryPillH : inlinePillH;
+                      const slotCrop = isSecondary ? secondaryInlineCrop : inlineCrop;
+                      const slotFrame = isSecondary ? secondaryPlateSourceFrame : plateSourceFrame;
+                      let pillOpacity = 1;
+                      let pillRisePx = 0;
+                      if (isWordRevealing) {
+                        const rev = evalTokenReveal(part.wordIndex);
+                        pillOpacity = rev.opacity;
+                        pillRisePx = rev.risePx;
                       }
-                    : {
-                        display: 'inline-block',
-                        overflow: 'hidden',
-                        verticalAlign: 'bottom',
-                        paddingBottom: '0.16em',
-                        marginBottom: '-0.16em',
-                        paddingTop: '0.04em',
-                        marginTop: '-0.04em',
-                      };
-                  return (
-                    <span key={idx} style={maskStyle}>
-                      <span
-                        style={{
-                          display: 'inline-block',
-                          opacity: alpha,
-                          transform: yPct > 0 ? `translateY(${yPct}%)` : undefined,
-                        }}
-                      >
-                        {part.text}
-                      </span>
-                    </span>
-                  );
+                      return (
+                        <span
+                          key={idx}
+                          data-muse-card-plate-slot={part.slot}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            width: slotW,
+                            height: slotH,
+                            verticalAlign: 'middle',
+                            overflow: 'visible',
+                            transform: inlineOpticalOffsetPx !== 0 ? `translateY(${inlineOpticalOffsetPx}px)` : undefined,
+                            marginLeft: part.hasLeft ? inlineMarginPx : 0,
+                            marginRight: part.hasRight ? inlineMarginPx : 0,
+                          }}
+                        >
+                          <CardPlatePill
+                            beatId={isSecondary ? `${beat.id}:secondary` : beat.id}
+                            asset={slotAsset}
+                            sourceFrame={slotFrame}
+                            width={slotW}
+                            height={slotH}
+                            crop={slotCrop}
+                            variant="inline"
+                            treatment={plateTreatment}
+                            aspect={plateAspect}
+                            opacity={pillOpacity}
+                            scale={1}
+                            risePx={pillRisePx}
+                          />
+                        </span>
+                      );
+                    }
+                    case 'cycle': {
+                      if (!cycleSchedule || !cycleState) return null;
+                      let revealOpacity = 1;
+                      let revealRisePx = 0;
+                      if (isWordRevealing) {
+                        const rev = evalTokenReveal(part.wordIndex);
+                        revealOpacity = rev.opacity;
+                        revealRisePx = rev.risePx;
+                      }
+                      return (
+                        <CardCycleSlot
+                          key={idx}
+                          beatId={beat.id}
+                          schedule={cycleSchedule}
+                          state={cycleState}
+                          fontSize={fontSize}
+                          revealActive={isWordRevealing}
+                          revealOpacity={revealOpacity}
+                          revealRisePx={revealRisePx}
+                        />
+                      );
+                    }
+                    case 'wordmark': {
+                      if (!drawableWordmark || !wordmarkMetrics) return null;
+                      // A Lottie wordmark is its own entrance: it starts playing at its staccato slot instead of popping on.
+                      const isLottie = drawableWordmark.kind === 'lottie';
+                      const lottieFrame = isLottie
+                        ? lottieFrameAt(revealClock, tokenRevealStart(part.wordIndex), fps, drawableWordmark)
+                        : null;
+                      const rev =
+                        isWordRevealing && !isLottie ? evalTokenReveal(part.wordIndex) : { opacity: 1, risePx: 0 };
+                      const shiftPx = rev.risePx + wordmarkMetrics.offsetY;
+                      const slidePx = writeOnState ? Math.round(writeOnState.slide * wordmarkMetrics.width * 100) / 100 : 0;
+                      const slotTransforms: string[] = [];
+                      if (slidePx !== 0) slotTransforms.push(`translateX(${slidePx}px)`);
+                      if (shiftPx !== 0) slotTransforms.push(`translateY(${shiftPx}px)`);
+                      const coverIndex = writeOnState?.coverIndex ?? null;
+                      return (
+                        <span
+                          key={idx}
+                          data-muse-card-wordmark={beat.id}
+                          style={{
+                            display: loneWordmark ? 'block' : 'inline-block',
+                            // An inline-block without line boxes sits its bottom margin edge on the baseline.
+                            verticalAlign: loneWordmark ? undefined : 'baseline',
+                            position: wordmarkMetrics.media || writeOnState ? 'relative' : undefined,
+                            width: wordmarkMetrics.width,
+                            height: wordmarkMetrics.height,
+                            marginBottom: loneWordmark ? undefined : -wordmarkMetrics.descent,
+                            opacity: rev.opacity,
+                            transform: slotTransforms.length ? slotTransforms.join(' ') : undefined,
+                          }}
+                        >
+                          <CardWordmarkMedia asset={drawableWordmark} metrics={wordmarkMetrics} lottieFrame={lottieFrame} />
+                          {coverIndex !== null && writeOn && writeOnCover ? (
+                            <span
+                              data-muse-card-wordmark-cover={coverIndex}
+                              style={{ position: 'absolute', inset: 0, overflow: 'hidden' }}
+                            >
+                              <ImageAsset
+                                asset={writeOnCover}
+                                fit="cover"
+                                style={{
+                                  position: 'absolute',
+                                  left: 0,
+                                  top: `${-coverIndex * 100}%`,
+                                  width: '100%',
+                                  height: `${writeOn.frames * 100}%`,
+                                  maxWidth: 'none',
+                                  maxHeight: 'none',
+                                }}
+                              />
+                            </span>
+                          ) : null}
+                        </span>
+                      );
+                    }
+                    case 'word': {
+                      if (!isWordRevealing) {
+                        return <Fragment key={idx}>{part.text}</Fragment>;
+                      }
+
+                      const { opacity: alpha, risePx: yPx } = evalTokenReveal(part.wordIndex);
+                      return (
+                        <span
+                          key={idx}
+                          data-muse-card-word=""
+                          style={{
+                            display: 'inline-block',
+                            verticalAlign: 'baseline',
+                            overflow: 'visible',
+                            opacity: alpha,
+                            transform: yPx > 0 ? `translateY(${yPx}px)` : undefined,
+                          }}
+                        >
+                          {part.text}
+                        </span>
+                      );
+                    }
+                    default: {
+                      const unhandled: never = part;
+                      throw new Error(`Unhandled TextPart: ${JSON.stringify(unhandled)}`);
+                    }
+                  }
                 })
               : displayText}
           </p>

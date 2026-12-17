@@ -1,3 +1,4 @@
+import { screenSample } from './videoCopy.js';
 import type { Locale, Project } from './schema.js';
 import { emptyLocaleOverrides } from './defaults.js';
 
@@ -50,7 +51,7 @@ export function localeLabel(locale: Locale, displayLocale: Locale = 'en'): strin
  */
 export function localeSampleText(project: Project, locale: Locale): string {
   const overrides = project.locales?.[locale];
-  const parts: string[] = [];
+  const parts: string[] = [screenSample(locale)];
   for (const conversation of project.conversations) {
     for (const line of conversation.lines) parts.push(overrides?.text[line.id] ?? line.text);
   }

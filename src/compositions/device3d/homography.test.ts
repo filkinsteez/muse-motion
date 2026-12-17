@@ -227,4 +227,34 @@ describe('projectScreenHomography', () => {
     expect(wPos45 / w0).toBeLessThan(0.74);
     expect(wNeg45 / w0).toBeCloseTo(wPos45 / w0, 4);
   });
+
+  it('emits scientific notation for matrix3d entries so Blink never truncates projective H[6]/H[7] past 1e-7', () => {
+    const format = FORMATS['16x9'];
+    const { camera } = calibrateStudioCamera({ format, rest: { cx: 960, cy: 638, height: 816 } });
+    const obj = new THREE.Object3D();
+    obj.rotation.order = 'YXZ';
+    obj.rotation.set((-5 * Math.PI) / 180, (-8 * Math.PI) / 180, (-1.5 * Math.PI) / 180);
+    obj.updateMatrixWorld(true);
+
+    const proj = projectScreenHomography({
+      cornersLocal: SCREEN_CORNERS,
+      modelMatrixWorld: obj.matrixWorld,
+      camera,
+      viewportWidth: format.width,
+      viewportHeight: format.height,
+      domWidth: THREAD_SCREEN.width * 2,
+      domHeight: THREAD_SCREEN.height * 2,
+      moving: true,
+    });
+
+    expect(proj.isAxisAlignedRest).toBe(false);
+    expect(proj.cssTransform).toMatch(/^matrix3d\(/);
+    const tokens = proj.cssTransform.slice(9, -1).split(',').map((s) => s.trim());
+    expect(tokens).toHaveLength(16);
+    // Projective terms H[6] (index 3) and H[7] (index 7) lie in ~1e-5; scientific notation prevents Blink's 1e-7 fixed-decimal truncation.
+    expect(tokens[3]).toMatch(/^-?\d\.\d{9}e-\d+$/);
+    expect(tokens[7]).toMatch(/^-?\d\.\d{9}e-\d+$/);
+    expect(Number(tokens[3])).toBeCloseTo(proj.matrix3x3[6], 12);
+    expect(Number(tokens[7])).toBeCloseTo(proj.matrix3x3[7], 12);
+  });
 });

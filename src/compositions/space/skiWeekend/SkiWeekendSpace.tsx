@@ -565,6 +565,7 @@ export function SkiWeekendSpace(props: SkiWeekendSpaceProps): JSX.Element {
           position: 'relative',
           marginTop: NAV_HEIGHT,
           width: SKI_SCREEN.width,
+          height: SKI_SCREEN.height - NAV_HEIGHT,
           boxSizing: 'border-box',
           padding: `0 ${CONTENT.paddingX}px`,
           display: 'flex',

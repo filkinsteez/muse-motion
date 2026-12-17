@@ -9,6 +9,9 @@ import { formatSafeRect, layoutBubbles, lineVisibleFrom, type BubbleSize } from 
 const F16 = FORMATS['16x9'];
 const F9 = FORMATS['9x16'];
 const GAP16 = bubbleMetrics('16x9').stackGap;
+const TURN16 = bubbleMetrics('16x9').turnGap;
+const GAP9 = bubbleMetrics('9x16').stackGap;
+const TURN9 = bubbleMetrics('9x16').turnGap;
 
 function participant(id: string, anchors: Partial<Record<FormatId, Anchor>> = {}): Participant {
   return {
@@ -59,16 +62,12 @@ function inside(outer: Rect, r: Rect): boolean {
 describe('layoutBubbles', () => {
   it('places a bubble at its speaker anchor (left, right, center alignment)', () => {
     const C = participant('c', { '16x9': { x: 960, y: 500, align: 'center', maxWidth: 600 } });
-    const lines = [line('l1', A, 5), line('l2', B, 55), line('l3', C, 90)];
-    const rects = layoutBubbles({
-      lines,
-      sizes: [size('l1', 400, 120), size('l2', 300, 90), size('l3', 200, 90)],
-      format: F16,
-      participants: [A, B, C],
-    });
-    expect(rects.l1).toEqual({ x: 200, y: 100, width: 400, height: 120 });
-    expect(rects.l2).toEqual({ x: 1400, y: 100, width: 300, height: 90 });
-    expect(rects.l3).toEqual({ x: 860, y: 500, width: 200, height: 90 });
+    const rA = layoutBubbles({ lines: [line('l1', A, 5)], sizes: [size('l1', 400, 120)], format: F16, participants: [A, B, C] });
+    const rB = layoutBubbles({ lines: [line('l2', B, 55)], sizes: [size('l2', 300, 90)], format: F16, participants: [A, B, C] });
+    const rC = layoutBubbles({ lines: [line('l3', C, 90)], sizes: [size('l3', 200, 90)], format: F16, participants: [A, B, C] });
+    expect(rA.l1).toEqual({ x: 200, y: 100, width: 400, height: 120 });
+    expect(rB.l2).toEqual({ x: 1400, y: 100, width: 300, height: 90 });
+    expect(rC.l3).toEqual({ x: 860, y: 500, width: 200, height: 90 });
   });
 
   it('uses manual positions as-is, even outside the safe area', () => {
@@ -101,22 +100,22 @@ describe('layoutBubbles', () => {
     expect(rects.l2.y).toBe(100 + 120 + GAP16);
   });
 
-  it('nudges a bubble down past another speaker’s overlapping bubble', () => {
+  it('places a turn-switch bubble below the previous speaker by turnGap in portrait', () => {
     const lines = [line('l1', A, 5), line('l2', B, 55)];
     const rects = layoutBubbles({ lines, sizes: [size('l1', 600, 160), size('l2', 600, 100)], format: F9, participants: [A, B] });
     expect(rects.l1).toEqual({ x: 65, y: 260, width: 600, height: 160 });
     expect(rects.l2.x).toBe(310);
-    expect(rects.l2.y).toBe(260 + 160 + bubbleMetrics('9x16').stackGap);
+    expect(rects.l2.y).toBe(260 + 160 + TURN9);
   });
 
-  it('builds a zigzag chat stack in portrait without overlaps', () => {
-    const lines = [line('l1', A, 5), line('l2', B, 55), line('l3', A, 103)];
-    const sizes = [size('l1', 560, 200), size('l2', 520, 140), size('l3', 600, 140)];
+  it('builds a zigzag chat stack in portrait with equidistant turnGap and tight same-speaker stackGap', () => {
+    const lines = [line('l1', A, 5), line('l2', B, 55), line('l3', B, 80), line('l4', A, 103)];
+    const sizes = [size('l1', 560, 200), size('l2', 520, 140), size('l3', 480, 100), size('l4', 600, 140)];
     const rects = layoutBubbles({ lines, sizes, format: F9, participants: [A, B] });
-    const gap = bubbleMetrics('9x16').stackGap;
-    expect(rects.l2.y).toBe(rects.l1.y + 200 + gap);
-    expect(rects.l3.y).toBe(rects.l2.y + 140 + gap);
-    const all = [rects.l1, rects.l2, rects.l3];
+    expect(rects.l2.y - (rects.l1.y + rects.l1.height)).toBe(TURN9);
+    expect(rects.l3.y - (rects.l2.y + rects.l2.height)).toBe(GAP9);
+    expect(rects.l4.y - (rects.l3.y + rects.l3.height)).toBe(TURN9);
+    const all = [rects.l1, rects.l2, rects.l3, rects.l4];
     for (let i = 0; i < all.length; i++) {
       for (let j = i + 1; j < all.length; j++) {
         const a = all[i];
@@ -127,10 +126,49 @@ describe('layoutBubbles', () => {
     }
   });
 
-  it('leaves side-by-side bubbles that do not collide where they are', () => {
-    const lines = [line('l1', A, 5), line('l2', B, 55)];
-    const rects = layoutBubbles({ lines, sizes: [size('l1', 400, 120), size('l2', 400, 120)], format: F16, participants: [A, B] });
-    expect(rects.l2.y).toBe(100);
+  it('enforces exact equidistant chronological turn-spacing across opposite columns in 16x9 (A -> B -> B -> A)', () => {
+    const museA = participant('muse-a', { '16x9': { x: 96, y: 72, align: 'left', maxWidth: 460 } });
+    const museB = participant('muse-b', { '16x9': { x: 1446, y: 140, align: 'left', maxWidth: 378 } });
+    const lines = [
+      line('b1', museA, 5, 176),
+      line('b2', museB, 51, 176),
+      line('b3', museB, 76, 176),
+      line('b4', museA, 105, 176),
+    ];
+    const rects = layoutBubbles({
+      lines,
+      sizes: [size('b1', 410, 158), size('b2', 370, 200), size('b3', 350, 120), size('b4', 420, 158)],
+      format: F16,
+      participants: [museA, museB],
+    });
+    const gap12 = rects.b2.y - (rects.b1.y + rects.b1.height);
+    const gap23 = rects.b3.y - (rects.b2.y + rects.b2.height);
+    const gap34 = rects.b4.y - (rects.b3.y + rects.b3.height);
+    expect(gap12).toBe(TURN16);
+    expect(gap23).toBe(GAP16);
+    expect(gap34).toBe(TURN16);
+    expect(gap12).toBe(gap34);
+    expect(rects.b1.x).toBe(96);
+    expect(rects.b2.x).toBe(1446);
+    expect(rects.b3.x).toBe(1446);
+    expect(rects.b4.x).toBe(96);
+  });
+
+  it('enforces exact equidistant chronological turn-spacing for 3-turn scenes (A -> B -> A) even with offset speaker anchors', () => {
+    const museA = participant('muse-a', { '16x9': { x: 490, y: 95, align: 'right', maxWidth: 394 } });
+    const museB = participant('muse-b', { '16x9': { x: 1400, y: 260, align: 'left', maxWidth: 424 } });
+    const lines = [line('s1', museA, 6, 180), line('s2', museB, 40, 180), line('s3', museA, 78, 180)];
+    const rects = layoutBubbles({
+      lines,
+      sizes: [size('s1', 360, 117), size('s2', 380, 158), size('s3', 320, 117)],
+      format: F16,
+      participants: [museA, museB],
+    });
+    const gap12 = rects.s2.y - (rects.s1.y + rects.s1.height);
+    const gap23 = rects.s3.y - (rects.s2.y + rects.s2.height);
+    expect(gap12).toBe(TURN16);
+    expect(gap23).toBe(TURN16);
+    expect(gap12).toBe(gap23);
   });
 
   it('clamps auto-placed bubbles inside the safe rect', () => {

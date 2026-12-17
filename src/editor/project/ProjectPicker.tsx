@@ -7,6 +7,9 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '../../components/ui/dropdown-menu';
 import { Input } from '../../components/ui/input';
@@ -16,26 +19,11 @@ import { api, type ProjectSummary, type VersionSummary } from '../api';
 import { openProject, restoreVersion, saveNow, saveVersion } from '../persistence';
 import { getState, setState, toast, useEditor, useProject } from '../store';
 import { PanelEmpty } from '../ui/panel';
+import { useProjectList } from './useProjectList';
 
 function when(iso: string): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-}
-
-/** Projects Eric works on; projects/dev/* experiments stay reachable by URL only. */
-function useProjectList(): [ProjectSummary[] | null, string | null, () => void] {
-  const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const refresh = useCallback(() => {
-    api
-      .listProjects()
-      .then((list) => {
-        setProjects(list.filter((p) => !p.dev).sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '')));
-        setError(null);
-      })
-      .catch((e: Error) => setError(e.message));
-  }, []);
-  return [projects, error, refresh];
 }
 
 async function openAndReport(id: string): Promise<boolean> {
@@ -105,8 +93,21 @@ function NameDialog({ fromId, initial, onClose }: { fromId?: string; initial: st
 export function ProjectMenu() {
   const project = useProject();
   const currentKey = useEditor((s) => s.projectKey);
-  const [projects, , refresh] = useProjectList();
+  const { projects, refresh } = useProjectList();
   const [dialog, setDialog] = useState<'new' | 'duplicate' | null>(null);
+  const projectItem = (p: ProjectSummary) => (
+    <DropdownMenuItem
+      key={p.id}
+      disabled={!!p.error}
+      title={p.error}
+      onSelect={() => p.id !== currentKey && void openAndReport(p.id)}
+      data-testid={`project-${p.id}`}
+    >
+      {p.error && <CircleAlertIcon className="text-destructive" />}
+      <span className="truncate">{p.name}</span>
+      {p.id === currentKey && <CheckIcon className="ml-auto" />}
+    </DropdownMenuItem>
+  );
 
   return (
     <>
@@ -123,19 +124,13 @@ export function ProjectMenu() {
               <Spinner />
             </DropdownMenuItem>
           )}
-          {projects?.map((p) => (
-            <DropdownMenuItem
-              key={p.id}
-              disabled={!!p.error}
-              title={p.error}
-              onSelect={() => p.id !== currentKey && void openAndReport(p.id)}
-              data-testid={`project-${p.id}`}
-            >
-              {p.error && <CircleAlertIcon className="text-destructive" />}
-              <span className="truncate">{p.name}</span>
-              {p.id === currentKey && <CheckIcon className="ml-auto" />}
-            </DropdownMenuItem>
-          ))}
+          {projects?.active.map(projectItem)}
+          {projects && projects.archived.length > 0 && (
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>Archive</DropdownMenuSubTrigger>
+              <DropdownMenuSubContent>{projects.archived.map(projectItem)}</DropdownMenuSubContent>
+            </DropdownMenuSub>
+          )}
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => setDialog('new')} data-testid="new-project">
             <PlusIcon /> New project…
@@ -165,7 +160,8 @@ export function ProjectMenu() {
 
 /** Start screen when no project is open. */
 export function ProjectBrowser() {
-  const [projects, error, refresh] = useProjectList();
+  const { projects, error, refresh } = useProjectList();
+  const entries = projects && [...projects.active, ...projects.archived];
   const [dialog, setDialog] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   useEffect(refresh, [refresh]);
@@ -179,8 +175,8 @@ export function ProjectBrowser() {
             <Spinner className="mx-auto" />
           </PanelEmpty>
         )}
-        {projects?.length === 0 && <PanelEmpty>No projects</PanelEmpty>}
-        {projects?.map((p) => (
+        {entries?.length === 0 && <PanelEmpty>No projects</PanelEmpty>}
+        {entries?.map((p) => (
           <button
             key={p.id}
             type="button"
@@ -198,6 +194,7 @@ export function ProjectBrowser() {
             data-testid={`project-${p.id}`}
           >
             <span className="min-w-0 flex-1 truncate font-medium">{p.name}</span>
+            {p.archived && <span className="text-muted-foreground">Archived</span>}
             {busy === p.id ? <Spinner /> : <span className="text-muted-foreground">{when(p.updatedAt)}</span>}
           </button>
         ))}

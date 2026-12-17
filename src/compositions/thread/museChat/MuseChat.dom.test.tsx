@@ -12,7 +12,7 @@ import { splitAtWrapBreaks } from './Composer';
 import { figmaChatProject } from './dev/figmaChat';
 import { EYEBROW_ROW_HEIGHT, TYPING_ROW_HEIGHT } from './Messages';
 import { MuseChat, type MuseChatProps } from './MuseChat';
-import { MUSE_CHAT_ASSETS, SLOT } from './tokens';
+import { COMPOSER, COMPOSER_BOTTOM, LINE_HEIGHT, MUSE_CHAT_ASSETS, SCREEN, SLOT } from './tokens';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -675,5 +675,141 @@ describe('MuseChat', () => {
     );
     expect(htmlDefault).toContain('data-thread-row="m1" data-own-muse="true"');
     expect(htmlDefault).not.toContain('data-thread-row="m2" data-own-muse="true"');
+  });
+
+  it('pushes existing messages upward smoothly when typed composer text wraps to 2 lines, maintaining a clean gap with zero overlap', () => {
+    const prompt = 'Ask Paul when he wants to ski, and book the passes.';
+    const wrapIdx = prompt.indexOf('book');
+    const origGetClientRects = Range.prototype.getClientRects;
+    // Simulate real Chromium line wrapping at "book" (line 1 at top=0, line 2 at top=22).
+    Range.prototype.getClientRects = function (this: Range): DOMRectList {
+      const start = this.startOffset;
+      const line = start >= wrapIdx ? 1 : 0;
+      const col = line === 0 ? start : start - wrapIdx;
+      const rect = {
+        left: col * 8,
+        right: (col + 1) * 8,
+        top: line * LINE_HEIGHT,
+        bottom: (line + 1) * LINE_HEIGHT,
+        width: 8,
+        height: LINE_HEIGHT,
+        x: col * 8,
+        y: line * LINE_HEIGHT,
+        toJSON: () => ({}),
+      } as DOMRect;
+      const list = [rect] as unknown as DOMRectList;
+      (list as unknown as { item: (i: number) => DOMRect | null }).item = (i: number) => list[i] ?? null;
+      return list;
+    };
+
+    try {
+      const project = figmaChatProject();
+      const conv = project.conversations[0]!;
+      conv.lines = [
+        {
+          id: 'ski-req-1',
+          speaker: 'muse',
+          text: 'Heads up—you haven’t booked lift tickets for the ski trip this weekend.',
+          inFrame: 0,
+        },
+        {
+          id: 'ski-req-2',
+          speaker: 'you',
+          text: prompt,
+          inFrame: 32,
+          typing: true,
+        },
+      ];
+      const lines = resolveLines(project, conv.id, 'en-US', 0, 100000);
+      const renderAt = (frame: number) => {
+        act(() =>
+          root.render(
+            <MuseChat
+              lines={lines}
+              frame={frame}
+              fps={24}
+              locale="en-US"
+              project={project}
+              assetUrl={(p) => '/' + p}
+              typeSeconds={1.5}
+              sendPauseSeconds={0.25}
+              typeVariation={1}
+              showChatAvatars={false}
+              showEyebrow={false}
+            />,
+          ),
+        );
+        return container.querySelector('[data-thread-screen="museChat"]') as HTMLElement;
+      };
+
+      const translateYOf = (el: HTMLElement) => {
+        const m = /translateY\(([-\d.]+)px\)/.exec(el.style.transform);
+        expect(m).not.toBeNull();
+        return Number(m![1]);
+      };
+
+      // In jsdom offsetHeight is 0, so row 0's bottom edge in screen coordinates is SLOT.top + translateYOf(row0).
+      const metricsAt = (frame: number) => {
+        const screen = renderAt(frame);
+        const composer = q(screen, '[data-musechat-composer]')!;
+        const slot = q(screen, '[data-musechat-slot]')!;
+        const msgRow = rows(screen)[0]!;
+        const composerBottomCss = parseFloat(composer.style.bottom);
+        const composerHeight = parseFloat(composer.style.height);
+        const composerTopScreen = SCREEN.height - composerBottomCss - composerHeight;
+        const msgBottomScreen = SLOT.top + translateYOf(msgRow);
+        return {
+          text: input(screen)!,
+          composerHeight,
+          composerTopScreen,
+          slotHeight: parseFloat(slot.style.height),
+          msgBottomScreen,
+          gap: composerTopScreen - msgBottomScreen,
+        };
+      };
+
+      const expectedGap = COMPOSER.marginY + SLOT.paddingBottom; // 20px
+
+      // Frame 45: still on line 1 ("Ask Paul when...").
+      const oneLine = metricsAt(45);
+      expect(oneLine.text.length).toBeLessThanOrEqual(wrapIdx);
+      expect(oneLine.composerHeight).toBe(COMPOSER.height);
+      expect(oneLine.gap).toBeCloseTo(expectedGap, 5);
+      expect(oneLine.composerTopScreen).toBe(COMPOSER_BOTTOM.rest - COMPOSER.marginY - COMPOSER.height);
+
+      // Find the exact first frame that wraps onto line 2 and verify smooth push-up with constant 20px gap on every frame.
+      let wrapFrame = -1;
+      for (let f = 45; f < 74; f++) {
+        if (metricsAt(f).text.length > wrapIdx) {
+          wrapFrame = f;
+          break;
+        }
+      }
+      expect(wrapFrame).toBeGreaterThan(45);
+      expect(wrapFrame).toBeLessThan(68);
+
+      let prevBottom = oneLine.msgBottomScreen;
+      for (let f = wrapFrame; f <= wrapFrame + 5; f++) {
+        const m = metricsAt(f);
+        expect(m.msgBottomScreen).toBeLessThan(prevBottom);
+        expect(m.gap).toBeCloseTo(expectedGap, 5);
+        prevBottom = m.msgBottomScreen;
+      }
+
+      // Settled 2-line hold (frame 73, just before send at 74): shifted up by exact LINE_HEIGHT (22px), zero overlap.
+      const twoLineSettled = metricsAt(73);
+      expect(twoLineSettled.text).toBe(prompt);
+      expect(twoLineSettled.composerHeight).toBe(COMPOSER.height + LINE_HEIGHT);
+      expect(oneLine.msgBottomScreen - twoLineSettled.msgBottomScreen).toBeCloseTo(LINE_HEIGHT, 5);
+      expect(oneLine.slotHeight - twoLineSettled.slotHeight).toBeCloseTo(LINE_HEIGHT, 5);
+      expect(twoLineSettled.gap).toBeCloseTo(expectedGap, 5);
+
+      // After send settles (frame 82): composer cleanly returned to single-line height (44px).
+      const afterSend = metricsAt(82);
+      expect(afterSend.text).toBe('Message');
+      expect(afterSend.composerHeight).toBe(COMPOSER.height);
+    } finally {
+      Range.prototype.getClientRects = origGetClientRects;
+    }
   });
 });

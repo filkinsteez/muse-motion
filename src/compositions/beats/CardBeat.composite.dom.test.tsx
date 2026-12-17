@@ -187,6 +187,36 @@ describe('Composite CardBeat (headline + inline pill + rising 3D Muse Network ph
 });
 
 describe('Independent DeviceOverlay track in Sequence', () => {
+  it('keeps only matching phones inside the lens-warp card through the settled hold', () => {
+    const base = makeCompositeEndCardProject({
+      phone: undefined,
+      inTransition: { kind: 'lens-warp', direction: 'out', durationFrames: 12, zoom: 1.4, warp: 0.6 },
+    });
+    const phone = {
+      device: { kind: 'placeholder' },
+      entrance: { direction: 'none', startFrame: 0, durationFrames: 0, easing: 'linear' },
+      layout: { '16x9': { cx: 960, cy: 540, height: 900 } },
+      screen: [{ kind: 'placeholder', atFrame: 0, title: 'Demo', body: 'Demo' }],
+      screenStartFrame: 0,
+    };
+    const project = parseProject({
+      ...base,
+      deviceOverlays: [
+        { ...phone, id: 'aligned', startFrame: 0, durationFrames: 144 },
+        { ...phone, id: 'late', startFrame: 1, durationFrames: 143 },
+        { ...phone, id: 'long', startFrame: 0, durationFrames: 145 },
+      ],
+    });
+    for (const frame of [2, 60]) {
+      const doc = new DOMParser().parseFromString(renderSequence(project, frame), 'text/html');
+      const card = doc.querySelector('[data-beat-id="end-card"]')!;
+      expect(doc.querySelectorAll('[data-device-overlay]')).toHaveLength(3);
+      expect(card.querySelectorAll('[data-device-overlay]')).toHaveLength(1);
+      expect(card.querySelector('[data-device-overlay="aligned"]')).not.toBeNull();
+      if (frame === 2) expect(card.querySelector('[data-muse-transition] [data-device-overlay="aligned"]')).not.toBeNull();
+    }
+  });
+
   it('renders DeviceOverlay above a plain CardBeat during its span, hides it before startFrame, and isolates phone layer', () => {
     const base = makeCompositeEndCardProject({ phone: undefined });
     const withTrack = parseProject({
@@ -396,7 +426,60 @@ describe('CardPlatePill visual treatments & aspect shapes', () => {
     }
   });
 
-  it('reveals the inline plate pill with the same bottom-up masked slide as words (no scale pop) and settles with zero transform', () => {
+  it('reveals words and inline plate pills with unclipped floating Y-rise + smooth opacity fade (zero clip-path / overflow:hidden mask) and settles cleanly', () => {
+    // 1. Plain multi-word headline (e.g. Beat 1 "Introducing\nShared Spaces")
+    const plainWords = makeCompositeEndCardProject({
+      phone: undefined,
+      plate: undefined,
+      plateStyle: 'full',
+      text: 'Introducing\nShared Spaces',
+      headlinesByFormat: undefined,
+      reveal: 'words',
+      fadeInFrames: 16,
+    });
+
+    const parseDoc = (html: string) => new DOMParser().parseFromString(html, 'text/html');
+
+    // Frame 0 in 16x9: risePx = Math.round(22 * Math.sqrt(1920/1080)) = 29px, opacity 0, ZERO clipping mask
+    const htmlPlain0 = renderSequence(plainWords, 0, { layer: 'combined', format: '16x9' });
+    const docPlain0 = parseDoc(htmlPlain0);
+    const words0 = Array.from(docPlain0.querySelectorAll<HTMLElement>('[data-muse-card-word]'));
+    expect(words0.map((el) => el.textContent)).toEqual(['Introducing', 'Shared', 'Spaces']);
+    expect(htmlPlain0).not.toContain('clip-path');
+    for (const w of words0) {
+      expect(w.style.overflow).toBe('visible');
+      expect(w.style.opacity).toBe('0');
+      expect(w.style.transform).toBe('translateY(29px)');
+    }
+
+    // Frame 4 (mid-reveal): word 0 ("Introducing") is rising & fading smoothly between 0..1 with pixel translateY, ZERO clipping mask
+    const htmlPlain4 = renderSequence(plainWords, 4, { layer: 'combined', format: '16x9' });
+    const docPlain4 = parseDoc(htmlPlain4);
+    const words4 = Array.from(docPlain4.querySelectorAll<HTMLElement>('[data-muse-card-word]'));
+    expect(htmlPlain4).not.toContain('clip-path');
+    const op0 = parseFloat(words4[0]!.style.opacity);
+    const y0 = Number(words4[0]!.style.transform.match(/^translateY\(([0-9.]+)px\)$/)?.[1]);
+    expect(op0).toBeGreaterThan(0);
+    expect(op0).toBeLessThan(1);
+    expect(y0).toBeGreaterThan(0);
+    expect(y0).toBeLessThan(29);
+    expect(words4[0]!.style.overflow).toBe('visible');
+
+    // Frame 10 (word 0 already finished while word 2 still animating): finished word has opacity 1 and NO transform (never translateY(0px))
+    const docPlain10 = parseDoc(renderSequence(plainWords, 10, { layer: 'combined', format: '16x9' }));
+    const words10 = Array.from(docPlain10.querySelectorAll<HTMLElement>('[data-muse-card-word]'));
+    expect(words10[0]!.style.opacity).toBe('1');
+    expect(words10[0]!.style.transform).toBe('');
+
+    // Frame 16 (reveal settled): plain text at opacity 1 with no word wrapper transforms and no clipping
+    const htmlPlain16 = renderSequence(plainWords, 16, { layer: 'combined', format: '16x9' });
+    const pPlain16 = parseDoc(htmlPlain16).querySelector<HTMLElement>('[data-muse-card-text="end-card"]')!;
+    expect(htmlPlain16).not.toContain('clip-path');
+    expect(pPlain16.style.opacity).toBe('1');
+    expect(pPlain16.style.transform).toBe('');
+    expect(pPlain16.querySelectorAll('[data-muse-card-word]')).toHaveLength(0);
+
+    // 2. Inline plate pill matches the exact same unclipped floating Y-rise + fade (no scale pop, zero clip-path)
     const project = makeCompositeEndCardProject({ phone: undefined, reveal: 'words', fadeInFrames: 16 });
     const extractPillTag = (html: string): string => {
       const match = html.match(/<span[^>]*data-muse-card-plate="end-card"[^>]*>/);
@@ -404,29 +487,30 @@ describe('CardPlatePill visual treatments & aspect shapes', () => {
       return match![0];
     };
 
-    // Frame 0 (before plate token starts): masked at bottom, hidden below bottom edge via translateY (105% of 126px = 132.3px), no scale pop
+    // Frame 0: unclipped slot (overflow:visible, no clip-path), pill at +29px & opacity 0, no scale pop
     const f0 = renderSequence(project, 0, { layer: 'combined', format: '16x9' });
     const pill0 = extractPillTag(f0);
-    expect(f0).toContain('clip-path:inset(-28% -28% 0% -28%)');
+    expect(f0).not.toContain('clip-path');
+    expect(f0).toMatch(/data-muse-card-plate-slot="primary"[^>]*overflow:visible/);
     expect(pill0).toContain('opacity:0');
-    expect(pill0).toContain('transform:translateY(132.3px)');
+    expect(pill0).toContain('transform:translateY(29px)');
     expect(pill0).not.toContain('scale(');
 
-    // Frame 5 (mid-reveal): still bottom-masked, partially risen from below, strictly translateY with zero scale
+    // Frame 5 (mid-reveal): unclipped, partially risen from below, strictly pixel translateY with zero scale
     const f5 = renderSequence(project, 5, { layer: 'combined', format: '16x9' });
     const pill5 = extractPillTag(f5);
-    expect(f5).toContain('clip-path:inset(-28% -28% 0% -28%)');
+    expect(f5).not.toContain('clip-path');
     const riseMatch = pill5.match(/transform:translateY\(([0-9.]+)px\)/);
     expect(riseMatch).not.toBeNull();
     const midRise = Number(riseMatch![1]);
     expect(midRise).toBeGreaterThan(0);
-    expect(midRise).toBeLessThan(132.3);
+    expect(midRise).toBeLessThan(29);
     expect(pill5).not.toContain('scale(');
 
-    // Frame 16 (reveal settled): clip-path dropped and pill has no reveal transform at rest
+    // Frame 16 (reveal settled): pill at opacity 1 with zero transform at rest
     const f16 = renderSequence(project, 16, { layer: 'combined', format: '16x9' });
     const pill16 = extractPillTag(f16);
-    expect(f16).not.toContain('clip-path:inset(-28% -28% 0% -28%)');
+    expect(f16).not.toContain('clip-path');
     expect(pill16).toContain('opacity:1');
     expect(pill16).not.toMatch(/\btransform:/);
     expect(pill16).not.toContain('translateY(');

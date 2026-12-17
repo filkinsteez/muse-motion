@@ -403,6 +403,7 @@ export function InvoicesSpace(props: InvoicesSpaceProps): JSX.Element {
           position: 'relative',
           marginTop: NAV_HEIGHT,
           width: INVOICES_SCREEN.width,
+          height: INVOICES_SCREEN.height - NAV_HEIGHT,
           boxSizing: 'border-box',
           padding: `0 ${CONTENT.paddingX}px`,
           display: 'flex',

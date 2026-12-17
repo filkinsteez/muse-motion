@@ -188,7 +188,7 @@ export function PunchInInspectorS2({
       </div>
 
       <div className="s2-scroll">
-        {/* Style: Cut | Match | Zoom + Timing */}
+        {/* Style: Cut | Match | Zoom (+ Match ramp and ease); start and length are set on the timeline */}
         <div className="s2-focus-section">
           <div className="s2-subhead">
             <span className="s2-subhead-label">Punch in</span>
@@ -212,63 +212,42 @@ export function PunchInInspectorS2({
             <SegmentedControlItem id="zoom">Zoom</SegmentedControlItem>
           </SegmentedControl>
 
-          <DialGroup testId="punch-in-timing-dials">
-            <DialSecondsScrub
-              label="Start"
-              frames={punchIn.startFrame}
-              fps={fps}
-              maxFrames={Math.max(1, beat.durationFrames - 1)}
-              testId="dial-punch-start"
-              onChange={(startFrame) => setPunch({ startFrame }, 'start')}
-            />
-            {mode === 'zoom' && (
-              <DialSecondsScrub
-                label="Duration"
-                frames={punchIn.durationFrames}
-                fps={fps}
-                minFrames={1}
-                maxFrames={beat.durationFrames}
-                testId="dial-punch-duration"
-                onChange={(durationFrames) => setPunch({ durationFrames }, 'duration')}
-              />
-            )}
-            {mode === 'match' && (
-              <>
-                <div className="s2-dial-grid-2">
-                  <DialSecondsScrub
-                    label="Ramp"
-                    frames={punchIn.rampFrames ?? DEFAULT_RAMP_FRAMES}
-                    fps={fps}
-                    minFrames={1}
-                    maxFrames={Math.max(2, Math.min(36, punchIn.startFrame || beat.durationFrames - 1))}
-                    testId="dial-punch-ramp"
-                    onChange={(rampFrames) => setPunch({ rampFrames }, 'ramp')}
-                  />
-                  <DialSecondsScrub
-                    label="Ease"
-                    frames={punchIn.easeFrames ?? DEFAULT_EASE_FRAMES}
-                    fps={fps}
-                    minFrames={1}
-                    maxFrames={Math.max(2, beat.durationFrames - punchIn.startFrame)}
-                    testId="dial-punch-ease"
-                    onChange={(easeFrames) => setPunch({ easeFrames }, 'ease')}
-                  />
+          {mode === 'match' && (
+            <DialGroup testId="punch-in-timing-dials">
+              <div className="s2-dial-grid-2">
+                <DialSecondsScrub
+                  label="Ramp"
+                  frames={punchIn.rampFrames ?? DEFAULT_RAMP_FRAMES}
+                  fps={fps}
+                  minFrames={1}
+                  maxFrames={Math.max(2, Math.min(36, punchIn.startFrame || beat.durationFrames - 1))}
+                  testId="dial-punch-ramp"
+                  onChange={(rampFrames) => setPunch({ rampFrames }, 'ramp')}
+                />
+                <DialSecondsScrub
+                  label="Ease"
+                  frames={punchIn.easeFrames ?? DEFAULT_EASE_FRAMES}
+                  fps={fps}
+                  minFrames={1}
+                  maxFrames={Math.max(2, beat.durationFrames - punchIn.startFrame)}
+                  testId="dial-punch-ease"
+                  onChange={(easeFrames) => setPunch({ easeFrames }, 'ease')}
+                />
+              </div>
+              {(punchIn.easeFrames ?? DEFAULT_EASE_FRAMES) !== Math.max(1, beat.durationFrames - punchIn.startFrame) && (
+                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                  <ActionButton
+                    isQuiet
+                    size="XS"
+                    data-testid="punch-in-ease-to-end"
+                    onPress={() => setPunch({ easeFrames: Math.max(1, beat.durationFrames - punchIn.startFrame) }, 'ease')}
+                  >
+                    Ease to end
+                  </ActionButton>
                 </div>
-                {(punchIn.easeFrames ?? DEFAULT_EASE_FRAMES) !== Math.max(1, beat.durationFrames - punchIn.startFrame) && (
-                  <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                    <ActionButton
-                      isQuiet
-                      size="XS"
-                      data-testid="punch-in-ease-to-end"
-                      onPress={() => setPunch({ easeFrames: Math.max(1, beat.durationFrames - punchIn.startFrame) }, 'ease')}
-                    >
-                      Ease to end
-                    </ActionButton>
-                  </div>
-                )}
-              </>
-            )}
-          </DialGroup>
+              )}
+            </DialGroup>
+          )}
         </div>
 
         {/* Per-format Framing */}

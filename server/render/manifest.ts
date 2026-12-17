@@ -5,6 +5,7 @@ import type { FormatSpec } from '../../src/engine/formats';
 import type { PlatformId, SafeInsets } from '../../src/overlays/platform/platforms';
 import { deviceOverlayAsPhoneBeat, getAsset, resolveCardPlate, resolveLines, resolveScenePlate, type ResolvedBeat, type Timeline } from '../../src/engine/timeline';
 import { DEFAULT_SPACE, SPACES, spaceStandInReason } from '../../src/compositions/space/spaces';
+import type { ScoreMetadata } from '../audio/renderScore';
 import { MP4_SETTINGS, PRORES_SETTINGS } from './encode';
 import { resolveRepoPath, smpteTimecode } from './paths';
 import { layerCanShow } from './plan';
@@ -423,6 +424,7 @@ export function manifestBeats(project: Project, timeline: Timeline, layer: Layer
 }
 
 export interface ManifestOutputs {
+  wav?: string;
   frames?: { dir: string; pattern: string; count: number; firstFrame: Frame; reusedTransparent: number };
   prores?: string;
   mp4?: string;
@@ -509,6 +511,7 @@ export interface RenderManifest {
   fonts: FontStatus[] | null;
   /** Deliverable files only; review copies are listed under `review`. */
   outputs: ManifestOutputs;
+  score?: ScoreMetadata;
   /** Present only when review copies were made (combined 9x16 with --review-overlay). */
   review?: ManifestReview;
   encoding: { prores?: typeof PRORES_SETTINGS; mp4?: typeof MP4_SETTINGS & { withAudio: boolean } };

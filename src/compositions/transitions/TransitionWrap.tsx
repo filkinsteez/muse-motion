@@ -214,7 +214,11 @@ export function TransitionWrap({ beat, frame, durationFrames, children }: Transi
   let transformStyle: CSSProperties = FILL;
 
   if (sample.active) {
-    const transformCss = Math.abs(effectiveScale - 1) > 1e-6 ? `scale(${effectiveScale})` : undefined;
+    const panPx = sample.offsetY * format.height;
+    const transforms: string[] = [];
+    if (Math.abs(panPx) > 1e-3) transforms.push(`translateY(${Math.round(panPx * 100) / 100}px)`);
+    if (Math.abs(effectiveScale - 1) > 1e-6) transforms.push(`scale(${effectiveScale})`);
+    const transformCss = transforms.length > 0 ? transforms.join(' ') : undefined;
     const originCss = `${sample.focusX * 100}% ${sample.focusY * 100}%`;
 
     outerStyle = {

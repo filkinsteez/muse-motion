@@ -2,7 +2,7 @@
 
 Data-driven visual editor, MCP server, and deterministic 1080p renderer for Muse social-video beats: **animated 3D/2D phone beats** (in-phone Muse chat typing, screen captures, and coded animated Shared Spaces) + **timed speech bubbles** over clean character plates, plus typographic end cards.
 
-Dialogue, speaker styling, timing, per-format framing (`9x16`, `16x9`, `4x5`), and translations (`en-US`, `ja-JP`, `de-DE`) live in versioned `.muse.json` project files separate from source media — swap copy, languages, plates, or screen captures without regenerating character footage or modifying originals.
+Dialogue, speaker styling, timing, per-format framing (`9x16`, `16x9`, `4x5`), and translations live in versioned `.muse.json` project files. The launch languages are UK English (`en-GB`), Brazilian Portuguese (`pt-BR`), Japanese (`ja-JP`), Latin American Spanish (`es-419`), and German (`de-DE`). US English is the original script.
 
 - **Hosted Studio:** [muse-motion.vercel.app](https://muse-motion.vercel.app)
 - **Shareable MCP Setup Guide:** [muse-motion.vercel.app/mcp](https://muse-motion.vercel.app/mcp)
@@ -44,13 +44,32 @@ This repository ships with one ready-to-play demo project and all of its referen
 
 | Project | Length (24 fps) | Structure | Locales |
 | --- | --- | --- | --- |
-| `projects/parents-school-pickup.muse.json` | 439 f (18.29 s) | 4 beats: 3D phone Muse chat (`request-phone`) -> Plush duo v3 scene (`agents-scene`) -> Coded animated **Family Hub** Space (`payoff-phone`) -> End card (`end-card`) | `en-US`, `ja-JP`, `de-DE` |
+| `projects/parents-school-pickup.muse.json` | 601 f (25.04 s) | Intro, phone request, Muse exchange, phone confirmation, tagline and wordmark | `en-US`, `en-GB`, `pt-BR`, `ja-JP`, `es-419`, `de-DE` |
 
 Edits autosave to `projects/<id>.muse.json`, and point-in-time snapshots save under `projects/versions/<id>/` (gitignored).
+
+Use **Project settings → Keep in Archive** to move a cut into the project menu’s **Archive** submenu. Clear it to restore the cut. Project links, filenames and CLI batch inputs stay valid.
 
 ---
 
 ## CLI Reference
+
+### Localised videos and Drive delivery
+
+With Studio running, use a project path or the `projects` directory for every top-level video. Each batch defaults to the five launch languages and each project's saved formats. Narrow a run with `--formats 16x9` or `--locales pt-BR,ja-JP`.
+
+```bash
+npm run localize -- projects
+npm run localize -- projects --write
+npm run videos -- projects --batch launch-v1 --dry-run
+npm run videos -- projects --batch launch-v1 --drive-folder <folder-id-or-link>
+```
+
+The localiser matches English copy against `cli/videoScripts.ts` and `src/engine/screenCopy.ts`. Add new wording to the catalog or supply an authored project override. Preserve inline tokens such as `{{plate}}`, `{{plate2}}`, `{{wordmark}}` and `{{cycle}}`. The language picker previews the translated video, including the phone UI.
+
+Each project, format and locale gets its own queue job. Repeating the same command resumes from `exports/batches/<batch>/batch.json`. Use a new batch name for revised inputs. Local Studio keeps project snapshots in the batch's `sources` folder. Pass that directory as the input to resume an earlier local cut after edits. With `--submit-only`, the command returns after queueing. Repeat without that flag to collect exports. Omitting `--drive-folder` keeps delivery local.
+
+For hosted renders, set `MUSE_STUDIO_URL` and `MUSE_STUDIO_TOKEN` to the HTTPS Studio origin and an Agent API token. The hosted worker needs the current render bundle, assets and matching project revisions. After submission the hosted queue can render while the laptop is offline. Collection and Drive delivery run on the connected machine using the signed-in Meta CLI. Drive receives verified combined MP4s in one subfolder per language. A content hash in the filename lets retries reuse uploads. The laptop upload limit is 50 MiB per file.
 
 ### Render exports (`npm run render`)
 
@@ -67,6 +86,14 @@ npm run render -- projects/parents-school-pickup.muse.json \
 ```
 
 Useful flags: `--beats a,b`, `--frames start-end`, `--no-png`, `--no-prores`, `--no-mp4`, `--still f1,f2`, `--audio`, `--review-overlay reels,tiktok,shorts`, `--no-motion-blur`, `--shutter-samples 7`, `--shutter-angle 180`, `--show-placeholder-labels`, `--concurrency 4`, `--out <dir>`, `--url <http://127.0.0.1:port>`.
+
+### Procedural score (local render)
+
+```bash
+npm run render -- projects/parents-school-pickup.muse.json --formats 16x9 --layers combined --locales en-US --score
+```
+
+`--score` synthesizes music and subtle message and transition accents from the project timeline. Each combined MP4 gets a matching 48 kHz, 24-bit stereo WAV. The manifest records the project seed, tempo, cue frames, and measured loudness. The same project keeps its theme across formats and languages. A `--frames` export takes the corresponding slice of the full mix. Add `--audio` to include scene plate audio in the mix.
 
 ### Quick stills (`npm run snap`)
 

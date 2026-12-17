@@ -1,5 +1,8 @@
 /** "English", "日本語", "Deutsch"; adds the region when two project languages share a language. */
 export function languageName(locale: string, projectLocales: string[] = []): string {
+  if (locale === 'pt-BR') return 'Português (Brasil)';
+  if (locale === 'es-419') return 'Español (Latinoamérica)';
+  if (locale === 'en-GB') return 'English (UK)';
   const [lang, region] = locale.split('-');
   let name = lang;
   try {

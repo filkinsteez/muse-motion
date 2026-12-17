@@ -41,6 +41,7 @@ export function DialScrub({
   max,
   step = 1,
   unit,
+  mixed,
   onChange,
   testId,
 }: {
@@ -50,6 +51,8 @@ export function DialScrub({
   max: number;
   step?: number;
   unit?: DialUnit;
+  /** Group edit where the selected items disagree: the readout says "Mixed" and the handle sits at `value`. */
+  mixed?: boolean;
   onChange: (value: number) => void;
   testId?: string;
 }) {
@@ -57,7 +60,11 @@ export function DialScrub({
   const effMin = Math.min(min, safeValue);
   const effMax = Math.max(max, safeValue);
   return (
-    <div className={`s2-dial-row ${unit ? UNIT_CLASS[unit] : ''}`} data-testid={testId}>
+    <div
+      className={`s2-dial-row ${unit ? UNIT_CLASS[unit] : ''} ${mixed ? 's2-dial-mixed' : ''}`}
+      data-testid={testId}
+      data-mixed={mixed || undefined}
+    >
       <DialSlider
         label={label}
         value={safeValue}
@@ -83,6 +90,7 @@ export function DialSecondsScrub({
   fps,
   minFrames = 0,
   maxFrames,
+  mixed,
   onChange,
   testId,
 }: {
@@ -91,6 +99,7 @@ export function DialSecondsScrub({
   fps: number;
   minFrames?: number;
   maxFrames: number;
+  mixed?: boolean;
   onChange: (frames: number) => void;
   testId?: string;
 }) {
@@ -106,6 +115,7 @@ export function DialSecondsScrub({
       max={maxSec}
       step={0.01}
       unit="s"
+      mixed={mixed}
       testId={testId}
       onChange={(sec) => {
         const next = Math.max(minFrames, Math.min(safeMax, Math.round(sec * fps)));

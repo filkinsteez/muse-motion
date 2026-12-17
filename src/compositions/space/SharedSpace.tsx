@@ -1,11 +1,20 @@
 import type { JSX } from 'react';
-import type { Frame, Locale, Project } from '../../engine/schema';
+import type { Frame, Locale, Project, SpaceFlowCue } from '../../engine/schema';
 import { FONT_STACK, langAttr } from '../../styles/text';
 import { buildSchedule } from './animation';
 import { FamilyHubSpace } from './familyHub/FamilyHubSpace';
+import { FigmaDecemberInvoicesSpace } from './figmaDecemberInvoices/FigmaDecemberInvoicesSpace';
+import { FigmaFamilyGrocerySpace } from './figmaFamilyGrocery/FigmaFamilyGrocerySpace';
+import { FigmaFriendsTripSpace } from './figmaFriendsTrip/FigmaFriendsTripSpace';
+import { FigmaMarathonTrainingSpace } from './figmaMarathonTraining/FigmaMarathonTrainingSpace';
+import { FigmaQ4CampaignSpace } from './figmaQ4Campaign/FigmaQ4CampaignSpace';
+import { FigmaSaturdayShoppingSpace } from './figmaSaturdayShopping/FigmaSaturdayShoppingSpace';
+import { FigmaSkiTripCollaboratorsSpace } from './figmaSkiTripCollaborators/FigmaSkiTripCollaboratorsSpace';
 import { GirlsMountainWeekendSpace } from './girlsMountainWeekend/GirlsMountainWeekendSpace';
 import { InvoicesSpace } from './invoices/InvoicesSpace';
+import { MealPlannerSpace } from './mealPlanner/MealPlannerSpace';
 import { MuseNetworkSpace } from './museNetwork/MuseNetworkSpace';
+import { ProjectDashboardSpace } from './projectDashboard/ProjectDashboardSpace';
 import { SkiLiftTicketsSpace } from './skiLiftTickets/SkiLiftTicketsSpace';
 import { SkiWeekendSpace } from './skiWeekend/SkiWeekendSpace';
 import { SpaceContent } from './SpaceContent';
@@ -27,6 +36,8 @@ export interface SharedSpaceProps {
   beatId?: string; // scopes the `space:<beatId>:<key>` localization keys
   build?: boolean; // default true; false shows the finished design at every frame
   showHumanPhotos?: boolean; // default true; false renders circular initial badges in spaces with member portraits
+  showInvitations?: boolean; // default true; false keeps figma-friends-trip on 161:1410 without the invitations banner
+  flow?: readonly SpaceFlowCue[]; // figma-ski-trip-collaborators tap timing (omitted steps keep their defaults)
   placeholderReason?: string; // labels the screen as a placeholder when showPlaceholderLabel is on
   space?: SpaceId; // default 'field-notebook', a stand-in that is always labeled as a placeholder
 }
@@ -51,6 +62,24 @@ export function SharedSpace(props: SharedSpaceProps): JSX.Element {
     placeholderReason: standIn ?? undefined,
   };
   switch (space) {
+    case 'figma-ski-trip-collaborators':
+      return <FigmaSkiTripCollaboratorsSpace {...commonProps} flow={props.flow} />;
+    case 'figma-family-grocery':
+      return <FigmaFamilyGrocerySpace {...commonProps} />;
+    case 'figma-marathon-training':
+      return <FigmaMarathonTrainingSpace {...commonProps} />;
+    case 'figma-q4-campaign':
+      return <FigmaQ4CampaignSpace {...commonProps} />;
+    case 'figma-december-invoices':
+      return <FigmaDecemberInvoicesSpace {...commonProps} />;
+    case 'figma-saturday-shopping':
+      return <FigmaSaturdayShoppingSpace {...commonProps} />;
+    case 'figma-friends-trip':
+      return <FigmaFriendsTripSpace {...commonProps} showInvitations={props.showInvitations} />;
+    case 'project-dashboard':
+      return <ProjectDashboardSpace {...commonProps} />;
+    case 'meal-planner':
+      return <MealPlannerSpace {...commonProps} />;
     case 'girls-mountain-weekend':
       return <GirlsMountainWeekendSpace {...commonProps} showHumanPhotos={props.showHumanPhotos} />;
     case 'muse-network':

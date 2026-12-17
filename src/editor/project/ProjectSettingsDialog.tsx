@@ -1,3 +1,4 @@
+import { VIDEO_LOCALES } from '../../engine/videoCopy';
 import { PlusIcon, XIcon } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '../../components/ui/button';
@@ -9,10 +10,10 @@ import { setLocale, update } from '../actions';
 import { ensureLocale } from '../model/edit';
 import { languageName } from '../model/language';
 import { getState, setState, toast, useProject } from '../store';
-import { NumberInput, Segmented, TextArea, TextInput } from '../ui/fields';
+import { CheckboxField, NumberInput, Segmented, TextArea, TextInput } from '../ui/fields';
 import { FieldRow, IconButton, More } from '../ui/panel';
 
-const COMMON = ['ja-JP', 'es-ES', 'fr-FR', 'de-DE', 'it-IT', 'pt-BR', 'ko-KR', 'zh-CN', 'zh-TW', 'en-GB', 'nl-NL'];
+const COMMON = [...VIDEO_LOCALES, 'es-ES', 'fr-FR', 'it-IT', 'ko-KR', 'zh-CN', 'zh-TW', 'nl-NL'];
 
 function edit(fn: (p: Project) => void, key?: string) {
   update(fn, { key: key ? `project:${key}` : undefined });
@@ -61,6 +62,16 @@ export function ProjectSettingsDialog() {
         <div className="-mx-4 flex max-h-[70vh] flex-col gap-3 overflow-y-auto px-4">
           <FieldRow label="Name">
             <TextInput aria-label="Project name" value={project.name} onChange={(v) => edit((p) => (p.name = v), 'name')} />
+          </FieldRow>
+          <FieldRow label="Project menu">
+            <CheckboxField
+              label="Keep in Archive"
+              checked={!!project.archived}
+              onChange={(archived) => edit((p) => {
+                if (archived) p.archived = true;
+                else delete p.archived;
+              })}
+            />
           </FieldRow>
           <FieldRow label="Languages" align="start">
             <div className="flex min-w-0 flex-1 flex-col gap-1">

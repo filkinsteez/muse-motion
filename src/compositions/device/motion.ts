@@ -1,6 +1,6 @@
-import type { FormatId, PhoneBeat, PhoneMove, PhonePunchIn, PhonePunchInMode, Point, Rect } from '../../engine/schema.js';
+import type { Easing, FormatId, PhoneBeat, PhoneMove, PhonePunchIn, PhonePunchInMode, Point, Rect } from '../../engine/schema.js';
 import type { FormatSpec } from '../../engine/formats.js';
-import { EASINGS, progress } from '../../engine/easing.js';
+import { easingBezier, isEasingPreset, progress, resolveEasing } from '../../engine/easing.js';
 
 /** Translation that puts `bounds` fully outside the frame on the given side. */
 export function offscreenOffset(direction: PhoneMove['direction'], bounds: Rect, format: FormatSpec): Point {
@@ -45,14 +45,14 @@ export interface PhoneMotion {
  */
 export function phoneMotion(beat: PhoneBeat, frame: number, bounds: Rect, format: FormatSpec): PhoneMotion {
   const { entrance, exit } = beat;
-  const arrival = entrance.direction === 'none' ? 1 : EASINGS[entrance.easing](linear(entrance, frame));
+  const arrival = entrance.direction === 'none' ? 1 : resolveEasing(entrance.easing)(linear(entrance, frame));
   const from = offscreenOffset(entrance.direction, bounds, format);
   let x = from.x * (1 - arrival);
   let y = from.y * (1 - arrival);
 
   let departure = 0;
   if (exit && exit.direction !== 'none') {
-    departure = 1 - EASINGS[exit.easing](1 - linear(exit, frame));
+    departure = 1 - resolveEasing(exit.easing)(1 - linear(exit, frame));
     const to = offscreenOffset(exit.direction, bounds, format);
     x += to.x * departure;
     y += to.y * departure;
@@ -150,21 +150,35 @@ export function zoomPunchInProgress(punch: PhonePunchIn, frame: number, beatDura
   if (t <= 0) return 0;
   if (t >= 1) return 1;
   const easing = punch.easing ?? 'easeInOutCubic';
-  const eased = EASINGS[easing](t);
+  const eased = resolveEasing(easing)(t);
   const runsToBeatEnd =
     beatDurationFrames !== undefined &&
     punch.durationFrames > 0 &&
     punch.startFrame + punch.durationFrames >= beatDurationFrames - 1;
   if (!runsToBeatEnd) return eased;
+  return settlesAtEnd(easing) ? (1 - ZOOM_CRUISE_TAIL) * eased + ZOOM_CRUISE_TAIL * t : eased;
+}
+
+/** End speed below which a custom curve counts as coming to rest (ease-outs end near 0, linear at 1). */
+const SETTLED_END_SPEED = 0.5;
+
+/** Whether an easing decelerates into its end, so a zoom running to the beat's end would stall without a cruise. */
+function settlesAtEnd(easing: Easing): boolean {
+  if (!isEasingPreset(easing)) {
+    const [, , x2, y2] = easingBezier(easing);
+    return x2 < 1 && (1 - y2) / (1 - x2) < SETTLED_END_SPEED;
+  }
   switch (easing) {
     case 'easeOutCubic':
     case 'easeOutQuint':
     case 'easeOutExpo':
     case 'easeInOutCubic':
-      return (1 - ZOOM_CRUISE_TAIL) * eased + ZOOM_CRUISE_TAIL * t;
+    case 'easeInOutSine':
+    case 'easeInOutSoft':
+      return true;
     case 'linear':
     case 'easeInCubic':
-      return eased;
+      return false;
     default: {
       const unhandled: never = easing;
       throw new Error(`Unknown punch-in easing: ${String(unhandled)}`);

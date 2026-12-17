@@ -6,6 +6,15 @@ export const SPACE_IDS = [
   'ski-lift-tickets',
   'muse-network',
   'girls-mountain-weekend',
+  'meal-planner',
+  'project-dashboard',
+  'figma-friends-trip',
+  'figma-saturday-shopping',
+  'figma-december-invoices',
+  'figma-family-grocery',
+  'figma-marathon-training',
+  'figma-q4-campaign',
+  'figma-ski-trip-collaborators',
 ] as const;
 export type SpaceId = (typeof SPACE_IDS)[number];
 
@@ -40,6 +49,60 @@ export const SPACES: Record<SpaceId, SpaceInfo> = {
     label: 'Girls’ Mountain Weekend 2027',
     story: 'friends / shared spaces (cabin, groceries, hikes)',
     figmaNodes: [],
+    approved: true,
+  },
+  'meal-planner': {
+    label: 'Weekly Meal Planner',
+    story: 'family / shared spaces (weekly dinners & grocery list)',
+    figmaNodes: [],
+    approved: true,
+  },
+  'project-dashboard': {
+    label: 'Q1 Launch Dashboard',
+    story: 'team / shared spaces (KPI readiness & milestones)',
+    figmaNodes: [],
+    approved: true,
+  },
+  'figma-friends-trip': {
+    label: 'Girls’ Mountain Weekend (Figma 161:1410)',
+    story: 'friends / shared spaces (Pine Hollow Cabin + 3 invitations sent)',
+    figmaNodes: ['161:1410', '161:4633'],
+    approved: true,
+  },
+  'figma-saturday-shopping': {
+    label: 'Saturday shopping (Figma 161:1601)',
+    story: 'family / shared spaces (Maya & Dan shared shopping list)',
+    figmaNodes: ['161:1601', '161:1622'],
+    approved: true,
+  },
+  'figma-december-invoices': {
+    label: 'December invoices (Figma 161:3916)',
+    story: 'small business / shared spaces (64% collections + 2 reminders sent)',
+    figmaNodes: ['161:3916', '161:3937'],
+    approved: true,
+  },
+  'figma-family-grocery': {
+    label: 'Family Grocery List (Figma 173:4915)',
+    story: 'family / shared spaces (Mom, Dad, Maya & Leo shared grocery list)',
+    figmaNodes: ['173:4915'],
+    approved: true,
+  },
+  'figma-marathon-training': {
+    label: 'Marathon Training (Figma 173:5001)',
+    story: 'friends / shared spaces (race countdown + mileage leaderboard)',
+    figmaNodes: ['173:5001'],
+    approved: true,
+  },
+  'figma-q4-campaign': {
+    label: 'Q4 Campaign Performance (Figma 173:5071)',
+    story: 'small business / shared spaces (Juniper Lane 30-day revenue report)',
+    figmaNodes: ['173:5071'],
+    approved: true,
+  },
+  'figma-ski-trip-collaborators': {
+    label: 'Weekend Ski Trip · Invite collaborators (Figma 170:1800)',
+    story: 'shared spaces product flow (••• → invite → check Jay → 2 Collaborators → Can edit)',
+    figmaNodes: ['170:1800', '59:13608', '92:2091', '59:15123', '59:15227', '59:24102', '59:24870', '59:25083', '59:25515', '59:25760'],
     approved: true,
   },
 };

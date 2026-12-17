@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
   "id": "friends-girls-mountain-weekend",
-  "name": "Friends: Girls' Mountain Weekend 2027 (Shared Spaces)",
-  "notes": "VP-aligned, 100% live-animated Shared Spaces deliverable (Rev 13, 16:9 en-US — zero 3D cartoon humans, zero photoreal human photos, zero static image plates): Beat 1 live Seedance 2.5 1080p two Muses firmly clasping hands & waving Pixar studio opener (plate-spaces-intro-holdhands v02: olive-pine vest + berry-plum puffer on pure #FFFFFF, continuous clasped hand-hold with shared swing) -> Beat 2 3D black-titanium MuseChat phone (clean berry 'A' monogram eyebrow, olive-pine Muse bubble, neutral gray human bubble, zero row avatars) -> Beat 3 3D natural-titanium phone dead-square macro pan animating live GirlsMountainWeekendSpace UI (monogram badges only + Cabin Booked + Grocery List check-off + animated Hikes nearby module) -> Beat 4 clean human-free Shared Spaces end card (showInlinePlates: false, saved plates toggleable in Studio).",
-  "revision": 4,
+  "name": "Girls’ Mountain Weekend",
+  "notes": "Shared Spaces demo with the bundled mountain weekend animation.",
+  "revision": 7,
   "createdAt": "2026-12-15T00:30:00.000Z",
-  "updatedAt": "2026-12-15T15:03:00.000Z",
+  "updatedAt": "2026-12-17T17:40:34.713Z",
   "fps": 24,
   "formats": [
     "16x9",
@@ -36,6 +36,186 @@
         "space:intro-connect:connectedBody": "You are connected on Muse.",
         "space:intro-connect:jollyName": "Your Muse",
         "space:intro-connect:jollyTime": "1d"
+      }
+    },
+    "en-GB": {
+      "text": {
+        "girls-req-1": "Ally’s booked the cabin for the girls’ weekend. Shall I find some walks nearby?",
+        "girls-req-2": "Yes, add them to the shared space!"
+      },
+      "timing": {},
+      "participants": {
+        "you": {
+          "displayName": "Maya",
+          "ownerLabel": "Maya"
+        },
+        "muse-a": {
+          "displayName": "Your Muse",
+          "ownerLabel": "Your Muse"
+        },
+        "muse-b": {
+          "displayName": "Ally’s Muse",
+          "ownerLabel": "Ally’s Muse"
+        }
+      },
+      "strings": {
+        "eyebrow:girls-req-1": "Girls’ Weekend with Ally",
+        "eyebrow:girls-req-1:highlight": "Ally",
+        "card:intro-connect": "Your plans. Their plans.\nOne Shared Space.",
+        "card:end-card": "Bring your people {{plate}} and your plans together, with Muse Shared Spaces. {{plate2}}",
+        "space:intro-connect:botName": "Your Muse",
+        "space:intro-connect:connection1": "Ally",
+        "space:intro-connect:spaceName": "Ally",
+        "space:intro-connect:spaceBody": "Shared a space with you and Sam.",
+        "space:intro-connect:spaceCardTitle": "Girls’ Mountain Weekend",
+        "space:intro-connect:spaceCardKind": "Space",
+        "space:intro-connect:connectedName": "Ally",
+        "space:intro-connect:connectedBody": "You are connected on Muse.",
+        "space:intro-connect:jollyName": "Your Muse"
+      }
+    },
+    "pt-BR": {
+      "text": {
+        "girls-req-1": "A Ally reservou o chalé para o fim de semana das amigas. Quer que eu procure trilhas por perto?",
+        "girls-req-2": "Sim! Adicione ao espaço compartilhado."
+      },
+      "timing": {},
+      "participants": {
+        "you": {
+          "displayName": "Maya",
+          "ownerLabel": "Maya"
+        },
+        "muse-a": {
+          "displayName": "Seu Muse",
+          "ownerLabel": "Seu Muse"
+        },
+        "muse-b": {
+          "displayName": "Muse da Ally",
+          "ownerLabel": "Muse da Ally"
+        }
+      },
+      "strings": {
+        "eyebrow:girls-req-1": "Fim de semana com Ally",
+        "eyebrow:girls-req-1:highlight": "Ally",
+        "card:intro-connect": "Seus planos. Os deles.\nUm espaço compartilhado.",
+        "card:end-card": "Reúna sua turma {{plate}} e seus planos com o Muse Shared Spaces. {{plate2}}",
+        "space:intro-connect:botName": "Seu Muse",
+        "space:intro-connect:connection1": "Ally",
+        "space:intro-connect:spaceName": "Ally",
+        "space:intro-connect:spaceBody": "Compartilhou um espaço com você e Sam.",
+        "space:intro-connect:spaceCardTitle": "Amigas na montanha",
+        "space:intro-connect:spaceCardKind": "Espaço",
+        "space:intro-connect:connectedName": "Ally",
+        "space:intro-connect:connectedBody": "Vocês estão conectados no Muse.",
+        "space:intro-connect:jollyName": "Seu Muse"
+      }
+    },
+    "ja-JP": {
+      "text": {
+        "girls-req-1": "アリーが女子旅のコテージを予約しました。近くのハイキングコースを探しますか？",
+        "girls-req-2": "うん、共有スペースに追加して！"
+      },
+      "timing": {},
+      "participants": {
+        "you": {
+          "displayName": "マヤ",
+          "ownerLabel": "マヤ"
+        },
+        "muse-a": {
+          "displayName": "あなたのMuse",
+          "ownerLabel": "あなたのMuse"
+        },
+        "muse-b": {
+          "displayName": "アリーのMuse",
+          "ownerLabel": "アリーのMuse"
+        }
+      },
+      "strings": {
+        "eyebrow:girls-req-1": "アリーと女子旅",
+        "eyebrow:girls-req-1:highlight": "アリー",
+        "card:intro-connect": "あなたの予定も、みんなの予定も。\nひとつの共有スペースに。",
+        "card:end-card": "大切な人と {{plate}} 予定をひとつに。Muse Shared Spacesで。 {{plate2}}",
+        "space:intro-connect:botName": "あなたのMuse",
+        "space:intro-connect:connection1": "アリー",
+        "space:intro-connect:spaceName": "アリー",
+        "space:intro-connect:spaceBody": "あなたとサムにスペースを共有しました。",
+        "space:intro-connect:spaceCardTitle": "週末は女子旅で山へ",
+        "space:intro-connect:spaceCardKind": "スペース",
+        "space:intro-connect:connectedName": "アリー",
+        "space:intro-connect:connectedBody": "Museでつながりました。",
+        "space:intro-connect:jollyName": "あなたのMuse"
+      }
+    },
+    "es-419": {
+      "text": {
+        "girls-req-1": "Ally reservó la cabaña para el fin de semana de amigas. ¿Busco senderos cerca?",
+        "girls-req-2": "¡Sí! Agrégalos al espacio compartido."
+      },
+      "timing": {},
+      "participants": {
+        "you": {
+          "displayName": "Maya",
+          "ownerLabel": "Maya"
+        },
+        "muse-a": {
+          "displayName": "Tu Muse",
+          "ownerLabel": "Tu Muse"
+        },
+        "muse-b": {
+          "displayName": "Muse de Ally",
+          "ownerLabel": "Muse de Ally"
+        }
+      },
+      "strings": {
+        "eyebrow:girls-req-1": "Fin de semana con Ally",
+        "eyebrow:girls-req-1:highlight": "Ally",
+        "card:intro-connect": "Tus planes y los suyos.\nUn espacio compartido.",
+        "card:end-card": "Reúne a tu gente {{plate}} y tus planes con Muse Shared Spaces. {{plate2}}",
+        "space:intro-connect:botName": "Tu Muse",
+        "space:intro-connect:connection1": "Ally",
+        "space:intro-connect:spaceName": "Ally",
+        "space:intro-connect:spaceBody": "Compartió un espacio contigo y Sam.",
+        "space:intro-connect:spaceCardTitle": "Amigas en la montaña",
+        "space:intro-connect:spaceCardKind": "Espacio",
+        "space:intro-connect:connectedName": "Ally",
+        "space:intro-connect:connectedBody": "Se conectaron en Muse.",
+        "space:intro-connect:jollyName": "Tu Muse"
+      }
+    },
+    "de-DE": {
+      "text": {
+        "girls-req-1": "Ally hat die Hütte fürs Mädelswochenende gebucht. Soll ich Wanderwege in der Nähe suchen?",
+        "girls-req-2": "Klar, füg sie zum gemeinsamen Bereich hinzu!"
+      },
+      "timing": {},
+      "participants": {
+        "you": {
+          "displayName": "Maya",
+          "ownerLabel": "Maya"
+        },
+        "muse-a": {
+          "displayName": "Deine Muse",
+          "ownerLabel": "Deine Muse"
+        },
+        "muse-b": {
+          "displayName": "Allys Muse",
+          "ownerLabel": "Allys Muse"
+        }
+      },
+      "strings": {
+        "eyebrow:girls-req-1": "Wochenende mit Ally",
+        "eyebrow:girls-req-1:highlight": "Ally",
+        "card:intro-connect": "Deine Pläne. Ihre Pläne.\nEin gemeinsamer Bereich.",
+        "card:end-card": "Menschen {{plate}} und Pläne verbinden mit Muse Shared Spaces. {{plate2}}",
+        "space:intro-connect:botName": "Deine Muse",
+        "space:intro-connect:connection1": "Ally",
+        "space:intro-connect:spaceName": "Ally",
+        "space:intro-connect:spaceBody": "Hat einen Bereich mit dir und Sam geteilt.",
+        "space:intro-connect:spaceCardTitle": "Mädelswochenende",
+        "space:intro-connect:spaceCardKind": "Bereich",
+        "space:intro-connect:connectedName": "Ally",
+        "space:intro-connect:connectedBody": "Ihr seid auf Muse vernetzt.",
+        "space:intro-connect:jollyName": "Deine Muse"
       }
     }
   },
@@ -130,48 +310,6 @@
   ],
   "assets": [
     {
-      "id": "plate-spaces-girls-intro",
-      "kind": "image",
-      "path": "assets/plates/stills/spaces-girls-intro-v1.png",
-      "width": 1920,
-      "height": 1080,
-      "edgeColor": "#ffffff",
-      "label": "Girls' Mountain Weekend 4-character Beat-0 intro still (ready to animate via Seedance 2.5 once Figma/Weave MCP reconnects)",
-      "source": {
-        "type": "generated",
-        "originalPath": "assets/plates/stills/spaces-girls-intro-v1.png",
-        "importedAt": "2026-12-15T00:30:00.000Z"
-      }
-    },
-    {
-      "id": "plate-spaces-girls-hike",
-      "kind": "image",
-      "path": "assets/plates/stills/spaces-girls-hike-v1.png",
-      "width": 1920,
-      "height": 1080,
-      "edgeColor": "#ffffff",
-      "label": "Girls' Mountain Weekend tight Maya & Ally hiking still (ready to animate via Seedance 2.5 once Figma/Weave MCP reconnects)",
-      "source": {
-        "type": "generated",
-        "originalPath": "assets/plates/stills/spaces-girls-hike-v1.png",
-        "importedAt": "2026-12-15T00:30:00.000Z"
-      }
-    },
-    {
-      "id": "plate-spaces-girls-muses",
-      "kind": "image",
-      "path": "assets/plates/stills/spaces-girls-muses-v1.png",
-      "width": 1920,
-      "height": 1080,
-      "edgeColor": "#ffffff",
-      "label": "Girls' Mountain Weekend 2-Muses end-pill still (ready to animate via Seedance 2.5 once Figma/Weave MCP reconnects)",
-      "source": {
-        "type": "generated",
-        "originalPath": "assets/plates/stills/spaces-girls-muses-v1.png",
-        "importedAt": "2026-12-15T00:30:00.000Z"
-      }
-    },
-    {
       "id": "space-girls-cabin",
       "kind": "image",
       "path": "assets/figma/space/assets/girls-cabin.png",
@@ -240,7 +378,6 @@
       "id": "plate-spaces-intro-holdhands",
       "kind": "video",
       "path": "assets/plates/mn-spaces-intro-holdhands-v02.mov",
-      "proxyPath": "cache/proxies/mn-spaces-intro-holdhands-v02.mp4",
       "width": 1920,
       "height": 1080,
       "fps": 24,
@@ -306,13 +443,13 @@
       "text": "Your plans. Their plans.\nOne Shared Space.",
       "background": "#FFFFFF",
       "color": "#111112",
-      "fadeInFrames": 16,
+      "fadeInFrames": 22,
       "fontScale": 0.76,
       "fontScales": {
         "9x16": 0.8,
         "16x9": 0.62
       },
-      "reveal": "words",
+      "reveal": "staccato",
       "plate": "plate-spaces-intro-holdhands",
       "plateStyle": "full",
       "plateTrimInFrame": 0,
@@ -366,7 +503,7 @@
           "pitchEndDeg": 11,
           "rollStartDeg": -14,
           "rollEndDeg": -4.5,
-          "holdFloatDeg": 1.5
+          "holdFloatDeg": 0
         }
       },
       "entrance": {
@@ -540,21 +677,20 @@
         "warp": 0.65
       },
       "type": "card",
-      "text": "Bring your people {{plate}} and your plans together with Muse Shared Spaces. {{plate2}}",
+      "text": "Bring your people {{plate}} and your plans together, with Muse Shared Spaces. {{plate2}}",
       "headlinesByFormat": {
-        "9x16": "Bring your people\n{{plate}} and your plans\ntogether with Muse\nShared Spaces. {{plate2}}",
-        "16x9": "Bring your people {{plate}} and your plans\ntogether with Muse Shared Spaces. {{plate2}}"
+        "9x16": "Bring your people\n{{plate}} and your plans\ntogether, with Muse\nShared Spaces. {{plate2}}",
+        "16x9": "Bring your people {{plate}} and your plans\ntogether, with Muse Shared Spaces. {{plate2}}"
       },
       "background": "#FFFFFF",
       "color": "#111112",
-      "fadeInFrames": 16,
+      "fadeInFrames": 30,
       "fontScale": 0.86,
       "fontScales": {
         "9x16": 0.9,
         "16x9": 0.78
       },
-      "reveal": "words",
-      "plate": "plate-spaces-girls-hike",
+      "reveal": "staccato",
       "plateStyle": "inline",
       "showInlinePlates": false,
       "plateCrop": {
@@ -564,7 +700,6 @@
       },
       "plateSize": 1.48,
       "plateTrimInFrame": 0,
-      "secondaryPlate": "plate-spaces-girls-muses",
       "secondaryPlateCrop": {
         "zoom": 1.24,
         "x": 0.5,
@@ -574,5 +709,6 @@
       "secondaryPlateTrimInFrame": 0
     }
   ],
-  "deviceOverlays": []
+  "deviceOverlays": [],
+  "archived": true
 }

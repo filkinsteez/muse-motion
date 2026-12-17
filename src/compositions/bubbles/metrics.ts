@@ -2,6 +2,8 @@ import type { FormatId } from '../../engine/schema';
 
 /** POC bubble type scale per format, in 1080p canvas px. */
 export const BUBBLE_FONT_SIZE: Record<FormatId, number> = { '9x16': 46, '16x9': 34, '4x5': 42 };
+/** Equidistant vertical gap between consecutive turns from different speakers, in 1080p canvas px. */
+export const BUBBLE_TURN_GAP: Record<FormatId, number> = { '9x16': 36, '16x9': 28, '4x5': 32 };
 export const BUBBLE_LINE_HEIGHT = 1.22;
 
 export interface BubbleMetrics {
@@ -12,8 +14,10 @@ export interface BubbleMetrics {
   padY: number;
   /** Corner radius cap (1.35 × line height); pills use min(height / 2, cap). */
   radiusCap: number;
-  /** Vertical gap between stacked bubbles. */
+  /** Vertical gap between stacked bubbles from the same speaker. */
   stackGap: number;
+  /** Equidistant vertical gap between consecutive turns from different speakers. */
+  turnGap: number;
   /** Reveal starts this many px below the resting position. */
   rise: number;
   labelFontSize: number;
@@ -60,6 +64,7 @@ export function bubbleMetrics(format: FormatId): BubbleMetrics {
     padY,
     radiusCap: 1.35 * lineHeight,
     stackGap: Math.round(fontSize * 0.45),
+    turnGap: BUBBLE_TURN_GAP[format],
     rise: fontSize * 0.5,
     labelFontSize,
     labelLineHeight,

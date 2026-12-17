@@ -38,13 +38,19 @@ import {
   resolveTurn,
   STUDIO_FINISH_ORDER,
 } from '../../compositions/device3d/specs';
+import { activeScreenIndex } from '../../compositions/screens/screenState';
+import {
+  COLLABORATOR_STEP_IDS,
+  COLLABORATOR_STEP_LABELS,
+  type CollaboratorStepId,
+} from '../../compositions/space/figmaSkiTripCollaborators/steps';
+import { resolveCollaboratorSteps } from '../../compositions/space/figmaSkiTripCollaborators/timeline';
 import { DEFAULT_SPACE, SPACE_IDS, SPACES } from '../../compositions/space/spaces';
 import { getPhoneRest } from '../../engine/defaults';
 import { getFormat } from '../../engine/formats';
 import type {
   Asset,
   DeviceOverlay,
-  Easing,
   FormatId,
   Phone3DFinish,
   Phone3DTurn,
@@ -56,13 +62,23 @@ import type {
   PhoneRest,
   Project,
   ScreenState,
+  SpaceFlowCue,
   WebGL3DDevice,
 } from '../../engine/schema';
 import { activeDeviceOverlays } from '../../engine/timeline';
-import { currentResolvedBeat, resolvedBeat, seek, select, setPlaying, update, useTimeline } from '../../editor/actions';
+import {
+  currentResolvedBeat,
+  resolvedBeat,
+  resolvedDeviceOverlay,
+  seek,
+  select,
+  setPlaying,
+  update,
+} from '../../editor/actions';
 import { editBeat } from '../../editor/inspector/common';
 import { MediaSlot } from '../../editor/inspector/MediaSlot';
 import { isModelAsset, remapScreenStrings, sortScreenStates } from '../../editor/model/edit';
+import { setFlowCue } from '../../editor/model/spaceFlow';
 import { assetName } from '../../editor/panels/AssetsPanel';
 import { getState, toast, useEditor, useProject } from '../../editor/store';
 import {
@@ -75,8 +91,10 @@ import {
 } from '../../editor/timeline/deviceOverlayOps';
 import { normalizeHex } from '../../editor/ui/fields';
 import { DialGroup, DialScrub, DialSecondsScrub, InlineSecondsField } from '../components/DialScrub';
-import { EASING_OPTIONS, ensureTurnPreviewFrame } from './EntranceInspectorS2';
+import { EasingField } from '../components/EasingPicker';
+import { ensureEntrancePreviewFrame, ensureTurnPreviewFrame } from './EntranceInspectorS2';
 import { ensurePunchInTiltPreviewFrame } from './PunchInInspectorS2';
+import { entranceOffTimeline, useFallbackTiming, withEntranceDirection } from './timelineTiming';
 import { hasActiveBeatTransition, TransitionControlsS2, useTransitionSectionFocus } from './TransitionControlsS2';
 import { TypingControlsS2 } from './TypingControlsS2';
 
@@ -84,7 +102,7 @@ const SPACE_OPTIONS = [...SPACE_IDS]
   .sort((a, b) => Number(SPACES[b].approved) - Number(SPACES[a].approved))
   .map((id) => ({ value: id, label: SPACES[id].label.replace(/\s+stand-in$/i, '') }));
 
-const DIRECTIONS: { value: PhoneMove['direction']; label: string }[] = [
+export const DIRECTIONS: { value: PhoneMove['direction']; label: string }[] = [
   { value: 'bottom', label: 'Bottom' },
   { value: 'top', label: 'Top' },
   { value: 'left', label: 'Left' },
@@ -92,13 +110,14 @@ const DIRECTIONS: { value: PhoneMove['direction']; label: string }[] = [
   { value: 'none', label: 'None' },
 ];
 
-const FINISHES: { id: Phone3DFinish; label: string; hex: string }[] = STUDIO_FINISH_ORDER.map((id) => ({
+export const FINISHES: { id: Phone3DFinish; label: string; hex: string }[] = STUDIO_FINISH_ORDER.map((id) => ({
   id,
   label: FINISH_PRESETS[id].label,
   hex: finishSwatchHex(id),
 }));
 
 const ZOOM_FRAMES = 18;
+const MAX_CROSSFADE_FRAMES = 24;
 
 type Edit = (fn: (b: PhoneBeat) => void, key?: string) => void;
 
@@ -203,7 +222,7 @@ export function PhoneClipS2({
           <div className="s2-section-body" data-testid="screens">
             <div className="s2-screen-list">
               {beat.screen.map((state, i) => (
-                <ScreenRowS2 key={i} beat={beat} overlay={overlay} state={state} index={i} onEditScript={onEditScript} />
+                <ScreenRowS2 key={i} beat={beat} overlay={overlay} state={state} index={i} edit={edit} onEditScript={onEditScript} />
               ))}
             </div>
             <div>
@@ -289,31 +308,11 @@ function DeviceOverlayTimingS2({
   beat: PhoneBeat;
   edit: Edit;
 }) {
-  const project = useProject();
-  const timeline = useTimeline();
-  const fps = project.fps;
+  const fps = useProject().fps;
   const settle = overlay.entrance.direction === 'none' ? 0 : overlay.entrance.startFrame + overlay.entrance.durationFrames;
-  const maxStart = Math.max(timeline.durationFrames, overlay.startFrame + fps * 4);
-  const maxDur = Math.max(overlay.durationFrames, fps * 15);
   const spaces = beat.screen
     .map((s, i) => ({ s, i }))
     .filter((x): x is { s: Extract<ScreenState, { kind: 'space' }>; i: number } => x.s.kind === 'space');
-
-  const setStartFrame = (nextStart: number) => {
-    const clamped = Math.max(0, Math.round(nextStart));
-    editDeviceOverlay(
-      overlay.id,
-      (o) => {
-        o.startFrame = clamped;
-      },
-      'startFrame',
-    );
-    const curFrame = getState().frame;
-    if (curFrame < clamped || curFrame >= clamped + overlay.durationFrames) {
-      setPlaying(false);
-      seek(clamped + Math.min(settle, Math.max(0, overlay.durationFrames - 1)));
-    }
-  };
 
   return (
     <div className="s2-section-body" data-testid="device-overlay-timing">
@@ -321,47 +320,7 @@ function DeviceOverlayTimingS2({
         <span className="s2-subhead-label s2-tabular">
           f{overlay.startFrame}–f{overlay.startFrame + overlay.durationFrames}
         </span>
-        <ActionButton
-          isQuiet
-          size="XS"
-          onPress={() => setStartFrame(getState().frame)}
-          data-testid="overlay-start-at-playhead"
-        >
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-            <ArrowDownToLineIcon size={11} /> Playhead
-          </span>
-        </ActionButton>
       </div>
-
-      <DialGroup testId="device-overlay-timing-dials">
-        <DialScrub
-          label="Start"
-          value={overlay.startFrame}
-          min={0}
-          max={maxStart}
-          step={1}
-          unit="f"
-          testId="dial-overlay-start"
-          onChange={setStartFrame}
-        />
-        <DialSecondsScrub
-          label="Duration"
-          frames={overlay.durationFrames}
-          fps={fps}
-          minFrames={1}
-          maxFrames={maxDur}
-          testId="dial-overlay-duration"
-          onChange={(v) =>
-            editDeviceOverlay(
-              overlay.id,
-              (o) => {
-                o.durationFrames = Math.max(1, v);
-              },
-              'duration',
-            )
-          }
-        />
-      </DialGroup>
 
       <div className="s2-subsection">
         <div className="s2-subhead">
@@ -414,6 +373,9 @@ function DeviceOverlayTimingS2({
                   }
                 />
               </DialGroup>
+              {s.space === 'figma-ski-trip-collaborators' && (
+                <SpaceFlowS2 beat={beat} state={s} index={i} edit={edit} clipStart={overlay.startFrame} />
+              )}
             </div>
           ))}
         </div>
@@ -422,19 +384,119 @@ function DeviceOverlayTimingS2({
   );
 }
 
+// ---------- Space Flow (figma-ski-trip-collaborators) ----------
+
+function SpaceFlowS2({
+  beat,
+  state,
+  index,
+  edit,
+  clipStart,
+}: {
+  beat: PhoneBeat;
+  state: Extract<ScreenState, { kind: 'space' }>;
+  index: number;
+  edit: Edit;
+  clipStart?: number;
+}) {
+  const fps = useProject().fps;
+  const steps = resolveCollaboratorSteps(state.flow, fps);
+  const spaceStart = beat.screenStartFrame + (state.buildStart ?? 0);
+  const maxAt = Math.max(1, beat.durationFrames - spaceStart);
+
+  // Parks the playhead mid-answer when it sits outside the step's tap → settle window.
+  const seekToStep = (id: CollaboratorStepId, flow: SpaceFlowCue[]) => {
+    const s = getState();
+    if (!s.project) return;
+    const start = clipStart ?? resolvedBeat(s.project, beat.id)?.start ?? resolvedDeviceOverlay(s.project, beat.id)?.start;
+    if (start === undefined) return;
+    const step = resolveCollaboratorSteps(flow, fps)[id];
+    const rel = s.frame - start - spaceStart;
+    if (rel >= step.at && rel <= step.start + step.duration) return;
+    const maxRel = Math.max(0, beat.durationFrames - 1);
+    setPlaying(false);
+    seek(start + Math.max(0, Math.min(maxRel, spaceStart + step.start + Math.round(step.duration / 2))));
+  };
+
+  const setAt = (id: CollaboratorStepId, atFrame: number) => {
+    const flow = setFlowCue(state.flow, id, atFrame);
+    edit((b) => {
+      const st = b.screen[index];
+      if (st?.kind !== 'space') return;
+      st.flow = setFlowCue(st.flow, id, atFrame);
+    }, `space-flow:${index}:${id}`);
+    seekToStep(id, flow);
+  };
+
+  return (
+    <div className="s2-subsection" data-testid={`space-flow-${index}`}>
+      <div className="s2-subhead">
+        <span className="s2-subhead-label">Flow</span>
+        <ActionButton
+          isQuiet
+          size="XS"
+          isDisabled={!state.flow?.length}
+          data-testid={`space-flow-reset-${index}`}
+          onPress={() =>
+            edit((b) => {
+              const st = b.screen[index];
+              if (st?.kind === 'space') delete st.flow;
+            })
+          }
+        >
+          <span className="s2-btn-inner" style={{ gap: 3 }}>
+            <RotateCcwIcon size={11} /> Reset
+          </span>
+        </ActionButton>
+      </div>
+      <DialGroup testId={`space-flow-dials-${index}`}>
+        {COLLABORATOR_STEP_IDS.map((id) => (
+          <DialScrub
+            key={id}
+            label={COLLABORATOR_STEP_LABELS[id]}
+            value={steps[id].at}
+            min={0}
+            max={maxAt}
+            step={1}
+            unit="f"
+            testId={`dial-space-flow-${index}-${id}`}
+            onChange={(v) => setAt(id, v)}
+          />
+        ))}
+      </DialGroup>
+    </div>
+  );
+}
+
 // ---------- Screen Row ----------
+
+/** Parks the playhead mid-dissolve when it sits outside a space state's crossfade window. */
+function ensureCrossfadePreviewFrame(beat: PhoneBeat, atFrame: number, crossfadeFrames: number, clipStart?: number) {
+  if (crossfadeFrames <= 0) return;
+  const s = getState();
+  if (!s.project) return;
+  const start = clipStart ?? resolvedBeat(s.project, beat.id)?.start;
+  if (start === undefined) return;
+  const rel = s.frame - start;
+  if (rel > atFrame && rel < atFrame + crossfadeFrames) return;
+  const maxRel = Math.max(0, beat.durationFrames - 1);
+  setPlaying(false);
+  seek(start + Math.max(0, Math.min(maxRel, atFrame + Math.round(crossfadeFrames / 2))));
+}
 
 function ScreenRowS2({
   beat,
   overlay,
   state,
   index,
+  edit,
   onEditScript,
 }: {
   beat: PhoneBeat;
   overlay?: DeviceOverlay;
   state: ScreenState;
   index: number;
+  edit: Edit;
   onEditScript: () => void;
 }) {
   const project = useProject();
@@ -615,6 +677,17 @@ function ScreenRowS2({
   }
 
   if (state.kind === 'space') {
+    // Mirrors ScreenStack: the dissolve only shows when an earlier state is on screen just before this one cuts in.
+    const canCrossfade = activeScreenIndex(beat.screen, state.atFrame - 1) >= 0;
+    const setCrossfade = (frames: number) => {
+      ensureCrossfadePreviewFrame(beat, state.atFrame, frames, overlay?.startFrame);
+      edit((b) => {
+        const st = b.screen[index];
+        if (st?.kind !== 'space') return;
+        if (frames > 0) st.crossfadeFrames = frames;
+        else delete st.crossfadeFrames;
+      }, `space-crossfade:${index}`);
+    };
     return (
       <div className="s2-screen-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }} data-testid={`screen-${index}`}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -658,6 +731,18 @@ function ScreenRowS2({
             </button>
           )}
         </div>
+        {canCrossfade && (
+          <DialGroup testId={`space-crossfade-${index}`}>
+            <DialSecondsScrub
+              label="Crossfade"
+              frames={state.crossfadeFrames ?? 0}
+              fps={project.fps}
+              maxFrames={MAX_CROSSFADE_FRAMES}
+              testId={`dial-space-crossfade-${index}`}
+              onChange={setCrossfade}
+            />
+          </DialGroup>
+        )}
         <div className="s2-row" style={{ minHeight: 22, paddingLeft: 38 }}>
           <span className="s2-row-label">Animate build</span>
           <Switch
@@ -965,6 +1050,7 @@ function PhoneMotionS2({ beat, overlay, edit }: { beat: PhoneBeat; overlay?: Dev
   const punchIn = beat.punchIn;
   const punchMode: PhonePunchInMode = punchIn ? (punchIn.mode ?? (punchIn.durationFrames === 0 ? 'cut' : 'zoom')) : 'cut';
   const punchFraming = punchIn ? resolvePunchInForFormat(punchIn, formatId) : null;
+  const fallbackEntranceTiming = useFallbackTiming(`${beat.id}:entrance`, entranceOffTimeline(beat.entrance, beat.durationFrames));
 
   const setPunch = (patch: Partial<PhonePunchIn>, key: string) =>
     edit((b) => {
@@ -1034,7 +1120,7 @@ function PhoneMotionS2({ beat, overlay, edit }: { beat: PhoneBeat; overlay?: Dev
           selectedKey={beat.entrance.direction}
           onSelectionChange={(k) =>
             edit((b) => {
-              b.entrance = { ...b.entrance, direction: String(k) as PhoneMove['direction'] };
+              b.entrance = withEntranceDirection(b.entrance, String(k) as PhoneMove['direction'], b.durationFrames, fps);
             }, 'entrance')
           }
         >
@@ -1046,48 +1132,38 @@ function PhoneMotionS2({ beat, overlay, edit }: { beat: PhoneBeat; overlay?: Dev
         </SegmentedControl>
         {beat.entrance.direction !== 'none' && (
           <>
-            <DialGroup>
-              <div className="s2-dial-grid-2">
-                <DialSecondsScrub
-                  label="Start"
-                  frames={beat.entrance.startFrame}
-                  fps={fps}
-                  maxFrames={beat.durationFrames}
-                  onChange={(startFrame) => edit((b) => (b.entrance = { ...b.entrance, startFrame }), 'entrance-start')}
-                />
-                <DialSecondsScrub
-                  label="Duration"
-                  frames={beat.entrance.durationFrames}
-                  fps={fps}
-                  maxFrames={beat.durationFrames}
-                  onChange={(durationFrames) => edit((b) => (b.entrance = { ...b.entrance, durationFrames }), 'entrance-dur')}
-                />
-              </div>
-            </DialGroup>
-            <div className="s2-row">
-              <span className="s2-row-label">Easing</span>
-              <div className="s2-row-control-full" style={{ maxWidth: 185 }}>
-                <Picker
-                  aria-label="Entrance easing"
-                  size="S"
-                  selectedKey={beat.entrance.easing}
-                  onSelectionChange={(k) => {
-                    if (k === null) return;
-                    edit((b) => {
-                      b.entrance = { ...b.entrance, easing: String(k) as Easing };
-                    }, 'entrance-easing');
-                  }}
-                  UNSAFE_style={{ width: '100%' }}
-                  data-testid="entrance-easing"
-                >
-                  {EASING_OPTIONS.map((opt) => (
-                    <PickerItem key={opt.value} id={opt.value}>
-                      {opt.label}
-                    </PickerItem>
-                  ))}
-                </Picker>
-              </div>
-            </div>
+            {fallbackEntranceTiming && (
+              <DialGroup testId="phone-entrance-timing-dials">
+                <div className="s2-dial-grid-2">
+                  <DialSecondsScrub
+                    label="Start"
+                    frames={beat.entrance.startFrame}
+                    fps={fps}
+                    maxFrames={beat.durationFrames}
+                    onChange={(startFrame) => edit((b) => (b.entrance = { ...b.entrance, startFrame }), 'entrance-start')}
+                  />
+                  <DialSecondsScrub
+                    label="Duration"
+                    frames={beat.entrance.durationFrames}
+                    fps={fps}
+                    minFrames={1}
+                    maxFrames={beat.durationFrames}
+                    onChange={(durationFrames) => edit((b) => (b.entrance = { ...b.entrance, durationFrames }), 'entrance-dur')}
+                  />
+                </div>
+              </DialGroup>
+            )}
+            <EasingField
+              ariaLabel="Entrance easing"
+              value={beat.entrance.easing}
+              onChange={(easing, source) => {
+                if (source === 'curve') ensureEntrancePreviewFrame(beat, overlay?.startFrame);
+                edit((b) => {
+                  b.entrance = { ...b.entrance, easing };
+                }, 'entrance-easing');
+              }}
+              testId="entrance-easing"
+            />
           </>
         )}
       </div>
@@ -1141,25 +1217,6 @@ function PhoneMotionS2({ beat, overlay, edit }: { beat: PhoneBeat; overlay?: Dev
             </SegmentedControl>
 
             <DialGroup>
-              <div className={punchMode === 'zoom' ? 's2-dial-grid-2' : undefined}>
-                <DialSecondsScrub
-                  label="Start"
-                  frames={punchIn.startFrame}
-                  fps={fps}
-                  maxFrames={Math.max(1, beat.durationFrames - 1)}
-                  onChange={(startFrame) => setPunch({ startFrame }, 'start')}
-                />
-                {punchMode === 'zoom' && (
-                  <DialSecondsScrub
-                    label="Duration"
-                    frames={punchIn.durationFrames}
-                    fps={fps}
-                    minFrames={1}
-                    maxFrames={beat.durationFrames}
-                    onChange={(durationFrames) => setPunch({ durationFrames }, 'duration')}
-                  />
-                )}
-              </div>
               {punchMode === 'match' && (
                 <div className="s2-dial-grid-2">
                   <DialSecondsScrub
@@ -1279,6 +1336,25 @@ function PhoneMotionS2({ beat, overlay, edit }: { beat: PhoneBeat; overlay?: Dev
               )}
             </div>
           </div>
+          {poses.length >= 2 && (
+            <SegmentedControl
+              aria-label="Between poses"
+              isJustified
+              UNSAFE_className="s2-seg-compact"
+              UNSAFE_style={{ width: '100%', marginBottom: 6 }}
+              selectedKey={beat.poseInterpolation ?? 'eased'}
+              onSelectionChange={(k) =>
+                edit((b) => {
+                  if (k === 'smooth') b.poseInterpolation = 'smooth';
+                  else delete b.poseInterpolation;
+                }, 'pose-interpolation')
+              }
+              data-testid="pose-interpolation"
+            >
+              <SegmentedControlItem id="eased">Stop at each</SegmentedControlItem>
+              <SegmentedControlItem id="smooth">Glide through</SegmentedControlItem>
+            </SegmentedControl>
+          )}
           {poses.length > 0 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
               {poses.map((pose) => {
@@ -1773,6 +1849,7 @@ function PhoneBackgroundTimingS2({ beat, edit }: { beat: PhoneBeat; edit: Edit }
                   }}
                 />
               </div>
+              {s.space === 'figma-ski-trip-collaborators' && <SpaceFlowS2 beat={beat} state={s} index={i} edit={edit} />}
             </div>
           ))}
         </div>

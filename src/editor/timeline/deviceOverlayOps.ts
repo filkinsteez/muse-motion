@@ -723,13 +723,14 @@ function buildSeededPoseAtLocalFrame(
 
 /**
  * Ensures the playhead sits on a frame where the pose parameter being scrubbed visibly reflects on the canvas 1:1.
- * - For `arc` (`arcX`/`arcY`), seeks to the mid-arc peak (`e = 0.5`, where `sin(π * e) = 1`) if not already mid-transition.
+ * - For `transition` (`arcX`/`arcY`, easing curve), seeks to mid-transition (the arc's peak, where `sin(π * e) = 1`
+ *   at `e = 0.5`) if not already inside the transition.
  * - For target properties (`layout`, `yaw`, `pitch`, `roll`, `depth`, `opacity`), seeks to the pose's active window.
  */
 export function ensurePosePreviewFrame(
   beat: PhoneBeat,
   pose: Phone3DKeyframePose,
-  mode: 'target' | 'arc' = 'target',
+  mode: 'target' | 'transition' = 'target',
   clipStartOverride?: number,
 ): void {
   const s = getState();
@@ -745,7 +746,7 @@ export function ensurePosePreviewFrame(
   const start = Math.max(0, Math.min(maxRel, pose.startFrame));
   const end = Math.max(start, Math.min(maxRel, pose.startFrame + pose.durationFrames));
 
-  if (mode === 'arc' && pose.durationFrames > 0) {
+  if (mode === 'transition' && pose.durationFrames > 0) {
     if (rel <= start || rel >= end) {
       const mid = Math.max(start, Math.min(maxRel, pose.startFrame + Math.round(pose.durationFrames * 0.5)));
       setPlaying(false);

@@ -106,7 +106,7 @@ export function createFakeCloudBackend() {
       if (q.startsWith('SELECT id, name, owner_id, visibility, is_template, revision')) {
         return [...projects.values()]
           .sort((a, b) => Number(b.is_template) - Number(a.is_template) || b.updated_at.localeCompare(a.updated_at))
-          .map(({ data: _d, ...rest }) => rest) as unknown as T[];
+          .map(({ data, ...rest }) => ({ ...rest, archived: (data as { archived?: boolean }).archived === true })) as unknown as T[];
       }
       if (q.startsWith('SELECT * FROM projects WHERE id = $1')) {
         const row = projects.get(String(params[0]));
@@ -539,10 +539,11 @@ describe('CloudStorageAdapter (Neon Postgres + Private Vercel Blob)', () => {
 
     const tpl = createEmptyProject('Parents Pickup');
     tpl.id = 'parents-school-pickup';
+    tpl.archived = true;
     await storage.projects.seedTemplate!(tpl);
 
     const listed = await storage.projects.list();
-    expect(listed[0]).toMatchObject({ id: 'parents-school-pickup', isTemplate: true });
+    expect(listed[0]).toMatchObject({ id: 'parents-school-pickup', isTemplate: true, archived: true });
 
     // Direct mutation of a read-only template must be rejected with 403.
     await expect(storage.projects.save('parents-school-pickup', tpl)).rejects.toMatchObject({ status: 403 });
@@ -550,6 +551,7 @@ describe('CloudStorageAdapter (Neon Postgres + Private Vercel Blob)', () => {
     // Cloning produces a writable project attributed to ownerId.
     const cloned = await storage.projects.create({ name: 'Q1 Launch Cut', fromId: 'parents-school-pickup', ownerId: 'alice@company.com' });
     expect(cloned.id).toBe('q1-launch-cut');
+    expect(cloned.archived).toBeUndefined();
     expect(cloned.revision).toBe(1);
 
     // First save succeeds and bumps revision to 2.

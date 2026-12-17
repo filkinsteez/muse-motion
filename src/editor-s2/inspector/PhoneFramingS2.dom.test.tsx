@@ -1,4 +1,4 @@
-import { act, type ReactNode } from 'react';
+import { act, Children, cloneElement, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createEmptyProject } from '../../engine/defaults';
@@ -72,9 +72,33 @@ vi.mock('@react-spectrum/s2', () => {
   const Picker = ({ children, 'data-testid': testId }: { children?: ReactNode; 'data-testid'?: string }) => (
     <div data-testid={testId}>{children}</div>
   );
-  const SegmentedControl = ({ children, 'data-testid': testId }: { children?: ReactNode; 'data-testid'?: string }) => (
-    <div data-testid={testId}>{children}</div>
+  const SegmentedControl = ({
+    children,
+    selectedKey,
+    onSelectionChange,
+    'data-testid': testId,
+  }: {
+    children?: ReactNode;
+    selectedKey?: string;
+    onSelectionChange?: (key: string) => void;
+    'data-testid'?: string;
+  }) => (
+    <div data-testid={testId} data-selected={selectedKey}>
+      {Children.map(children, (child) =>
+        isValidElement<{ id?: string }>(child) && child.props.id !== undefined
+          ? cloneElement(child as ReactElement<{ id?: string; onPress?: () => void }>, { onPress: () => onSelectionChange?.(child.props.id!) })
+          : child,
+      )}
+    </div>
   );
+  const SegmentedControlItem = ({ id, children, onPress }: { id?: string; children?: ReactNode; onPress?: () => void }) =>
+    onPress ? (
+      <button type="button" data-segment={id} onClick={onPress}>
+        {children}
+      </button>
+    ) : (
+      <>{children}</>
+    );
   return {
     Accordion,
     AccordionItem,
@@ -90,7 +114,7 @@ vi.mock('@react-spectrum/s2', () => {
     Picker,
     PickerItem: pass,
     SegmentedControl,
-    SegmentedControlItem: pass,
+    SegmentedControlItem,
     Switch,
     Tab: pass,
     TabList: pass,
@@ -310,5 +334,28 @@ describe('Spectrum 2 PhoneClipS2 & PoseInspectorS2 macro framing bounds and Phon
     // Base layout updated AND playhead sought cleanly to pre-pan settled frame (96 + 18 = 114)
     expect((getState().project!.beats[1] as PhoneBeat).layout['16x9']?.cy).toBe(951);
     expect(getState().frame).toBe(96 + 18);
+  });
+
+  it('offers Stop at each / Glide through once a clip has two poses and writes poseInterpolation', () => {
+    act(() => {
+      setState({ frame: 100, selection: { beatId: 'space-payoff' } });
+    });
+    renderInspector();
+    expect(host.querySelector('[data-testid="pose-interpolation"]')).toBeNull();
+
+    act(() => {
+      setState({ frame: 96 + 90 });
+      addBeatPoseAtPlayhead('space-payoff');
+      setState({ selection: { beatId: 'space-payoff' } });
+    });
+    const control = host.querySelector('[data-testid="pose-interpolation"]');
+    expect(control?.getAttribute('data-selected')).toBe('eased');
+
+    act(() => host.querySelector<HTMLButtonElement>('[data-segment="smooth"]')!.click());
+    expect((getState().project!.beats[1] as PhoneBeat).poseInterpolation).toBe('smooth');
+    expect(host.querySelector('[data-testid="pose-interpolation"]')?.getAttribute('data-selected')).toBe('smooth');
+
+    act(() => host.querySelector<HTMLButtonElement>('[data-segment="eased"]')!.click());
+    expect('poseInterpolation' in (getState().project!.beats[1] as PhoneBeat)).toBe(false);
   });
 });

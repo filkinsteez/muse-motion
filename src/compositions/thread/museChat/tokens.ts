@@ -106,6 +106,7 @@ export const COMPOSER_PLACEHOLDER: Record<string, string> = {
   de: 'Nachricht',
   fr: 'Message',
   es: 'Mensaje',
+  pt: 'Mensagem',
 };
 
 const asset = (name: string) => `assets/figma/muse-chat/${name}`;
@@ -152,6 +153,8 @@ export const MOTION = {
   typeVariation: 0.55,
   keyboardSeconds: 10 / 24,
   keyboardEasing: 'easeOutCubic',
+  composerSeconds: 6 / 24,
+  composerEasing: 'easeOutCubic',
   rowSeconds: 8 / 24,
   rowEasing: 'easeOutCubic',
   rowRisePx: 10,

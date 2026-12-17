@@ -1,6 +1,6 @@
 import type { DragEvent } from 'react';
 import { create } from 'zustand';
-import type { Asset, Project } from '../engine/schema';
+import type { Asset, CardBeat, Project } from '../engine/schema';
 import { currentResolvedBeat, resolvedBeat, seek, select, setPlaying, update } from './actions';
 import { uploadFiles } from './media';
 import { addScreenCut, planAccepts, primaryBeat, setAvatar, setCardPlate, setDevice, setPlate, setScreen, type DropKind, type DropPlan } from './model/drop';
@@ -55,6 +55,7 @@ export function draggedKind(dt: DataTransfer): DropKind {
     if (item.type.startsWith('video/')) return 'video';
     if (item.type.startsWith('image/')) return 'image';
     if (item.type.startsWith('audio/')) return 'audio';
+    if (item.type === 'application/json') return 'lottie';
   }
   return null;
 }
@@ -111,6 +112,14 @@ export function applyDrop(plan: DropPlan, asset: Asset): boolean {
       update((d) => void setDevice(d, plan.beatId, asset));
       showBeat(plan.beatId);
       toast('Phone frame updated', 'success');
+      return true;
+    case 'wordmark':
+      update((d) => {
+        const card = d.beats.find((x): x is CardBeat => x.id === plan.beatId && x.type === 'card');
+        if (card) card.wordmark = { ...(card.wordmark ?? {}), asset: asset.id };
+      });
+      showBeat(plan.beatId);
+      toast('Card wordmark updated', 'success');
       return true;
     case 'avatar': {
       update((d) => void setAvatar(d, plan.participantId, asset));

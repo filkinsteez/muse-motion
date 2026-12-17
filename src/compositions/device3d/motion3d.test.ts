@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { FORMATS } from '../../engine/formats';
-import type { DeviceOverlay, PhoneBeat } from '../../engine/schema';
-import { computePhone3DPose, DEPTH_WORLD_SCALE, evaluateAndSortDeviceOverlays } from './motion3d';
+import type { DeviceOverlay, Phone3DKeyframePose, PhoneBeat } from '../../engine/schema';
+import {
+  computePhone3DPose,
+  DEPTH_WORLD_SCALE,
+  evaluateAndSortDeviceOverlays,
+  evaluateKeyframePoses,
+  phoneBeatPoseOpacity,
+  smoothPoseRuns,
+} from './motion3d';
 import { PHONE_3D_ASPECT } from './specs';
 
 const baseBeat: PhoneBeat = {
@@ -516,5 +523,105 @@ describe('computePhone3DPose', () => {
     expect(post[1]!.opacity).toBe(1);
     expect(post[1]!.hasBehind).toBe(true);
     expect(post[1]!.depthShadowStrength).toBe(1);
+  });
+});
+
+describe('poseInterpolation: smooth', () => {
+  const format = FORMATS['16x9'];
+  const camBeat = (poses: Phone3DKeyframePose[], poseInterpolation?: PhoneBeat['poseInterpolation']): PhoneBeat => ({
+    ...baseBeat,
+    durationFrames: 120,
+    entrance: { direction: 'none', startFrame: 0, durationFrames: 0, easing: 'linear' },
+    layout: { '16x9': { cx: 960, cy: 540, height: 880 } },
+    poses,
+    poseInterpolation,
+  });
+  const at = (beat: PhoneBeat, frame: number) => evaluateKeyframePoses({ beat, frame, format, wideYaw: 0, widePitch: 0, wideRoll: 0 });
+  const velocity = (beat: PhoneBeat, frame: number, key: 'cx' | 'cy' | 'height') => (at(beat, frame + 0.01)[key] - at(beat, frame - 0.01)[key]) / 0.02;
+  const pose = (id: string, startFrame: number, durationFrames: number, layout: { cx?: number; cy: number; height?: number }): Phone3DKeyframePose => ({
+    id,
+    startFrame,
+    durationFrames,
+    easing: 'easeInOutSoft',
+    layout: { '16x9': { cx: layout.cx ?? 960, cy: layout.cy, height: layout.height ?? 880 } },
+  });
+
+  it('renders exactly like eased poses when nothing chains, and eased stays the default', () => {
+    const apart = [pose('a', 10, 20, { cy: 400 }), pose('b', 40, 20, { cy: 200 }), { id: 'fade', startFrame: 80, durationFrames: 0, easing: 'linear' as const, opacity: 0 }];
+    const chained = [pose('a', 10, 20, { cy: 400 }), pose('b', 30, 20, { cy: 200 })];
+    for (let f = 0; f <= 100; f += 0.5) {
+      expect(at(camBeat(apart, 'smooth'), f)).toEqual(at(camBeat(apart, 'eased'), f));
+      expect(at(camBeat(chained), f)).toEqual(at(camBeat(chained, 'eased'), f));
+    }
+  });
+
+  it('glides through a chained waypoint at speed and lands on each target at its end frame', () => {
+    const poses = [pose('a', 10, 20, { cy: 400 }), pose('b', 30, 24, { cy: 200, height: 1000 })];
+    const smooth = camBeat(poses, 'smooth');
+    const eased = camBeat(poses, 'eased');
+    expect(at(smooth, 30).cy).toBeCloseTo(400, 9);
+    expect(at(smooth, 30).activePoseId).toBe('b');
+    expect(at(smooth, 54)).toEqual(at(eased, 54));
+
+    expect(Math.abs(velocity(eased, 30, 'cy'))).toBeLessThan(0.05);
+    let peak = 0;
+    for (let f = 11; f < 54; f++) peak = Math.max(peak, Math.abs(velocity(smooth, f, 'cy')));
+    expect(Math.abs(velocity(smooth, 30, 'cy'))).toBeGreaterThan(0.6 * peak);
+    // Same speed arriving at and leaving the waypoint (C1), never reversing.
+    const before = velocity(smooth, 29.98, 'cy');
+    const after = velocity(smooth, 30.02, 'cy');
+    expect(Math.abs(before - after)).toBeLessThan(0.02 * Math.abs(before));
+    for (let f = 10; f <= 54; f += 0.25) expect(velocity(smooth, f, 'cy')).toBeLessThanOrEqual(1e-6);
+  });
+
+  it('keeps holds dead still before, between and after glides', () => {
+    const poses = [pose('a', 10, 20, { cy: 400 }), pose('b', 30, 20, { cy: 200 }), pose('c', 70, 20, { cy: 600, cx: 900 })];
+    const beat = camBeat(poses, 'smooth');
+    const rest = at(beat, 0);
+    for (let f = 0; f <= 10; f += 0.5) expect(at(beat, f)).toEqual({ ...rest, activePoseId: f >= 10 ? 'a' : null });
+    const held = at(beat, 50);
+    expect(held.cy).toBe(200);
+    for (let f = 50; f <= 70; f += 0.5) expect(at(beat, f)).toEqual({ ...held, activePoseId: f >= 70 ? 'c' : 'b' });
+    for (const f of [10, 50, 70, 90]) expect(Math.abs(velocity(beat, f, 'cy'))).toBeLessThan(0.05);
+  });
+
+  it('slows only the channel that turns around while the others keep moving through the waypoint', () => {
+    const poses = [pose('rise', 10, 20, { cy: 300, height: 1000 }), pose('push', 30, 20, { cy: 500, height: 1300 })];
+    const beat = camBeat(poses, 'smooth');
+    expect(at(beat, 30).cy).toBeCloseTo(300, 9);
+    expect(Math.abs((at(beat, 30.001).cy - at(beat, 29.999).cy) / 0.002)).toBeLessThan(0.01);
+    expect(velocity(beat, 30, 'height')).toBeGreaterThan(3);
+    for (let f = 10; f <= 50; f += 0.5) {
+      expect(at(beat, f).cy).toBeGreaterThanOrEqual(300 - 1e-9);
+      expect(at(beat, f).height).toBeLessThanOrEqual(1300 + 1e-9);
+    }
+  });
+
+  it('chains a pose that starts at or before the previous end, but not across gaps, cuts, or poses it contains', () => {
+    const ids = (runs: Phone3DKeyframePose[][]) => runs.map((run) => run.map((p) => p.id));
+    expect(ids(smoothPoseRuns([pose('a', 0, 20, { cy: 1 }), pose('b', 20, 10, { cy: 2 }), pose('c', 28, 10, { cy: 3 })]))).toEqual([['a', 'b', 'c']]);
+    expect(ids(smoothPoseRuns([pose('a', 0, 20, { cy: 1 }), pose('b', 21, 10, { cy: 2 })]))).toEqual([['a'], ['b']]);
+    expect(ids(smoothPoseRuns([pose('cut', 0, 0, { cy: 1 }), pose('a', 0, 20, { cy: 2 })]))).toEqual([['cut'], ['a']]);
+    expect(ids(smoothPoseRuns([pose('a', 0, 20, { cy: 1 }), pose('inside', 5, 10, { cy: 2 })]))).toEqual([['a'], ['inside']]);
+  });
+});
+
+describe('phoneBeatPoseOpacity', () => {
+  it('is 1 without poses and fades through an opacity-only pose while the previous layout pose finishes', () => {
+    const format = FORMATS['9x16'];
+    expect(phoneBeatPoseOpacity(baseBeat, 50, format)).toBe(1);
+    const beat: PhoneBeat = {
+      ...baseBeat,
+      poses: [
+        { id: 'pull-back', startFrame: 40, durationFrames: 40, easing: 'easeInOutSine', layout: { '9x16': { cx: 540, cy: 960, height: 1200 } } },
+        { id: 'fade-through', startFrame: 86, durationFrames: 10, easing: 'easeInOutSine', opacity: 0 },
+      ],
+    };
+    expect(phoneBeatPoseOpacity(beat, 85, format)).toBe(1);
+    const mid = phoneBeatPoseOpacity(beat, 91, format);
+    expect(mid).toBeGreaterThan(0.2);
+    expect(mid).toBeLessThan(0.8);
+    expect(phoneBeatPoseOpacity(beat, 95, format)).toBeLessThan(0.03);
+    expect(phoneBeatPoseOpacity(beat, 96, format)).toBe(0);
   });
 });

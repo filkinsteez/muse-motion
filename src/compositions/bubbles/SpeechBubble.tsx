@@ -28,6 +28,12 @@ export function revealProgress(frame: Frame, start: Frame): number {
   return EASINGS.easeOutCubic(clamp((frame - start + 1) / BUBBLE_REVEAL_FRAMES, 0, 1));
 }
 
+/** Sub-pixel rise transform during reveal; returns undefined once settled (never emits `translateY(0.00px)`). */
+export function revealRiseTransform(progress: number, rise: number): string | undefined {
+  const offset = (1 - clamp(progress, 0, 1)) * rise;
+  return offset >= 0.005 ? `translateY(${offset.toFixed(2)}px)` : undefined;
+}
+
 /** Fade over BUBBLE_EXIT_FRAMES ending at outFrame; lines that run to the beat's end cut with it. */
 export function exitOpacity(frame: Frame, outFrame: Frame, beatDuration: Frame): number {
   if (outFrame >= beatDuration) return 1;
@@ -120,7 +126,7 @@ export function SpeechBubble(props: {
           width: rect.width,
           height: rect.height,
           opacity,
-          transform: blockIn < 1 ? `translateY(${((1 - blockIn) * m.rise).toFixed(2)}px)` : undefined,
+          transform: revealRiseTransform(blockIn, m.rise),
         }}
       >
         <div
@@ -155,7 +161,7 @@ export function SpeechBubble(props: {
                 left: 0,
                 top: 0,
                 opacity: textIn,
-                transform: textIn < 1 ? `translateY(${((1 - textIn) * m.rise).toFixed(2)}px)` : undefined,
+                transform: revealRiseTransform(textIn, m.rise),
               }}
             >
               <span>{line.text}</span>
@@ -199,7 +205,7 @@ export function SpeechBubble(props: {
         top: rect.y,
         width: rect.width,
         opacity,
-        transform: blockIn < 1 ? `translateY(${((1 - blockIn) * m.rise).toFixed(2)}px)` : undefined,
+        transform: revealRiseTransform(blockIn, m.rise),
       }}
     >
       {spec.label ? (
@@ -227,7 +233,7 @@ export function SpeechBubble(props: {
               left: 0,
               top: 0,
               opacity: textIn,
-              transform: textIn < 1 ? `translateY(${((1 - textIn) * m.rise).toFixed(2)}px)` : undefined,
+              transform: revealRiseTransform(textIn, m.rise),
             }}
           >
             <span>{line.text}</span>

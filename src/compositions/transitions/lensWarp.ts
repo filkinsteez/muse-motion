@@ -135,6 +135,8 @@ export interface BeatTransitionSample {
   camera3dFovDeg: number;
   /** Dimensionless radial corner excursion rate across a 180° shutter (0 when settled). */
   shutterVelocity: number;
+  /** Vertical offset as a fraction of frame height (negative = up), from `panY`. */
+  offsetY: number;
 }
 
 export interface OpticalWarpParams {
@@ -171,6 +173,7 @@ const INACTIVE_SAMPLE: BeatTransitionSample = {
   chromaticAbPx: 0,
   camera3dFovDeg: BASE_CAMERA_3D_FOV_DEG,
   shutterVelocity: 0,
+  offsetY: 0,
 };
 
 /**
@@ -227,16 +230,33 @@ export function resolveTransitionWarp(transition: BeatTransition): number {
   }
 }
 
-/** True when the transition produces non-identity scale or optical warp over at least one frame. */
+/** Resolves the vertical travel at the cut as a fraction of frame height (always 0 for 'none'). */
+export function resolveTransitionPan(transition: BeatTransition): number {
+  switch (transition.kind) {
+    case 'none':
+      return 0;
+    case 'velocity':
+    case 'lens-warp':
+      return clamp(transition.panY ?? 0, -1, 1);
+    default: {
+      const unhandled: never = transition.kind;
+      throw new Error(`Unknown transition kind: ${String(unhandled)}`);
+    }
+  }
+}
+
+/** True when the transition produces non-identity scale, pan, or optical warp over at least one frame. */
 export function transitionHasEffect(transition: BeatTransition | undefined, phase: TransitionPhase): boolean {
   if (!transition || transition.durationFrames <= 0) return false;
+  const pans = Math.abs(resolveTransitionPan(transition)) > 1e-6;
   switch (transition.kind) {
     case 'none':
       return false;
     case 'velocity':
-      return Math.abs(resolveTransitionZoomMagnitude(transition, phase) - 1) > 1e-6;
+      return pans || Math.abs(resolveTransitionZoomMagnitude(transition, phase) - 1) > 1e-6;
     case 'lens-warp':
       return (
+        pans ||
         Math.abs(resolveTransitionZoomMagnitude(transition, phase) - 1) > 1e-6 ||
         resolveTransitionWarp(transition) > 1e-6
       );
@@ -289,8 +309,10 @@ function sampleTransitionPhase(
   const focusX = clamp(transition.focusX ?? DEFAULT_TRANSITION_FOCUS, 0, 1);
   const focusY = clamp(transition.focusY ?? DEFAULT_TRANSITION_FOCUS, 0, 1);
   const lnZoom = Math.log(zoomMag);
+  const pan = resolveTransitionPan(transition);
 
   let scale: number;
+  let offsetY: number;
   let warpEnvelope: number;
   let logSpeedMag: number;
   let warpRate: number;
@@ -298,6 +320,7 @@ function sampleTransitionPhase(
   switch (phase) {
     case 'out': {
       const e = whipEaseIn(u, SCALE_WHIP_POWER, SCALE_WHIP_EXP);
+      offsetY = pan * e;
       switch (transition.direction) {
         case 'in':
           scale = Math.pow(zoomMag, e);
@@ -322,6 +345,7 @@ function sampleTransitionPhase(
     case 'in': {
       const invU = 1 - u;
       const rem = whipEaseIn(invU, SCALE_WHIP_POWER, SCALE_WHIP_EXP);
+      offsetY = pan * rem;
       switch (transition.direction) {
         case 'in':
           scale = Math.pow(1 / zoomMag, rem);
@@ -375,7 +399,8 @@ function sampleTransitionPhase(
       : 0;
   const camera3dFovDeg = BASE_CAMERA_3D_FOV_DEG + maxFovDelta * warpEnvelope;
 
-  const isIdentity = Math.abs(scale - 1) < 1e-9 && warpStrength < 1e-9 && shutterVelocity < 1e-9;
+  const isIdentity =
+    Math.abs(scale - 1) < 1e-9 && Math.abs(offsetY) < 1e-9 && warpStrength < 1e-9 && shutterVelocity < 1e-9;
   if (isIdentity) return INACTIVE_SAMPLE;
 
   return {
@@ -392,6 +417,7 @@ function sampleTransitionPhase(
     chromaticAbPx,
     camera3dFovDeg,
     shutterVelocity,
+    offsetY,
   };
 }
 

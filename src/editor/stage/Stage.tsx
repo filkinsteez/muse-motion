@@ -20,7 +20,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '../../components/ui/dropdown-menu';
-import { useTimeline } from '../actions';
+import { clearDeviceOverlayGroup, useTimeline } from '../actions';
 import { assetUrl } from '../api';
 import { useElementSize } from '../hooks';
 import { getState, setState, useEditor, useProject } from '../store';
@@ -139,6 +139,10 @@ export function Stage() {
       ref={viewportRef}
       data-testid="stage-viewport"
       className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
+      onPointerDown={(e) => {
+        const onEmpty = e.target === e.currentTarget || e.target === stageRef.current;
+        if (onEmpty && e.button === 0 && !e.shiftKey) clearDeviceOverlayGroup();
+      }}
       {...stageDropHandlers}
     >
       {size.width > 0 && (

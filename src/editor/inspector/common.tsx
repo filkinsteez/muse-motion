@@ -4,10 +4,13 @@ import { Button } from '../../components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '../../components/ui/dropdown-menu';
 import { Label } from '../../components/ui/label';
 import { Slider } from '../../components/ui/slider';
-import type { Asset, Beat, FormatId, Project } from '../../engine/schema';
-import { update } from '../actions';
+import { CARD_INLINE_WORDMARK_TOKEN, cardRevealFrames, cardRevealStartFrame } from '../../compositions/beats/CardBeat';
+import { effectiveTransitionDurations } from '../../compositions/transitions/lensWarp';
+import { lottieCompFrames } from '../../engine/lottie';
+import type { Asset, Beat, CardBeat, FormatId, Project } from '../../engine/schema';
+import { resolvedBeat, seek, setPlaying, update } from '../actions';
 import { isBaseLocale, setStringOverride, stringOverride } from '../model/edit';
-import { useEditor, useProject } from '../store';
+import { getState, useEditor, useProject } from '../store';
 import { NumberInput, SelectField, TextArea, TextInput } from '../ui/fields';
 import { IconButton } from '../ui/panel';
 
@@ -21,6 +24,41 @@ export function editBeat<T extends Beat>(beatId: string, fn: (beat: T) => void, 
     },
     { key: key ? `beat:${beatId}:${key}` : undefined },
   );
+}
+
+/** True when the card has a wordmark configured or any of its headlines carries the `{{wordmark}}` token. */
+export function cardUsesWordmark(beat: CardBeat): boolean {
+  if (beat.wordmark) return true;
+  const headlines = [beat.text, ...Object.values(beat.headlinesByFormat ?? {})];
+  return headlines.some((text) => text?.includes(CARD_INLINE_WORDMARK_TOKEN));
+}
+
+/**
+ * Parks the playhead on a settled frame where the inline wordmark is fully revealed (after the reveal, a Lottie
+ * wordmark's last frame, and any in transition; before `fadeOut` or the out transition) so scrubbing its size or
+ * offset reads 1:1 on the canvas. Leaves the playhead untouched when it already sits inside that window.
+ */
+export function ensureWordmarkPreviewFrame(beatId: string): void {
+  const s = getState();
+  if (!s.project) return;
+  const rb = resolvedBeat(s.project, beatId);
+  if (!rb || rb.beat.type !== 'card') return;
+  const card = rb.beat;
+  const dur = rb.end - rb.start;
+  if (dur <= 0) return;
+  const { inDur, outDur } = effectiveTransitionDurations(card, dur);
+  const fps = s.project.fps;
+  const asset = card.wordmark ? s.project.assets.find((a) => a.id === card.wordmark?.asset) : undefined;
+  // The Lottie starts at its staccato slot, which never comes after the reveal ends.
+  const settled =
+    cardRevealStartFrame(card) + cardRevealFrames(card, fps) + (asset?.kind === 'lottie' ? Math.ceil(lottieCompFrames(fps, asset)) : 0);
+  const first = Math.min(dur - 1, Math.max(settled, inDur));
+  const holdEnd = Math.min(dur - 1 - outDur, card.fadeOut ? card.fadeOut.startFrame - 1 : dur - 1);
+  const last = Math.max(first, holdEnd);
+  const rel = s.frame - rb.start;
+  if (rel >= first && rel <= last) return;
+  setPlaying(false);
+  seek(rb.start + first);
 }
 
 export function assetLabel(a: Asset): string {

@@ -1,4 +1,4 @@
-import { ChevronDownIcon, ChevronRightIcon, EllipsisIcon, ImageIcon, LinkIcon, MusicIcon, SmartphoneIcon, UploadIcon, UserIcon, VideoIcon, XIcon } from 'lucide-react';
+import { ChevronDownIcon, ChevronRightIcon, EllipsisIcon, ImageIcon, LinkIcon, MusicIcon, SmartphoneIcon, SparklesIcon, UploadIcon, UserIcon, VideoIcon, XIcon } from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties, type DragEvent } from 'react';
 import {
   ContextMenu,
@@ -32,10 +32,11 @@ import { assetUsages, newestFirst } from '../model/edit';
 import { toast, useEditor, useProject } from '../store';
 import { IconButton, PanelScroll } from '../ui/panel';
 
-const KIND_ICON = { image: ImageIcon, video: VideoIcon, audio: MusicIcon, avatar: UserIcon, device: SmartphoneIcon } as const;
+const KIND_ICON = { image: ImageIcon, video: VideoIcon, audio: MusicIcon, avatar: UserIcon, device: SmartphoneIcon, lottie: SparklesIcon } as const;
 const GROUPS: { kind: Asset['kind']; title: string }[] = [
   { kind: 'video', title: 'Video' },
   { kind: 'image', title: 'Images' },
+  { kind: 'lottie', title: 'Lottie' },
   { kind: 'avatar', title: 'Avatars' },
   { kind: 'device', title: 'Devices' },
   { kind: 'audio', title: 'Audio' },

@@ -10,7 +10,16 @@ import { normToRect, phoneRestRect, plateRect } from '../../engine/geometry';
 import type { CardBeat, Phone3DKeyframePose, PhoneBeat, PhoneRest, Project, Rect, SceneBeat } from '../../engine/schema';
 import { activeDeviceOverlays, getAsset, localizedString, resolveLines, resolveParticipant } from '../../engine/timeline';
 import { FONT_STACK, langAttr } from '../../styles/text';
-import { currentResolvedBeat, select, setSelectedLines, toggleLineSelection, update } from '../actions';
+import {
+  clearDeviceOverlayGroup,
+  currentResolvedBeat,
+  select,
+  selectedDeviceOverlayIds,
+  setSelectedLines,
+  toggleDeviceOverlaySelection,
+  toggleLineSelection,
+  update,
+} from '../actions';
 import { findLine, getCardHeadline, isBaseLocale, moveLines, setCardHeadline, setStringOverride, setText, stringKeys } from '../model/edit';
 import { setState, useEditor, useProject } from '../store';
 import { C } from '../theme';
@@ -308,8 +317,11 @@ export function StageOverlays({ scale, format, hideSafeArea }: { scale: number; 
                   { key, select: { beatId: beat.id } },
                 ),
               ({ moved, how }) => {
-                if (!moved && how === 'up' && !e.shiftKey && selectedLineIds.length > 0) {
+                if (moved || how !== 'up' || e.shiftKey) return;
+                if (selectedLineIds.length > 0) {
                   select({ beatId: beat.id, conversationId: beat.conversation, lineId: undefined, punchIn: undefined, entrance: undefined });
+                } else {
+                  clearDeviceOverlayGroup();
                 }
               },
             );
@@ -733,6 +745,38 @@ export function StageOverlays({ scale, format, hideSafeArea }: { scale: number; 
       format,
       baseZIndex: 20,
     });
+    const overlayGroup = selection.deviceOverlayIds;
+    const selectedOverlays = new Set(selectedDeviceOverlayIds(selection));
+    // What a group drag moves: each selected phone on screen, from where it rests now (its active pose or base layout).
+    const groupTargets: { overlayId: string; poseId?: string; startRest: PhoneRest; rect: Rect }[] = [];
+    const beginGroupDrag = (e: ReactPointerEvent<SVGElement>, overlayId: string) => {
+      const targets = groupTargets.slice();
+      const bounds = computeBoundingRect(targets.map((t) => t.rect));
+      const key = `device-overlay-group:${++gestureSeq}`;
+      beginDrag(
+        e,
+        bounds ? { cx: bounds.x + bounds.width / 2, cy: bounds.y + bounds.height / 2 } : null,
+        (dx, dy) =>
+          update(
+            (d) => {
+              for (const t of targets) {
+                const o = d.deviceOverlays?.find((x) => x.id === t.overlayId);
+                if (!o) continue;
+                const next = { cx: Math.round(t.startRest.cx + dx), cy: Math.round(t.startRest.cy + dy), height: t.startRest.height };
+                const p = t.poseId ? o.poses?.find((x) => x.id === t.poseId) : undefined;
+                if (p) p.layout = { ...(p.layout ?? {}), [format.id]: next };
+                else if (!t.poseId) o.layout[format.id] = next;
+              }
+            },
+            { key },
+          ),
+        ({ moved, how }) => {
+          if (!moved && how === 'up') {
+            select({ deviceOverlayId: overlayId, lineId: undefined, punchIn: undefined, entrance: undefined, poseId: undefined });
+          }
+        },
+      );
+    };
     for (const item of sortedOverlays) {
       const { overlay, phoneBeat, pose, zIndex } = item;
       const is3d = phoneBeat.device.kind === 'webgl3d';
@@ -757,9 +801,10 @@ export function StageOverlays({ scale, format, hideSafeArea }: { scale: number; 
       const center = { cx: effectiveRest.cx + pose.txPx, cy: effectiveRest.cy + pose.tyPx };
       // Skip hit box while completely off-screen during entrance/exit so underlying card/scene stays interactive.
       if (r.x + r.width <= 0 || r.x >= W || r.y + r.height <= 0 || r.y >= H) continue;
-      const isSelected = selection.deviceOverlayId === overlay.id;
+      const isSelected = selectedOverlays.has(overlay.id);
+      const soloSelected = isSelected && !overlayGroup;
       const selectedPose =
-        isSelected && selection.poseId ? overlay.poses?.find((p) => p.id === selection.poseId) : undefined;
+        soloSelected && selection.poseId ? overlay.poses?.find((p) => p.id === selection.poseId) : undefined;
       const rawActivePose = pose.activePoseId ? overlay.poses?.find((p) => p.id === pose.activePoseId) : undefined;
       const activePose =
         rawActivePose &&
@@ -769,7 +814,10 @@ export function StageOverlays({ scale, format, hideSafeArea }: { scale: number; 
           ? rawActivePose
           : undefined;
       const targetPose = selectedPose ?? activePose;
-      const keepPoseSelection = !!targetPose && isSelected && selection.poseId === targetPose.id;
+      const keepPoseSelection = !!targetPose && soloSelected && selection.poseId === targetPose.id;
+      const restStart = (): PhoneRest =>
+        targetPose ? resolvePoseStartRest(phoneBeat, targetPose, format, pose) : { ...getPhoneRest(phoneBeat, format) };
+      if (overlayGroup && isSelected) groupTargets.push({ overlayId: overlay.id, poseId: targetPose?.id, startRest: restStart(), rect: r });
 
       const commitOverlayLayout = (next: PhoneRest, key: string) => {
         if (targetPose) {
@@ -817,9 +865,21 @@ export function StageOverlays({ scale, format, hideSafeArea }: { scale: number; 
             stroke={isSelected ? C.accent : 'none'}
             strokeOpacity={stageDrag ? 0.9 : 0.45}
             strokeWidth={stroke}
-            aria-label={`${deviceOverlayName(overlay)}: drag to move in ${format.id.replace('x', ':')}`}
+            data-selected={isSelected || undefined}
+            aria-label={`${deviceOverlayName(overlay)}: drag to move in ${format.id.replace('x', ':')}, Shift-click to multi-select`}
             style={{ pointerEvents: 'all', cursor: 'move' }}
             onPointerDown={(e) => {
+              if (e.button === 0 && e.shiftKey) {
+                e.stopPropagation();
+                e.preventDefault();
+                setState({ playing: false });
+                toggleDeviceOverlaySelection(overlay.id);
+                return;
+              }
+              if (overlayGroup && isSelected) {
+                beginGroupDrag(e, overlay.id);
+                return;
+              }
               const key = `device-overlay:${overlay.id}:${targetPose?.id ?? 'rest'}:${++gestureSeq}`;
               select({
                 deviceOverlayId: overlay.id,
@@ -828,9 +888,7 @@ export function StageOverlays({ scale, format, hideSafeArea }: { scale: number; 
                 entrance: undefined,
                 poseId: keepPoseSelection && targetPose ? targetPose.id : undefined,
               });
-              const startRest = targetPose
-                ? resolvePoseStartRest(phoneBeat, targetPose, format, pose)
-                : { ...getPhoneRest(phoneBeat, format) };
+              const startRest = restStart();
               const snapCenter =
                 targetPose && pose.activePoseId !== targetPose.id ? { cx: startRest.cx, cy: startRest.cy } : center;
               let ensuredPreview = false;
@@ -846,7 +904,7 @@ export function StageOverlays({ scale, format, hideSafeArea }: { scale: number; 
               });
             }}
           />
-          {isSelected && (
+          {soloSelected && (
             <rect
               data-testid={`overlay-device-${overlay.id}-resize`}
               data-target-pose={targetPose?.id}
@@ -862,9 +920,7 @@ export function StageOverlays({ scale, format, hideSafeArea }: { scale: number; 
               style={{ pointerEvents: 'all', cursor: 'nwse-resize' }}
               onPointerDown={(e) => {
                 const key = `device-overlay-resize:${overlay.id}:${targetPose?.id ?? 'rest'}:${++gestureSeq}`;
-                const startRest = targetPose
-                  ? resolvePoseStartRest(phoneBeat, targetPose, format, pose)
-                  : { ...getPhoneRest(phoneBeat, format) };
+                const startRest = restStart();
                 let ensuredPreview = false;
                 beginDrag(e, null, (dx, dy) => {
                   if (targetPose && !ensuredPreview) {
@@ -885,6 +941,27 @@ export function StageOverlays({ scale, format, hideSafeArea }: { scale: number; 
           )}
         </g>,
       );
+    }
+
+    const groupBounds = overlayGroup ? computeBoundingRect(groupTargets.map((t) => t.rect)) : null;
+    if (overlayGroup && groupBounds) {
+      const pad = 6 * px;
+      const box = { x: groupBounds.x - pad, y: groupBounds.y - pad, width: groupBounds.width + pad * 2, height: groupBounds.height + pad * 2 };
+      items.push(
+        <rect
+          key="device-group-bounds"
+          data-testid="overlay-device-group-bounds"
+          {...box}
+          rx={6 * px}
+          fill="none"
+          stroke={C.accent}
+          strokeOpacity={0.55}
+          strokeWidth={stroke}
+          strokeDasharray={dash}
+          style={{ pointerEvents: 'none' }}
+        />,
+      );
+      chip = { rect: box, text: `${overlayGroup.length} phones` };
     }
   }
 

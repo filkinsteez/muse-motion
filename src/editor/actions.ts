@@ -169,6 +169,8 @@ function mergeSelection(prev: Selection, patch: Partial<Selection>, replace = fa
   }
 
   const next: Selection = { ...prev, ...patch };
+  // a phone multi-selection survives only edits that pass it along; any other selection drops it
+  if (!('deviceOverlayIds' in patch)) next.deviceOverlayIds = undefined;
   const selectingOverlay = 'deviceOverlayId' in patch && !!patch.deviceOverlayId;
   const selectingBeat = 'beatId' in patch && !!patch.beatId && !selectingOverlay;
   if (selectingOverlay) {
@@ -229,14 +231,27 @@ function mergeSelection(prev: Selection, patch: Partial<Selection>, replace = fa
   return next;
 }
 
+/** The selected device overlay group that still exists: deduped, primary included, or empty when under 2 clips. */
+function sanitizeOverlayGroup(sel: Selection, project: Project): { primaryId?: string; group: string[] } {
+  const existing = new Set((project.deviceOverlays ?? []).map((o) => o.id));
+  const group: string[] = [];
+  for (const id of sel.deviceOverlayIds ?? []) {
+    if (existing.has(id) && !group.includes(id)) group.push(id);
+  }
+  const primaryId = sel.deviceOverlayId && existing.has(sel.deviceOverlayId) ? sel.deviceOverlayId : group[group.length - 1];
+  if (primaryId && group.length > 0 && !group.includes(primaryId)) group.push(primaryId);
+  return { primaryId, group: group.length > 1 ? group : [] };
+}
+
 export function sanitizeSelection(sel: Selection, project: Project): Selection {
   const out: Selection = {};
-  const overlay = sel.deviceOverlayId
-    ? (project.deviceOverlays ?? []).find((o) => o.id === sel.deviceOverlayId)
-    : undefined;
+  const { primaryId, group } = sanitizeOverlayGroup(sel, project);
+  const multiOverlay = group.length > 1;
+  const overlay = primaryId ? (project.deviceOverlays ?? []).find((o) => o.id === primaryId) : undefined;
   const beat = !overlay && sel.beatId ? project.beats.find((b) => b.id === sel.beatId) : undefined;
   if (overlay) out.deviceOverlayId = overlay.id;
   else if (beat) out.beatId = beat.id;
+  if (multiOverlay) out.deviceOverlayIds = group;
 
   const conv = project.conversations.find((c) => c.id === sel.conversationId);
   if (conv) {
@@ -250,13 +265,13 @@ export function sanitizeSelection(sel: Selection, project: Project): Selection {
     if (sel.lineId && validIds.has(sel.lineId) && !deduped.includes(sel.lineId)) {
       deduped.push(sel.lineId);
     }
-    if (deduped.length > 0) {
+    if (deduped.length > 0 && !multiOverlay) {
       out.selectedLineIds = deduped;
       out.lineId = sel.lineId && deduped.includes(sel.lineId) ? sel.lineId : deduped[deduped.length - 1];
     }
   }
   if (sel.participantId && project.participants.some((p) => p.id === sel.participantId)) out.participantId = sel.participantId;
-  const phoneLike = overlay ?? (beat?.type === 'phone' ? beat : undefined);
+  const phoneLike = multiOverlay ? undefined : (overlay ?? (beat?.type === 'phone' ? beat : undefined));
   const validPose =
     sel.poseId && !out.lineId && phoneLike?.poses?.some((p) => p.id === sel.poseId) ? sel.poseId : undefined;
   if (validPose && !sel.punchIn && !sel.entrance) out.poseId = validPose;
@@ -329,6 +344,46 @@ export function setSelectedLines(beatId: string, lineIds: readonly string[], con
     entrance: undefined,
     poseId: undefined,
   });
+}
+
+/** Device overlay ids in the selection: the multi-selected phones, or the single selected clip. */
+export function selectedDeviceOverlayIds(sel: Selection): string[] {
+  if (sel.deviceOverlayIds && sel.deviceOverlayIds.length > 0) return sel.deviceOverlayIds;
+  return sel.deviceOverlayId ? [sel.deviceOverlayId] : [];
+}
+
+/**
+ * Shift-click on a phone: adds or removes `overlayId` from the selected device overlays. A selected pose / In /
+ * punch-in pill counts as its clip; a selected beat starts a fresh selection containing only `overlayId`.
+ */
+export function toggleDeviceOverlaySelection(overlayId: string): void {
+  const s = getState();
+  if (!s.project) return;
+  const nextIds = toggleIdInSelection(selectedDeviceOverlayIds(s.selection), overlayId);
+  if (nextIds.length === 0) {
+    select({}, true);
+    return;
+  }
+  const primary = nextIds.includes(overlayId)
+    ? overlayId
+    : s.selection.deviceOverlayId && nextIds.includes(s.selection.deviceOverlayId)
+      ? s.selection.deviceOverlayId
+      : nextIds[nextIds.length - 1];
+  select({
+    deviceOverlayId: primary,
+    deviceOverlayIds: nextIds,
+    lineId: undefined,
+    punchIn: undefined,
+    entrance: undefined,
+    poseId: undefined,
+  });
+}
+
+/** Esc or a click on empty space: a phone multi-selection drops back to its primary clip. False when none was active. */
+export function clearDeviceOverlayGroup(): boolean {
+  if (!getState().selection.deviceOverlayIds) return false;
+  select({ deviceOverlayIds: undefined });
+  return true;
 }
 
 /** Whether arrow-key nudging currently applies (one or more bubbles selected on a scene beat). */

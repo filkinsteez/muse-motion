@@ -55,6 +55,7 @@ describe('sampleBeatTransition', () => {
         chromaticAbPx: 0,
         camera3dFovDeg: BASE_CAMERA_3D_FOV_DEG,
         shutterVelocity: 0,
+        offsetY: 0,
       });
     }
 
@@ -497,5 +498,38 @@ describe('aspect-corrected inverse-FOV Optics Compensation & shutter chords', ()
     expect(mirrorUv(1.15)).toBeCloseTo(0.85, 10);
     expect(mirrorUv(-0.4)).toBeCloseTo(0.4, 10);
     expect(mirrorUv(1.4)).toBeCloseTo(0.6, 10);
+  });
+});
+
+describe('panY match-cut travel', () => {
+  const panOut: BeatTransition = { kind: 'velocity', direction: 'in', durationFrames: 12, zoom: 1, panY: -0.25 };
+
+  it('is an effect on its own, with no zoom', () => {
+    expect(transitionHasEffect(panOut, 'out')).toBe(true);
+    expect(transitionHasEffect({ ...panOut, panY: 0 }, 'out')).toBe(false);
+    expect(transitionHasEffect({ ...panOut, kind: 'none' }, 'out')).toBe(false);
+  });
+
+  it('accelerates into the cut on the out edge and settles from it on the in edge', () => {
+    const outBeat = { durationFrames: 52, outTransition: panOut };
+    expect(sampleBeatTransition(outBeat, 40).offsetY).toBe(0);
+    expect(sampleBeatTransition(outBeat, 46).offsetY).toBeCloseTo(-0.25 * whipEaseIn(0.5, SCALE_WHIP_POWER, SCALE_WHIP_EXP), 10);
+    expect(sampleBeatTransition(outBeat, 52).offsetY).toBeCloseTo(-0.25, 10);
+    expect(sampleBeatTransition(outBeat, 46).scale).toBe(1);
+
+    const inBeat = { durationFrames: 100, inTransition: { ...panOut, panY: 0.5, durationFrames: 24 } };
+    expect(sampleBeatTransition(inBeat, 0).offsetY).toBeCloseTo(0.5, 10);
+    expect(sampleBeatTransition(inBeat, 12).offsetY).toBeCloseTo(0.5 * whipEaseIn(0.5, SCALE_WHIP_POWER, SCALE_WHIP_EXP), 10);
+    expect(sampleBeatTransition(inBeat, 30).active).toBe(false);
+  });
+
+  it('matches cut speed when |panY| / durationFrames is equal on both edges', () => {
+    const outBeat = { durationFrames: 52, outTransition: panOut };
+    const inBeat = { durationFrames: 100, inTransition: { ...panOut, panY: 0.5, durationFrames: 24 } };
+    const eps = 1e-4;
+    const outSpeed = (sampleBeatTransition(outBeat, 52).offsetY - sampleBeatTransition(outBeat, 52 - eps).offsetY) / eps;
+    const inSpeed = (sampleBeatTransition(inBeat, eps).offsetY - sampleBeatTransition(inBeat, 0).offsetY) / eps;
+    expect(outSpeed).toBeCloseTo((SCALE_WHIP_CUT_SLOPE * -0.25) / 12, 3);
+    expect(inSpeed).toBeCloseTo(outSpeed, 3);
   });
 });

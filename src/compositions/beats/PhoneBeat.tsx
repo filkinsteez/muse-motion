@@ -8,6 +8,7 @@ import { ContactShadow } from '../device/ContactShadow';
 import { DeviceFrame } from '../device/DeviceFrame';
 import { deviceBounds, deviceLayout } from '../device/geometry';
 import { phoneMotion, phonePunchIn } from '../device/motion';
+import { phoneBeatPoseOpacity } from '../device3d/motion3d';
 import { Phone3D } from '../device3d/Phone3D';
 import { ScreenStack } from '../screens/ScreenStack';
 
@@ -19,10 +20,16 @@ export function PhoneBeatView({ beat }: { beat: PhoneBeat }) {
   const frameBox: CSSProperties = { position: 'absolute', left: 0, top: 0, width: format.width, height: format.height };
 
   if (beat.device.kind === 'webgl3d') {
+    // Same pose opacity overlays get from PhoneOverlayRenderer; the wrapper stays mounted so the WebGL slot never remounts.
+    const opacity = phoneBeatPoseOpacity(beat, frame, format);
     return (
       <div style={frameBox}>
         {layers.background && <PhoneBackground background={beat.background} frame={frame} />}
-        {layers.phone && <Phone3D beat={beat} device={beat.device} frame={frame} />}
+        {layers.phone && (
+          <div data-phone-beat-fade="" style={{ ...frameBox, opacity: opacity < 1 ? opacity : undefined }}>
+            <Phone3D beat={beat} device={beat.device} frame={frame} />
+          </div>
+        )}
       </div>
     );
   }

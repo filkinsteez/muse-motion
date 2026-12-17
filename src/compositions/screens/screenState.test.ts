@@ -39,12 +39,14 @@ describe('screen clocks', () => {
     expect(screenClock(beat, 30)).toBe(6);
   });
 
-  it('holds the first video frame until the clock starts, offset by the trim', () => {
+  it('holds the first video frame until the clock starts, offset by the trim and scaled by playbackRate', () => {
     const video = states[2] as Extract<ScreenState, { kind: 'video' }>;
     expect(videoSourceFrame(video, -10)).toBe(12);
     expect(videoSourceFrame(video, 0)).toBe(12);
     expect(videoSourceFrame(video, 5)).toBe(17);
     expect(videoSourceFrame({ kind: 'video', atFrame: 0, asset: 'x' }, 5)).toBe(5);
+    expect(videoSourceFrame({ kind: 'video', atFrame: 0, asset: 'x', trimInFrame: 100, playbackRate: 1.5 }, 10)).toBe(115);
+    expect(videoSourceFrame({ kind: 'video', atFrame: 0, asset: 'x', trimInFrame: 100, playbackRate: 1.5 }, -4)).toBe(100);
   });
 
   it('offsets the thread clock by conversationStart', () => {

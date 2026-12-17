@@ -1,10 +1,10 @@
 import { layerVisibility, type LayerId, type LayerVisibility } from '../../src/engine/contracts';
 import { BUBBLE_EXIT_FRAMES, BUBBLE_REVEAL_FRAMES, ROW_REVEAL_FRAMES, deviceAspect, getPhoneRest } from '../../src/engine/defaults';
-import { EASINGS, clamp } from '../../src/engine/easing';
+import { clamp, resolveEasing } from '../../src/engine/easing';
 import type { FormatSpec } from '../../src/engine/formats';
-import type { Beat, CardBeat, Frame, Locale, Phone3DKeyframePose, PhoneBeat, PhoneMove, Project, SceneBeat, ScreenState } from '../../src/engine/schema';
+import type { Beat, CardBeat, CardReveal, Frame, Locale, Phone3DKeyframePose, PhoneBeat, PhoneMove, Project, SceneBeat, ScreenState } from '../../src/engine/schema';
 import { deviceOverlayAsPhoneBeat, deviceOverlaysAt, resolveLines, type ResolvedBeat, type Timeline } from '../../src/engine/timeline';
-import { cardRevealFrames } from '../../src/compositions/beats/CardBeat';
+import { cardCycleWindows, cardRevealFrames, cardRevealStartFrame } from '../../src/compositions/beats/CardBeat';
 import { matchFrames, phonePunchIn, punchInHasEffect, punchInMode } from '../../src/compositions/device/motion';
 import { evaluateKeyframePoses, type ResolvedKeyframeState } from '../../src/compositions/device3d/motion3d';
 import { resolveTurn } from '../../src/compositions/device3d/specs';
@@ -187,7 +187,8 @@ function phoneSpans(project: Project, beat: PhoneBeat, locale: Locale, fps: numb
       case 'space': {
         if (state.animate === false) break;
         const zero = beat.screenStartFrame + (state.buildStart ?? 0);
-        spans.push(...clip([[zero, zero + spaceBuildEndFrame(state.space ?? DEFAULT_SPACE, fps), 'space build']], window));
+        const buildEnd = spaceBuildEndFrame(state.space ?? DEFAULT_SPACE, fps, { flow: state.flow });
+        spans.push(...clip([[zero, zero + buildEnd, 'space build']], window));
         break;
       }
       // Recordings are footage: every sub-frame of a frame shows the same source frame, so they never need samples.
@@ -215,8 +216,33 @@ function sceneSpans(project: Project, beat: SceneBeat, locale: Locale): Span[] {
 }
 
 function cardSpans(beat: CardBeat, fps: number): Span[] {
+  const spans: Span[] = [];
+  const reveal: CardReveal = beat.reveal ?? 'words';
   const dur = cardRevealFrames(beat, fps);
-  return dur > 0 ? [[0, dur, 'card fade-in']] : [];
+  const revealStart = cardRevealStartFrame(beat);
+  switch (reveal) {
+    case 'words':
+    case 'fade':
+      if (dur > 0) spans.push([revealStart, revealStart + dur, 'card fade-in']);
+      break;
+    case 'staccato':
+    case 'none':
+      // Hard-cut staccato pop-ins and instant reveals must stay razor-sharp (never shutter-averaged into a fade).
+      break;
+    default: {
+      const unhandled: never = reveal;
+      throw new Error(`Unhandled CardReveal: ${String(unhandled)}`);
+    }
+  }
+  for (const w of cardCycleWindows(beat, fps)) {
+    if (w.to > w.from && w.from < beat.durationFrames) {
+      spans.push([w.from, w.to, 'card cycle']);
+    }
+  }
+  if (beat.fadeOut && beat.fadeOut.durationFrames > 0 && beat.fadeOut.startFrame < beat.durationFrames) {
+    spans.push([beat.fadeOut.startFrame, beat.fadeOut.startFrame + beat.fadeOut.durationFrames, 'card fade-out']);
+  }
+  return spans;
 }
 
 function cardPhoneAsBeat(beat: CardBeat): PhoneBeat | undefined {
@@ -416,7 +442,7 @@ function moveDistancePx(project: Project, beat: PhoneBeat, move: PhoneMove, form
 /** Eased 0..1 progress of a move at beat time t; exits play the curve backwards, as the phone does. */
 function moveProgress(move: PhoneMove, t: number, exit: boolean): number {
   const linear = move.durationFrames <= 0 ? (t >= move.startFrame ? 1 : 0) : clamp((t - move.startFrame) / move.durationFrames, 0, 1);
-  const ease = EASINGS[move.easing];
+  const ease = resolveEasing(move.easing);
   return exit ? 1 - ease(1 - linear) : ease(linear);
 }
 
@@ -527,7 +553,8 @@ function transitionTravelPx(beat: Beat, format: FormatSpec, t0: number, t1: numb
   const sc1 = s1.active ? s1.scale : 1;
   const eff0 = s0.active ? s0.scale / opticalRadialRatio(rSample, s0.fovRad, s0.direction) : 1;
   const eff1 = s1.active ? s1.scale / opticalRadialRatio(rSample, s1.fovRad, s1.direction) : 1;
-  return radiusPx * Math.max(Math.abs(sc1 - sc0), Math.abs(eff1 - eff0));
+  const panPx = Math.abs((s1.active ? s1.offsetY : 0) - (s0.active ? s0.offsetY : 0)) * format.height;
+  return radiusPx * Math.max(Math.abs(sc1 - sc0), Math.abs(eff1 - eff0)) + panPx;
 }
 
 /** The base count, raised (odd, at most MAX_ADAPTIVE_SAMPLES) until samples are no more than MAX_SUBFRAME_STEP_PX apart. */

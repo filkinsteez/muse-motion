@@ -23,6 +23,9 @@ export default defineConfig({
       },
       {
         extends: true,
+        resolve: {
+          alias: { 'lottie-web': path.join(path.dirname(fileURLToPath(import.meta.url)), 'src/engine/media/lottieWebStub.ts') },
+        },
         test: {
           name: 'dom',
           environment: 'jsdom',

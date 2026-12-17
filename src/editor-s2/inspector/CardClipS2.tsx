@@ -14,7 +14,7 @@ import {
 import type { Key } from '@react-types/shared';
 import { CrosshairIcon, RotateCcwIcon, XIcon } from 'lucide-react';
 import { useState } from 'react';
-import { CARD_DEFAULT_MARK_SIZE, CARD_DEFAULT_REVEAL_SEC } from '../../compositions/beats/CardBeat';
+import { CARD_DEFAULT_MARK_SIZE, CARD_DEFAULT_REVEAL_SEC, CARD_WORDMARK_KINDS } from '../../compositions/beats/CardBeat';
 import { DEFAULT_CARD_PLATE_TEXT_POS, defaultCardTextPos, getCardPlateCrop, getCardPlateFit } from '../../engine/defaults';
 import { getFormat } from '../../engine/formats';
 import type {
@@ -24,12 +24,13 @@ import type {
   CardPlateStyle,
   CardPlateTreatment,
   CardReveal,
+  CardWordmark,
   PlateFit,
   Project,
 } from '../../engine/schema';
 import { getAsset } from '../../engine/timeline';
 import { update } from '../../editor/actions';
-import { editBeat } from '../../editor/inspector/common';
+import { cardUsesWordmark, editBeat, ensureWordmarkPreviewFrame } from '../../editor/inspector/common';
 import { MediaSlot } from '../../editor/inspector/MediaSlot';
 import { setCardPlate } from '../../editor/model/drop';
 import { getCardHeadline, isBaseLocale, setCardHeadline, setStringOverride, stringKeys, stringOverride } from '../../editor/model/edit';
@@ -77,7 +78,7 @@ export function CardClipS2({ beat }: { beat: CardBeat }) {
   const edit = (fn: (b: CardBeat) => void, key?: string) => editBeat<CardBeat>(beat.id, fn, key);
 
   const [expandedKeys, setExpandedKeys] = useState<Set<Key>>(() => {
-    const keys: Key[] = ['content', 'plate', 'transform'];
+    const keys: Key[] = ['content', 'wordmark', 'plate', 'transform'];
     if (hasActiveBeatTransition(beat)) keys.push('transitions');
     return new Set(keys);
   });
@@ -148,6 +149,22 @@ export function CardClipS2({ beat }: { beat: CardBeat }) {
         b.mark = { assets: pair, ...(b.mark?.size ? { size: b.mark.size } : {}) };
       });
     }
+  };
+
+  const showWordmark = cardUsesWordmark(beat);
+  const wordmark = beat.wordmark;
+  const wordmarkAsset = getAsset(project, wordmark?.asset);
+  const wordmarkScalePct = Math.round((wordmark?.scale ?? 1) * 100);
+  const wordmarkOffsetPct = Math.round((wordmark?.offsetY ?? 0) * 1000) / 10;
+  const hasWordmarkTweak = wordmark?.scale !== undefined || wordmark?.offsetY !== undefined;
+  const setWordmark = (fn: (w: CardWordmark) => void, key: string) => {
+    ensureWordmarkPreviewFrame(beat.id);
+    edit((b) => {
+      if (!b.wordmark) return;
+      const next = { ...b.wordmark };
+      fn(next);
+      b.wordmark = next;
+    }, `wordmark:${key}`);
   };
 
   const setMarkAsset = (slot: 0 | 1, assetId: string) =>
@@ -271,7 +288,7 @@ export function CardClipS2({ beat }: { beat: CardBeat }) {
                 <span className="s2-subhead-label">Reveal</span>
               </div>
               <SegmentedControl
-                aria-label="Reveal style"
+                aria-label="Reveal preset"
                 isJustified
                 UNSAFE_className="s2-seg-compact"
                 UNSAFE_style={{ width: '100%' }}
@@ -285,13 +302,28 @@ export function CardClipS2({ beat }: { beat: CardBeat }) {
                   });
                 }}
               >
-                <SegmentedControlItem id="words">Words</SegmentedControlItem>
+                <SegmentedControlItem id="staccato">Staccato</SegmentedControlItem>
+                <SegmentedControlItem id="words">Float</SegmentedControlItem>
                 <SegmentedControlItem id="fade">Fade</SegmentedControlItem>
                 <SegmentedControlItem id="none">None</SegmentedControlItem>
               </SegmentedControl>
 
               {reveal !== 'none' && (
                 <DialGroup>
+                  <DialSecondsScrub
+                    label="Reveal start"
+                    frames={beat.revealStartFrame ?? 0}
+                    fps={fps}
+                    minFrames={0}
+                    maxFrames={Math.max(1, beat.durationFrames - 1)}
+                    testId="dial-card-reveal-start"
+                    onChange={(v) =>
+                      edit((b) => {
+                        if (v > 0) b.revealStartFrame = v;
+                        else delete b.revealStartFrame;
+                      }, 'revealStart')
+                    }
+                  />
                   <DialSecondsScrub
                     label="Reveal duration"
                     frames={revealFrames}
@@ -414,6 +446,100 @@ export function CardClipS2({ beat }: { beat: CardBeat }) {
           </div>
         </AccordionItemPanel>
       </AccordionItem>
+
+      {/* Inline brand wordmark at the {{wordmark}} token */}
+      {showWordmark && (
+        <AccordionItem id="wordmark" UNSAFE_className="s2-accordion-item" data-testid="card-wordmark-section">
+          <AccordionItemHeader>
+            <AccordionItemTitle>Wordmark</AccordionItemTitle>
+          </AccordionItemHeader>
+          <AccordionItemPanel>
+            <div className="s2-section-body">
+              <div className="s2-screen-row">
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <MediaSlot
+                    testId="card-wordmark-slot"
+                    assetId={wordmark?.asset}
+                    kinds={[...CARD_WORDMARK_KINDS]}
+                    emptyLabel="Choose wordmark image or Lottie"
+                    detail={wordmark && !wordmarkAsset ? 'Missing asset · click to replace' : wordmark ? undefined : 'Fills the {{wordmark}} token'}
+                    onAssign={(a) => edit((b) => (b.wordmark = { ...(b.wordmark ?? {}), asset: a.id }))}
+                  />
+                </div>
+                {wordmark && (
+                  <button
+                    type="button"
+                    className="s2-icon-btn"
+                    aria-label="Remove wordmark"
+                    data-testid="card-wordmark-clear"
+                    onClick={() => edit((b) => void delete b.wordmark)}
+                  >
+                    <XIcon size={12} />
+                  </button>
+                )}
+              </div>
+
+              {wordmark && (
+                <div className="s2-subsection" data-testid="card-wordmark-fit">
+                  <div className="s2-subhead">
+                    <span className="s2-subhead-label">Fit to headline</span>
+                    <ActionButton
+                      isQuiet
+                      size="XS"
+                      isDisabled={!hasWordmarkTweak}
+                      data-testid="card-wordmark-reset"
+                      onPress={() =>
+                        setWordmark((w) => {
+                          delete w.scale;
+                          delete w.offsetY;
+                        }, 'reset')
+                      }
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                        <RotateCcwIcon size={11} /> Reset
+                      </span>
+                    </ActionButton>
+                  </div>
+                  <DialGroup testId="card-wordmark-dials">
+                    <DialScrub
+                      label="Size"
+                      value={wordmarkScalePct}
+                      min={50}
+                      max={200}
+                      step={1}
+                      unit="%"
+                      testId="dial-card-wordmark-size"
+                      onChange={(pct) =>
+                        setWordmark((w) => {
+                          const next = Math.max(0.5, Math.min(2, Math.round(pct) / 100));
+                          if (Math.abs(next - 1) < 0.001) delete w.scale;
+                          else w.scale = next;
+                        }, 'scale')
+                      }
+                    />
+                    <DialScrub
+                      label="Vertical offset"
+                      value={wordmarkOffsetPct}
+                      min={-50}
+                      max={50}
+                      step={0.5}
+                      unit="%"
+                      testId="dial-card-wordmark-offset"
+                      onChange={(pct) =>
+                        setWordmark((w) => {
+                          const next = Math.max(-0.5, Math.min(0.5, Math.round(pct * 10) / 1000));
+                          if (Math.abs(next) < 0.0005) delete w.offsetY;
+                          else w.offsetY = next;
+                        }, 'offsetY')
+                      }
+                    />
+                  </DialGroup>
+                </div>
+              )}
+            </div>
+          </AccordionItemPanel>
+        </AccordionItem>
+      )}
 
       {/* 2. Closing Video / Background Plate */}
       <AccordionItem id="plate" UNSAFE_className="s2-accordion-item" data-testid="card-plate-section">

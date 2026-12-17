@@ -1,10 +1,22 @@
 import { TYPING_LEAD_FRAMES } from '../../../engine/defaults';
+import type { Participant } from '../../../engine/schema';
+import type { ResolvedLine } from '../../../engine/timeline';
 import { EASINGS, clamp } from '../../../engine/easing';
 import { revealT } from '../animation';
 import { MOTION } from './tokens';
 
 // Every function here is a pure function of the (possibly fractional) thread clock, so sub-frame motion blur
 // samples land between frames smoothly.
+
+export function perspectiveKind(
+  line: ResolvedLine,
+  owner: string | undefined,
+  ownerParticipant: Participant | undefined,
+  hasUserLine: boolean,
+): 'user' | 'agent' {
+  if (!owner || (ownerParticipant?.kind === 'agent' && hasUserLine)) return line.speaker.kind;
+  return line.speaker.id === owner ? 'user' : 'agent';
+}
 
 export interface ChatLine {
   inFrame: number;
@@ -232,6 +244,98 @@ export function typedText(plan: TypingPlan, frame: number): string {
   return plan.graphemes.slice(0, typedCount(plan, frame)).join('');
 }
 
+/** Splits `text` at pre-measured soft line-break UTF-16 indices so partial words never flash on line N before wrapping to N+1. */
+export function splitAtWrapBreaks(text: string, breaks: readonly number[]): string[] {
+  if (!text || breaks.length === 0) return [text];
+  const lines: string[] = [];
+  let start = 0;
+  for (const br of breaks) {
+    if (br <= start) continue;
+    if (br >= text.length) break;
+    lines.push(text.slice(start, br));
+    start = br;
+  }
+  lines.push(text.slice(start));
+  return lines;
+}
+
+/** Counts visual lines rendered by `Composer` for `text`, combining soft wrap breaks and explicit `\n` newlines. */
+export function visualLineCount(text: string, breaks: readonly number[]): number {
+  if (!text) return 1;
+  let count = 0;
+  for (const segment of splitAtWrapBreaks(text, breaks)) {
+    count += segment.split('\n').length;
+  }
+  return Math.max(1, count);
+}
+
+export interface ComposerWrapStop {
+  /** Integer frame when this wrapped line first appears (matches discreteFrame = Math.round(frame)). */
+  frame: number;
+  /** Additional composer height (px) added by this line wrap. */
+  delta: number;
+}
+
+/**
+ * Pure schedule of composer line-wrap growth stops for a typed user line.
+ * Each stop lands on the integer frame (`Math.ceil(appear)`) when the first grapheme of a new
+ * visual line renders in the composer before `intro.send`, capped at `maxLines`.
+ */
+export function composerWrapStops(
+  plan: TypingPlan | null,
+  intro: ChatIntro | null,
+  wrapBreaks: readonly number[],
+  lineHeight: number,
+  maxLines: number,
+): ComposerWrapStop[] {
+  if (!plan || !intro || maxLines <= 1) return [];
+  const stops: ComposerWrapStop[] = [];
+  let prefix = '';
+  let prevLines = 1;
+  for (let k = 0; k < plan.graphemes.length; k++) {
+    const firstFrame = Math.ceil(plan.appear[k]!);
+    if (firstFrame >= intro.send) break;
+    prefix += plan.graphemes[k]!;
+    const nextLines = Math.min(maxLines, visualLineCount(prefix, wrapBreaks));
+    if (nextLines > prevLines) {
+      stops.push({ frame: firstFrame, delta: (nextLines - prevLines) * lineHeight });
+      prevLines = nextLines;
+      if (prevLines >= maxLines) break;
+    }
+  }
+  return stops;
+}
+
+export interface ComposerExpansion {
+  /** Monotonic eased extra height (px) accumulated from line wraps, handed off smoothly to the sent row on send. */
+  growExtra: number;
+  /** Active composer pill extra height (px): eases up smoothly on each line wrap and clears cleanly to 0 on send. */
+  pillExtra: number;
+}
+
+/**
+ * Deterministic, fractional-frame composer height expansion for both the growing composer pill (`pillExtra`)
+ * and message rows above the typed line (`growExtra`).
+ */
+export function composerExpansion(
+  frame: number,
+  intro: ChatIntro | null,
+  stops: readonly ComposerWrapStop[],
+  fps: number,
+): ComposerExpansion {
+  if (!intro || stops.length === 0) return { growExtra: 0, pillExtra: 0 };
+  const duration = framesFor(MOTION.composerSeconds, fps);
+  const ease = EASINGS[MOTION.composerEasing];
+  let growExtra = 0;
+  for (const stop of stops) {
+    growExtra += stop.delta * ease(revealT(frame, stop.frame, duration));
+  }
+  // Lock the composer pill reset to the same shutter-center frame boundary as the composer text clear
+  // so 180° motion-blur sub-frames never show a half-shrunk empty pill or double-exposed border on send.
+  const pillExtra = Math.round(frame) < intro.send ? Math.max(0, growExtra) : 0;
+  return { growExtra, pillExtra };
+}
+
 // The key of the newest grapheme lights up and fades over MOTION.keyPressSeconds.
 export function keyPress(plan: TypingPlan, frame: number, fps: number): { grapheme: string; strength: number } | null {
   const count = typedCount(plan, frame);
@@ -272,6 +376,7 @@ export function rowFrames(
   gap: number,
   frame: number,
   fps: number,
+  composerGrowExtra = 0,
 ): RowFrame[] {
   const duration = framesFor(MOTION.rowSeconds, fps);
   const ease = EASINGS[MOTION.rowEasing];
@@ -299,7 +404,13 @@ export function rowFrames(
       typing,
       typingElapsed: frame - row.start,
     };
-    below += (height + gap) * grow;
+    if (i === timeline.intro?.lineIndex) {
+      // Existing messages above the composer smoothly hand off from the multi-line composer push-up
+      // to the sent bubble's height + gap, preventing both overlap while typing and any dip on send.
+      below += composerGrowExtra * (1 - grow) + (height + gap) * grow;
+    } else {
+      below += (height + gap) * grow;
+    }
   }
   return frames;
 }

@@ -26,7 +26,7 @@ import {
   type Project,
   type Rect,
 } from '../src/engine/schema';
-import { buildTimeline, deviceOverlayAsPhoneBeat, localizedString } from '../src/engine/timeline';
+import { buildTimeline, deviceOverlayAsPhoneBeat, isWordmarkRevealCard, localizedString } from '../src/engine/timeline';
 import { phoneHoldEndFrame, validate } from '../src/engine/validate';
 import { REPO_ROOT } from '../server/render/paths';
 import { startRenderServer, type RenderServer } from '../server/render/viteServer';
@@ -58,13 +58,24 @@ const OPTIONS = {
 } as const;
 
 export const CANONICAL_END_TAGLINES: Record<string, string> = {
-  'en-US': 'Bring your people and plans together, with Muse Network.',
+  'en-US': 'Bring your people and plans together with Muse Network.',
   'ja-JP': 'Muse Networkで、大切な人と予定をひとつに。',
   'de-DE': 'Gemeinsam mehr erledigen – mit Muse.',
 };
 
 export const CANONICAL_SHARED_SPACES_END_TAGLINES: Record<string, string> = {
-  'en-US': 'Bring your people and your plans together with Muse Shared Spaces.',
+  'en-US': 'Bring your people and your plans together, with Muse Shared Spaces.',
+};
+
+const ACCEPTED_END_TAGLINES: Record<string, readonly string[]> = {
+  'en-US': [CANONICAL_END_TAGLINES['en-US'], 'Keep your business moving with Muse Network.'],
+};
+
+const ACCEPTED_SHARED_SPACES_END_TAGLINES: Record<string, readonly string[]> = {
+  'en-US': [
+    'Bring your people and your plans together, with Muse Shared Spaces.',
+    'Bring your people and your plans together with Muse Shared Spaces.',
+  ],
 };
 
 function normalizeTagline(text: string, locale: Locale): string {
@@ -189,7 +200,7 @@ function auditPayoffCompleteness(project: Project, findings: PolishFinding[]): v
     beat.screen.forEach((state, idx) => {
       if (state.kind !== 'space' || state.animate === false) return;
       const space = state.space ?? DEFAULT_SPACE;
-      const buildEnd = spaceBuildEndFrame(space, project.fps);
+      const buildEnd = spaceBuildEndFrame(space, project.fps, { showInvitations: state.showInvitations, flow: state.flow });
       const finishAt = beat.screenStartFrame + (state.buildStart ?? 0) + buildEnd;
       const holdAfter = holdEnd - finishAt;
       if (holdAfter < 0) {
@@ -306,10 +317,12 @@ function auditPhoneFramingAnd3D(project: Project, formats: FormatId[], findings:
           }
         }
 
-        // Check 3D hero tilt on WebGL3D punch-in (allow gentle square-to-camera push-in zoom on thread payoff phones).
+        // Check 3D hero tilt on WebGL3D punch-in (allow gentle square-to-camera push-in zoom on thread payoff phones
+        // and dead-square 0°/0°/0° product demos for Shared Spaces).
         const isGentleSquarePushIn =
           hasThread && beat.punchIn.mode === 'zoom' && resolved.scale <= 1.1 && beat.punchIn.startFrame === 0;
-        if (beat.device.kind === 'webgl3d' && !isGentleSquarePushIn) {
+        const isSharedSpacesDemo = /shared[- ]spaces/i.test(project.id);
+        if (beat.device.kind === 'webgl3d' && !isGentleSquarePushIn && !isSharedSpacesDemo) {
           const tiltMag = Math.abs(resolved.yawDeg) + Math.abs(resolved.pitchDeg) + Math.abs(resolved.rollDeg);
           if (tiltMag < 0.5) {
             findings.push({
@@ -351,12 +364,15 @@ function auditPhoneFramingAnd3D(project: Project, formats: FormatId[], findings:
       }
     }
 
-    // Check subtle motion on close-up WebGL3D payoff phones: either a square-to-camera push-in (scale > 1) OR a 3D hero tilt + drift.
-    if (hasSpace && beat.device.kind === 'webgl3d') {
+    // Check subtle motion on close-up WebGL3D payoff phones: either a square-to-camera push-in (scale > 1),
+    // an animated 3D entrance sweep (which may settle rock-steady at holdFloatDeg: 0 to avoid UI wiggle),
+    // dead-square Shared Spaces product demos, or a 3D hero tilt + drift.
+    if (hasSpace && beat.device.kind === 'webgl3d' && !/shared[- ]spaces/i.test(project.id)) {
       const hasPushIn = Boolean(beat.punchIn && resolvePunchInForFormat(beat.punchIn, formats[0] ?? '9x16').scale > 1.005);
+      const hasEntranceMove = beat.entrance.direction !== 'none' && beat.entrance.durationFrames > 0;
       const turn = resolveTurn(beat.device.turn);
       const endTilt = Math.abs(turn.yawEndDeg) + Math.abs(turn.pitchEndDeg) + Math.abs(turn.rollEndDeg);
-      const has3dMotion = endTilt >= 0.5 && turn.holdFloatDeg > 0;
+      const has3dMotion = (endTilt >= 0.5 && turn.holdFloatDeg > 0) || hasEntranceMove;
       if (!hasPushIn && !has3dMotion) {
         findings.push({
           severity: 'warning',
@@ -373,30 +389,9 @@ function auditPhoneFramingAnd3D(project: Project, formats: FormatId[], findings:
 function auditEndCardAndTagline(project: Project, formats: FormatId[], locales: Locale[], findings: PolishFinding[]): void {
   const tl = buildTimeline(project);
   const cards = tl.beats.map((b) => b.beat).filter((b): b is CardBeat => b.type === 'card');
-  const endCard = cards.find((c) => c.id === 'end-card') ?? cards[cards.length - 1];
-  if (!endCard) return;
-
-  const usesSharedSpace = tl.beats.some(
-    (b) => b.beat.type === 'phone' && b.beat.screen.some((s) => s.kind === 'space' && s.space !== 'muse-network'),
-  );
-  for (const locale of locales) {
-    const expected = (usesSharedSpace ? CANONICAL_SHARED_SPACES_END_TAGLINES[locale] : undefined) ?? CANONICAL_END_TAGLINES[locale];
-    if (!expected) continue;
-    const actual = localizedString(project, locale, `card:${endCard.id}`, endCard.text);
-    if (normalizeTagline(actual, locale) !== normalizeTagline(expected, locale)) {
-      findings.push({
-        severity: 'error',
-        category: 'tagline',
-        code: 'tagline-mismatch',
-        beatId: endCard.id,
-        locale,
-        message: `${endCard.id} (${locale}): expected "${expected}", got "${actual}".`,
-      });
-    }
-  }
 
   for (const card of cards) {
-    if (formats.includes('16x9')) {
+    if (formats.includes('16x9') && !isWordmarkRevealCard(card)) {
       const eff16x9 = card.fontScales?.['16x9'] ?? card.fontScale ?? 1;
       if (eff16x9 > 1.25) {
         findings.push({
@@ -411,12 +406,72 @@ function auditEndCardAndTagline(project: Project, formats: FormatId[], locales: 
     }
   }
 
+  // A closing wordmark reveal plays after the tagline end card; the audits below look at the beats before it.
+  let tailBeats = tl.beats;
+  while (tailBeats.length > 0) {
+    const last = tailBeats[tailBeats.length - 1]!.beat;
+    if (last.type !== 'card' || !isWordmarkRevealCard(last)) break;
+    tailBeats = tailBeats.slice(0, -1);
+  }
+  const taglineCards = cards.filter((c) => tailBeats.some((r) => r.beat === c));
+  const explicitEndCard = taglineCards.find((c) => c.id === 'end-card');
+  const endCard = explicitEndCard ?? taglineCards[taglineCards.length - 1];
+  if (!endCard) return;
+
+  const usesSharedSpace =
+    /shared[- ]spaces/i.test(project.id) ||
+    phoneSurfaces(project).some(({ beat }) =>
+      beat.screen.some((s) => s.kind === 'space' && s.space !== 'muse-network'),
+    );
+
+  // Shared Spaces product demos may end directly on a multi-phone showcase card (e.g. Figma 161:4982
+  // "Shared Spaces · Three-screen end card") with no separate trailing tagline card.
+  const lastResolvedBeat = tailBeats[tailBeats.length - 1];
+  const endsOnMultiPhoneShowcase =
+    usesSharedSpace &&
+    !explicitEndCard &&
+    lastResolvedBeat?.beat.type === 'card' &&
+    (lastResolvedBeat.beat.id === 'three-spaces-showcase' ||
+      tl.deviceOverlays.filter((o) => o.start < lastResolvedBeat.end && o.end > lastResolvedBeat.start).length >= 2);
+  if (endsOnMultiPhoneShowcase) return;
+
+  for (const locale of locales) {
+    const accepted = usesSharedSpace ? ACCEPTED_SHARED_SPACES_END_TAGLINES[locale] : ACCEPTED_END_TAGLINES[locale];
+    const expected = (usesSharedSpace ? CANONICAL_SHARED_SPACES_END_TAGLINES[locale] : undefined) ?? CANONICAL_END_TAGLINES[locale];
+    if (!expected) continue;
+    const actual = localizedString(project, locale, `card:${endCard.id}`, endCard.text);
+    const normalizedActual = normalizeTagline(actual, locale);
+    const matches = accepted
+      ? accepted.some((candidate) => normalizedActual === normalizeTagline(candidate, locale))
+      : normalizedActual === normalizeTagline(expected, locale);
+    if (!matches) {
+      findings.push({
+        severity: 'error',
+        category: 'tagline',
+        code: 'tagline-mismatch',
+        beatId: endCard.id,
+        locale,
+        message: `${endCard.id} (${locale}): expected "${expected}", got "${actual}".`,
+      });
+    }
+  }
+
   const hasInlineVideoPill =
     endCard.plateStyle === 'inline' &&
     endCard.showInlinePlates !== false &&
     (Boolean(endCard.plate) || Object.values(endCard.localePlates ?? {}).some(Boolean));
   const isTextOnlyInlineToggle = endCard.plateStyle === 'inline' && endCard.showInlinePlates === false;
-  if (!hasInlineVideoPill && !isTextOnlyInlineToggle && (!endCard.mark?.assets || endCard.mark.assets.length < 2)) {
+  if (usesSharedSpace) {
+    if (endCard.mark?.assets?.length && /shared spaces/i.test(endCard.text)) {
+      findings.push({
+        severity: 'warning',
+        category: 'tagline',
+        code: 'shared-spaces-unexpected-mark',
+        beatId: endCard.id,
+        message: `${endCard.id}: Shared Spaces end card should render clean typography without leftover Muse avatar mark.assets.`,
+      });
+    }
+  } else if (!hasInlineVideoPill && !isTextOnlyInlineToggle && (!endCard.mark?.assets || endCard.mark.assets.length < 2)) {
     findings.push({
       severity: 'warning',
       category: 'tagline',

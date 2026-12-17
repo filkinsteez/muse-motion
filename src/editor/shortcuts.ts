@@ -1,6 +1,7 @@
 import {
   beginPointerGesture,
   canNudgeSelectedBubbles,
+  clearDeviceOverlayGroup,
   commitBoundary,
   endPointerGesture,
   getTimeline,
@@ -18,6 +19,7 @@ import { toggleAssets } from './layout';
 import { saveNow } from './persistence';
 import { getState, setState } from './store';
 import { splitAtPlayhead } from './timeline/beatOps';
+import { zoomTimeline, type TimelineZoomCommand } from './timeline/zoom';
 
 const NON_TEXT_INPUTS = new Set(['checkbox', 'radio', 'button', 'color', 'range', 'submit', 'reset', 'file']);
 /** Held during drags for axis lock / scrub speed; they don't interrupt the gesture. */
@@ -83,6 +85,13 @@ function shortcutKey(e: KeyboardEvent): string {
 function isNativeHistoryCombo(e: KeyboardEvent, key: string, isRedo: boolean): boolean {
   if (IS_MAC) return e.metaKey && !e.ctrlKey && key === 'z';
   return e.ctrlKey && !e.metaKey && (key === 'z' || (isRedo && key === 'y'));
+}
+
+function timelineZoomCommand(key: string): TimelineZoomCommand | null {
+  if (key === '=' || key === '+') return 'in';
+  if (key === '-' || key === '_') return 'out';
+  if (key === '0') return 'fit';
+  return null;
 }
 
 function editPoints(): number[] {
@@ -171,6 +180,12 @@ export function installShortcuts(): () => void {
       splitAtPlayhead();
       return;
     }
+    // ⌘+ / ⌘− zoom the timeline and ⌘0 fits it, in place of the browser's page zoom
+    const zoomCommand = timelineZoomCommand(key);
+    if (mod && !e.altKey && zoomCommand && !getState().modal && !isTypingTarget(e.target)) {
+      if (zoomTimeline(zoomCommand)) e.preventDefault();
+      return;
+    }
 
     const s = getState();
     if (s.modal || !s.project) return;
@@ -197,7 +212,9 @@ export function installShortcuts(): () => void {
       }
       case 'Escape': {
         if (inInteractiveWidget) return;
-        if (s.selectedLineIds.length > 0 || s.selection.lineId) {
+        if (clearDeviceOverlayGroup()) {
+          e.preventDefault();
+        } else if (s.selectedLineIds.length > 0 || s.selection.lineId) {
           e.preventDefault();
           select({ beatId: s.selection.beatId, lineId: undefined, punchIn: undefined, entrance: undefined });
         }

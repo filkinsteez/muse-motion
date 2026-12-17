@@ -11,6 +11,7 @@ export interface ProjectSummary {
   updatedAt: string;
   /** projects/dev/* experiments, addressed as 'dev.<stem>' */
   dev?: boolean;
+  archived?: boolean;
   /** Read-only golden deliverable template in cloud mode. */
   isTemplate?: boolean;
   ownerId?: string | null;

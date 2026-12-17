@@ -10,6 +10,8 @@ export interface Selection {
   beatId?: string;
   /** Selected clip id on the separate Device overlay track (mutually exclusive with beatId). */
   deviceOverlayId?: string;
+  /** Device overlay clips selected together (2+, includes `deviceOverlayId` as the primary); absent for a single clip. */
+  deviceOverlayIds?: string[];
   conversationId?: string;
   lineId?: string;
   /** Selected line ids within `conversationId` (includes `lineId` when non-empty). */

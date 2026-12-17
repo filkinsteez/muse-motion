@@ -11,7 +11,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { HTTPException } from 'hono/http-exception';
 import { newId } from '../../src/engine/defaults.js';
 import type { Asset } from '../../src/engine/schema.js';
-import { probeMedia, type ProbeResult } from '../media/ffmpeg.js';
+import { probeMediaOrLottie, type IngestProbeResult } from '../media/lottie.js';
 import { sampleEdgeColor, sha256File } from '../media/probe.js';
 import { ensureProxy, proxyRelPath } from '../media/proxy.js';
 import { errorMessage, slugify } from '../projects.js';
@@ -22,13 +22,14 @@ import { jsonBodyLimit, readJsonObject, resolveInsideRepo } from './http.js';
 export const UPLOAD_LIMIT_BYTES = 2 * 1024 ** 3;
 
 type AssetKind = Asset['kind'];
-const ASSET_KINDS: readonly AssetKind[] = ['image', 'video', 'audio', 'avatar', 'device'];
+const ASSET_KINDS: readonly AssetKind[] = ['image', 'video', 'audio', 'avatar', 'device', 'lottie'];
 const KIND_DIRS: Record<AssetKind, string> = {
   image: 'images',
   avatar: 'images',
   video: 'videos',
   audio: 'audio',
   device: 'devices',
+  lottie: 'lottie',
 };
 const MIME_EXTENSIONS: Record<string, string> = {
   'image/png': 'png',
@@ -60,6 +61,7 @@ const EXT_TO_MIME: Record<string, string> = {
   wav: 'audio/wav',
   m4a: 'audio/mp4',
   aac: 'audio/aac',
+  json: 'application/json',
   ttf: 'font/ttf',
   otf: 'font/otf',
   woff2: 'font/woff2',
@@ -72,7 +74,7 @@ export interface UploadInput {
   originalPath?: string;
 }
 
-function compatibleKinds(probed: ProbeResult['kind']): readonly AssetKind[] {
+function compatibleKinds(probed: IngestProbeResult['kind']): readonly AssetKind[] {
   switch (probed) {
     case 'image':
       return ['image', 'avatar', 'device'];
@@ -80,6 +82,8 @@ function compatibleKinds(probed: ProbeResult['kind']): readonly AssetKind[] {
       return ['video', 'device'];
     case 'audio':
       return ['audio'];
+    case 'lottie':
+      return ['lottie'];
     default: {
       const unhandled: never = probed;
       throw new Error(`Unhandled media kind: ${String(unhandled)}`);
@@ -87,7 +91,7 @@ function compatibleKinds(probed: ProbeResult['kind']): readonly AssetKind[] {
   }
 }
 
-function resolveKind(requested: string | undefined, probed: ProbeResult['kind'], fileName: string): AssetKind {
+function resolveKind(requested: string | undefined, probed: IngestProbeResult['kind'], fileName: string): AssetKind {
   if (!requested) return probed;
   const kind = ASSET_KINDS.find((k) => k === requested);
   if (!kind) throw new HTTPException(400, { message: `"kind" must be one of ${ASSET_KINDS.join(', ')}` });
@@ -173,12 +177,12 @@ export async function ingestUpload(root: string, input: UploadInput): Promise<As
   const staged = path.join(stagingDir, `${randomUUID()}.part`);
   try {
     const sha256 = await stageUpload(file, staged);
-    let probe: ProbeResult;
+    let probe: IngestProbeResult;
     try {
-      probe = await probeMedia(staged);
+      probe = await probeMediaOrLottie(staged);
     } catch (err) {
       const reason = errorMessage(err).trim().split('\n').pop()?.replace(`${staged}: `, '') ?? '';
-      throw new HTTPException(415, { message: `"${file.name}" is not a readable image, video, or audio file (${reason})` });
+      throw new HTTPException(415, { message: `"${file.name}" is not a readable image, video, audio, or Lottie file (${reason})` });
     }
     const kind = resolveKind(input.kind, probe.kind, file.name);
     const rel = await placeAsset(root, staged, { kind, sha256, size: file.size, fileName: file.name, mimeType: file.type });
@@ -186,7 +190,7 @@ export async function ingestUpload(root: string, input: UploadInput): Promise<As
 
     const atSec = probe.kind === 'video' && probe.durationSec ? probe.durationSec / 2 : undefined;
     const edgeColor =
-      probe.kind === 'audio'
+      probe.kind === 'audio' || probe.kind === 'lottie'
         ? undefined
         : await sampleEdgeColor(abs, { atSec }).catch((err: unknown) => {
             console.warn(`[api] edge color sampling failed for ${rel}: ${errorMessage(err)}`);
@@ -251,12 +255,12 @@ export async function ingestBufferToCloudAsset(
     const tmpFile = path.join(tmpRoot, `input.${ext}`);
     await fs.writeFile(tmpFile, input.bytes);
 
-    let probe: ProbeResult;
+    let probe: IngestProbeResult;
     try {
-      probe = await probeMedia(tmpFile);
+      probe = await probeMediaOrLottie(tmpFile);
     } catch (err) {
       const reason = errorMessage(err).trim().split('\n').pop()?.replace(`${tmpFile}: `, '') ?? '';
-      throw new HTTPException(415, { message: `"${input.fileName}" is not a readable image, video, or audio file (${reason})` });
+      throw new HTTPException(415, { message: `"${input.fileName}" is not a readable image, video, audio, or Lottie file (${reason})` });
     }
 
     const kind = resolveKind(input.kind, probe.kind, input.fileName);
@@ -277,7 +281,7 @@ export async function ingestBufferToCloudAsset(
 
     const atSec = probe.kind === 'video' && probe.durationSec ? probe.durationSec / 2 : undefined;
     const edgeColor =
-      probe.kind === 'audio'
+      probe.kind === 'audio' || probe.kind === 'lottie'
         ? undefined
         : await sampleEdgeColor(tmpFile, { atSec }).catch(() => undefined);
 
@@ -430,6 +434,7 @@ export function assetRoutes(ctx: ServerContext): Hono {
             'audio/aac',
             'audio/mp4',
             'model/gltf-binary',
+            'application/json',
             'application/octet-stream',
           ],
           maximumSizeInBytes: UPLOAD_LIMIT_BYTES,

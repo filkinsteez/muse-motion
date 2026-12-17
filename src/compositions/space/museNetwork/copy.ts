@@ -1,3 +1,4 @@
+import { screenText } from '../../../engine/videoCopy';
 import type { Locale, Project } from '../../../engine/schema';
 import { spaceStringKey } from '../strings';
 
@@ -96,9 +97,10 @@ export function museNetworkCopy(project: Project, locale: Locale, beatId: string
     if (key === 'avatarMode') continue;
     const raw = rawSpaceOverride(project, locale, beatId, key);
     if (raw !== undefined && (raw !== '' || ALLOW_EMPTY_KEYS.has(key))) {
-      out[key] = raw;
+      const explicit = beatId && project.locales[locale]?.strings[spaceStringKey(beatId, key)] !== undefined;
+      out[key] = explicit || key === 'spaceImageAsset' ? raw : screenText(locale, raw);
     } else {
-      out[key] = MUSE_NETWORK_COPY[key];
+      out[key] = screenText(locale, MUSE_NETWORK_COPY[key]);
     }
   }
   return {

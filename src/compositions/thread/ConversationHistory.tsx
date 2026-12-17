@@ -1,6 +1,7 @@
+import { screenText } from '../../engine/videoCopy';
 import { useRef, type CSSProperties, type JSX } from 'react';
 import type { Frame, Locale, Project } from '../../engine/schema';
-import { getAsset, type ResolvedLine } from '../../engine/timeline';
+import { getAsset, localizedString, type ResolvedLine } from '../../engine/timeline';
 import { FONT_STACK, langAttr } from '../../styles/text';
 import {
   buildScrollStops,
@@ -169,7 +170,7 @@ export function ConversationHistory(props: ConversationHistoryProps): JSX.Elemen
           {footerStart !== null ? <Footer opacity={footerOpacity(frame, footerStart)} locale={locale} project={project} /> : null}
         </div>
         <NavBar
-          title={props.title ?? DEFAULT_TITLE}
+          title={props.title ?? localizedString(project, locale, 'thread:title', screenText(locale, DEFAULT_TITLE))}
           locale={locale}
           leadingIconSrc={assetUrl(ICONS.chevronLeft)}
           trailingIconSrc={assetUrl(ICONS.x)}

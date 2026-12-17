@@ -1,4 +1,4 @@
-import { EASINGS } from '../../../engine/easing.js';
+import { resolveEasing } from '../../../engine/easing.js';
 import type { Easing } from '../../../engine/schema.js';
 import { revealT } from '../../thread/animation.js';
 
@@ -45,7 +45,7 @@ export function invoicesProgress(frame: number, fps: number): InvoicesProgress {
   const out = {} as InvoicesProgress;
   for (const step of Object.keys(INVOICES_STEPS) as InvoicesStep[]) {
     const f = stepFrames(step, fps);
-    out[step] = EASINGS[STEP_EASING[step]](revealT(frame, f.start, f.duration));
+    out[step] = resolveEasing(STEP_EASING[step])(revealT(frame, f.start, f.duration));
   }
   return out;
 }

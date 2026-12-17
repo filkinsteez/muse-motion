@@ -10,7 +10,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { newId } from '../src/engine/defaults.js';
 import type { Asset, Project } from '../src/engine/schema.js';
-import { probeMedia, type ProbeResult } from '../server/media/ffmpeg.js';
+import { probeMediaOrLottie, type IngestProbeResult } from '../server/media/lottie.js';
 import { sampleEdgeColor, sha256File } from '../server/media/probe.js';
 import { ensureProxy } from '../server/media/proxy.js';
 import { errorMessage, slugify } from '../server/projects.js';
@@ -18,16 +18,17 @@ import { errorMessage, slugify } from '../server/projects.js';
 type AssetKind = Asset['kind'];
 export type AssignRole = 'plate' | 'screen' | 'background' | 'device';
 
-const ASSET_KINDS: readonly AssetKind[] = ['image', 'video', 'audio', 'avatar', 'device'];
+const ASSET_KINDS: readonly AssetKind[] = ['image', 'video', 'audio', 'avatar', 'device', 'lottie'];
 const KIND_DIRS: Record<AssetKind, string> = {
   image: 'images',
   avatar: 'images',
   video: 'videos',
   audio: 'audio',
   device: 'devices',
+  lottie: 'lottie',
 };
 
-function compatibleKinds(probed: ProbeResult['kind']): readonly AssetKind[] {
+function compatibleKinds(probed: IngestProbeResult['kind']): readonly AssetKind[] {
   switch (probed) {
     case 'image':
       return ['image', 'avatar', 'device'];
@@ -35,6 +36,8 @@ function compatibleKinds(probed: ProbeResult['kind']): readonly AssetKind[] {
       return ['video', 'device'];
     case 'audio':
       return ['audio'];
+    case 'lottie':
+      return ['lottie'];
     default: {
       const unhandled: never = probed;
       throw new Error(`Unhandled media kind: ${String(unhandled)}`);
@@ -42,7 +45,7 @@ function compatibleKinds(probed: ProbeResult['kind']): readonly AssetKind[] {
   }
 }
 
-function resolveKind(requested: AssetKind | undefined, probed: ProbeResult['kind'], fileName: string): AssetKind {
+function resolveKind(requested: AssetKind | undefined, probed: IngestProbeResult['kind'], fileName: string): AssetKind {
   if (!requested) return probed;
   if (!ASSET_KINDS.includes(requested)) {
     throw new Error(`"kind" must be one of ${ASSET_KINDS.join(', ')}`);
@@ -53,10 +56,10 @@ function resolveKind(requested: AssetKind | undefined, probed: ProbeResult['kind
   return requested;
 }
 
-function extensionFor(fileName: string, probed: ProbeResult['kind']): string {
+function extensionFor(fileName: string, probed: IngestProbeResult['kind']): string {
   const fromName = path.extname(fileName).slice(1).toLowerCase();
   if (/^[a-z0-9]{1,8}$/.test(fromName)) return fromName === 'jpeg' ? 'jpg' : fromName;
-  return probed === 'video' ? 'mp4' : probed === 'audio' ? 'mp3' : 'png';
+  return probed === 'video' ? 'mp4' : probed === 'audio' ? 'mp3' : probed === 'lottie' ? 'json' : 'png';
 }
 
 async function findDuplicate(dirAbs: string, sha256: string, size: number): Promise<string | undefined> {
@@ -113,11 +116,11 @@ export async function importLocalFile(
 
   const fileName = path.basename(absSrc);
   const sha256 = await sha256File(absSrc);
-  let probe: ProbeResult;
+  let probe: IngestProbeResult;
   try {
-    probe = await probeMedia(absSrc);
+    probe = await probeMediaOrLottie(absSrc);
   } catch (err) {
-    throw new Error(`"${fileName}" is not a readable image, video, or audio file (${errorMessage(err)})`);
+    throw new Error(`"${fileName}" is not a readable image, video, audio, or Lottie file (${errorMessage(err)})`);
   }
 
   const kind = resolveKind(opts.kind, probe.kind, fileName);
@@ -144,7 +147,7 @@ export async function importLocalFile(
   const destAbs = path.join(repoRoot, rel);
   const atSec = probe.kind === 'video' && probe.durationSec ? probe.durationSec / 2 : undefined;
   const edgeColor =
-    probe.kind === 'audio'
+    probe.kind === 'audio' || probe.kind === 'lottie'
       ? undefined
       : await sampleEdgeColor(destAbs, { atSec }).catch((err: unknown) => {
           opts.onWarn?.(`Edge color sampling failed for ${rel}: ${errorMessage(err)}`);

@@ -94,6 +94,18 @@ export function computeHomography(
   return [h[0]!, h[1]!, h[2]!, h[3]!, h[4]!, h[5]!, h[6]!, h[7]!, 1];
 }
 
+// Blink's fast fixed-decimal CSS number tokenizer truncates digits past the 7th decimal place (1e-7)
+// when no exponent is present (e.g., `-0.00002325123456` silently parses as `-0.0000232`). Because
+// projective homography entries H[6] and H[7] lie in [1e-6, 1e-4] for 1°-45° 3D phone tilts, fixed
+// decimal formatting drops 3+ significant digits and makes H[6]/H[7] freeze for 2-6 frames then snap
+// by 1e-7 (a 0.17-0.26 px backwards sawtooth wiggle across the entire phone UI). Formatting non-zero
+// matrix entries in scientific notation (`toExponential(9)`) bypasses Blink's fixed-decimal path and
+// preserves full precision across every 3D pose.
+function formatMatrixNumber(n: number): string {
+  if (Math.abs(n) < 1e-12) return '0';
+  return n.toExponential(9);
+}
+
 // A front-on screen that moves (the payoff push-in) is drawn with this tiny turn about its centre (< 1px at the
 // corners, inside the bezel bleed). With a pure scale + translate matrix Skia snaps every glyph baseline to whole
 // device pixels, so a slow zoom stepped 1px every other frame; Skia treats turns under ~0.015° as axis-aligned.
@@ -109,8 +121,7 @@ function movingFrontOnTransform(tl: Vec2, sx: number, sy: number, domWidth: numb
   const cy = domHeight / 2;
   const e = tl.x + sx * (cx - cos * cx + sin * cy);
   const f = tl.y + sy * (cy - sin * cx - cos * cy);
-  const n = (v: number) => v.toPrecision(10);
-  return `matrix(${n(sx * cos)}, ${n(sy * sin)}, ${n(-sx * sin)}, ${n(sy * cos)}, ${n(e)}, ${n(f)})`;
+  return `matrix(${formatMatrixNumber(sx * cos)}, ${formatMatrixNumber(sy * sin)}, ${formatMatrixNumber(-sx * sin)}, ${formatMatrixNumber(sy * cos)}, ${formatMatrixNumber(e)}, ${formatMatrixNumber(f)})`;
 }
 
 /** Applies a 3x3 row-major homography to a source point (u, v). */
@@ -199,7 +210,7 @@ export function projectScreenHomography(opts: {
     //   [ h10  h11  0  h12 ]
     //   [  0    0   1   0  ]
     //   [ h20  h21  0   1  ]
-    const fmt = (n: number) => (Math.abs(n) < 1e-12 ? '0' : n.toPrecision(10));
+    const fmt = formatMatrixNumber;
     cssTransform = `matrix3d(${fmt(H[0])}, ${fmt(H[3])}, 0, ${fmt(H[6])}, ${fmt(H[1])}, ${fmt(H[4])}, 0, ${fmt(H[7])}, 0, 0, 1, 0, ${fmt(H[2])}, ${fmt(H[5])}, 0, 1)`;
   }
 

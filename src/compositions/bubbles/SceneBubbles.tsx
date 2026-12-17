@@ -3,7 +3,7 @@ import { useFrameContext } from '../../engine/FrameContext';
 import type { Frame, SceneBeat } from '../../engine/schema';
 import { resolveLines } from '../../engine/timeline';
 import { layoutBubbles } from '../layout/bubbleLayout';
-import { BubbleMeasureLayer, type MeasuredBubbles } from './BubbleMeasureLayer';
+import { BubbleMeasureLayer, sameMeasuredBubbles, type MeasuredBubbles } from './BubbleMeasureLayer';
 import { bubbleLines, bubbleSpecs, measureKey, sceneParticipants } from './specs';
 import { SpeechBubble } from './SpeechBubble';
 
@@ -31,7 +31,11 @@ export function SceneBubbles({ beat, frame }: { beat: SceneBeat; frame: Frame })
   const key = useMemo(() => measureKey(specs, format.id, locale), [specs, format.id, locale]);
 
   const [measured, setMeasured] = useState<{ key: string; sizes: MeasuredBubbles } | null>(null);
-  const onMeasured = useCallback((sizes: MeasuredBubbles) => setMeasured({ key, sizes }), [key]);
+  const onMeasured = useCallback(
+    (sizes: MeasuredBubbles) =>
+      setMeasured((prev) => (prev && prev.key === key && sameMeasuredBubbles(prev.sizes, sizes) ? prev : { key, sizes })),
+    [key],
+  );
   const sizes = measured && measured.key === key ? measured.sizes : null;
 
   const rects = useMemo(

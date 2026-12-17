@@ -14,12 +14,14 @@ import {
   editDeviceOverlay,
   setDeviceOverlayEnabled,
 } from '../../editor/timeline/deviceOverlayOps';
+import { overlaysByIds } from '../../editor/timeline/deviceOverlayGroupOps';
 import { ErrorBoundary } from '../../editor/ui/panel';
 import { InlineSecondsField } from '../components/DialScrub';
 import { CardClipS2 } from './CardClipS2';
 import { EntranceInspectorS2 } from './EntranceInspectorS2';
 import { MessageInspectorS2 } from './MessageInspectorS2';
 import { MultiMessageInspectorS2 } from './MultiMessageInspectorS2';
+import { MultiPhoneInspectorS2 } from './MultiPhoneInspectorS2';
 import { PhoneClipS2 } from './PhoneClipS2';
 import { PoseInspectorS2 } from './PoseInspectorS2';
 import { PunchInInspectorS2 } from './PunchInInspectorS2';
@@ -80,7 +82,17 @@ export function InspectorS2() {
     }
   }, [hasScript, tab]);
 
-  // 0. Device Overlay Inspector (when a clip on the separate Device track is selected)
+  // 0. Multi-phone Inspector (2+ Device track clips shift-selected together)
+  const groupOverlays = selection.deviceOverlayIds ? overlaysByIds(project, selection.deviceOverlayIds) : [];
+  if (groupOverlays.length > 1) {
+    return (
+      <ErrorBoundary label="Multi-phone inspector" resetKey="multi-phone">
+        <MultiPhoneInspectorS2 overlays={groupOverlays} />
+      </ErrorBoundary>
+    );
+  }
+
+  // 1. Device Overlay Inspector (when a clip on the separate Device track is selected)
   if (deviceOverlay) {
     const asPhone = deviceOverlayAsPhoneBeat(deviceOverlay);
 

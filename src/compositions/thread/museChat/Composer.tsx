@@ -1,10 +1,13 @@
-import { Fragment, useCallback, useLayoutEffect, useRef, useState, type CSSProperties, type JSX } from 'react';
+import { Fragment, useCallback, useLayoutEffect, useRef, useState, type CSSProperties, type JSX, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { continueRender, delayRender } from '../../../engine/readiness';
 import type { Locale } from '../../../engine/schema';
-import { localeTextStyle } from '../../../styles/text';
+import { langAttr, localeTextStyle } from '../../../styles/text';
 import { Icon } from './Chrome';
+import { splitAtWrapBreaks, visualLineCount } from './timeline';
 import { COLORS, COMPOSER, CURSOR, LINE_HEIGHT, MUSE_CHAT_ASSETS, RING, SCREEN, TYPE } from './tokens';
+
+export { splitAtWrapBreaks, visualLineCount };
 
 const caretStyle: CSSProperties = {
   width: CURSOR.width,
@@ -25,27 +28,8 @@ const button: CSSProperties = {
 const textInset = (COMPOSER.button - LINE_HEIGHT) / 2;
 const caretTop = (LINE_HEIGHT - CURSOR.height) / 2;
 
-/** Splits `text` at pre-measured soft line-break UTF-16 indices so partial words never flash on line N before wrapping to N+1. */
-export function splitAtWrapBreaks(text: string, breaks: readonly number[]): string[] {
-  if (!text || breaks.length === 0) return [text];
-  const lines: string[] = [];
-  let start = 0;
-  for (const br of breaks) {
-    if (br <= start) continue;
-    if (br >= text.length) break;
-    lines.push(text.slice(start, br));
-    start = br;
-  }
-  lines.push(text.slice(start));
-  return lines;
-}
-
-/**
- * Measures UTF-16 indices where `fullText` naturally soft-wraps inside `el`. Uses geometric comparison against
- * each line's own start so it remains accurate even inside Phone3D's tilted perspective `matrix3d` transform.
- */
-function measureWrapBreaks(el: HTMLElement, text: string, locale: Locale): number[] | null {
-  const node = el.firstChild;
+function measureBreaksOnElement(target: HTMLElement, text: string, locale: Locale): number[] | null {
+  const node = target.firstChild;
   if (!node || node.nodeType !== Node.TEXT_NODE || !text) return null;
   if (typeof document === 'undefined' || typeof document.createRange !== 'function') return null;
   const range = document.createRange();
@@ -92,6 +76,55 @@ function measureWrapBreaks(el: HTMLElement, text: string, locale: Locale): numbe
   return sawAnyRect ? breaks : null;
 }
 
+/**
+ * Measures UTF-16 indices where `fullText` naturally soft-wraps inside `el`.
+ * When layout width is available (`el.offsetWidth > 0`), measures via a transient `scale = 1`
+ * probe on `document.body` outside Phone3D's perspective `matrix3d` transform so every frame
+ * and parallel render worker gets bit-identical wrap breaks regardless of 3D pose.
+ */
+function measureWrapBreaks(el: HTMLElement, text: string, locale: Locale): number[] | null {
+  if (!text) return null;
+  const width = el.offsetWidth;
+  if (width > 0 && typeof document !== 'undefined' && document.body && typeof getComputedStyle === 'function') {
+    const computed = getComputedStyle(el);
+    const probe = document.createElement('p');
+    probe.lang = langAttr(locale);
+    probe.setAttribute('aria-hidden', 'true');
+    Object.assign(probe.style, {
+      position: 'fixed',
+      left: '-99999px',
+      top: '0',
+      width: `${width}px`,
+      margin: '0',
+      padding: '0',
+      boxSizing: 'border-box',
+      visibility: 'hidden',
+      pointerEvents: 'none',
+      fontFamily: computed.fontFamily,
+      fontSize: computed.fontSize,
+      lineHeight: computed.lineHeight,
+      fontWeight: computed.fontWeight,
+      fontVariationSettings: computed.fontVariationSettings,
+      fontFeatureSettings: computed.fontFeatureSettings,
+      fontKerning: computed.fontKerning,
+      letterSpacing: computed.letterSpacing,
+      wordSpacing: computed.wordSpacing,
+      whiteSpace: computed.whiteSpace,
+      overflowWrap: computed.overflowWrap,
+      wordBreak: computed.wordBreak,
+      lineBreak: computed.lineBreak,
+    });
+    probe.textContent = text;
+    document.body.appendChild(probe);
+    try {
+      return measureBreaksOnElement(probe, text, locale);
+    } finally {
+      probe.remove();
+    }
+  }
+  return measureBreaksOnElement(el, text, locale);
+}
+
 function sameBreaks(a: readonly number[] | null, b: readonly number[] | null): boolean {
   if (a === b) return true;
   if (!a || !b || a.length !== b.length) return false;
@@ -99,20 +132,16 @@ function sameBreaks(a: readonly number[] | null, b: readonly number[] | null): b
   return true;
 }
 
-// Figma "Composer": `bottom` is the bottom edge of the block including its 10px margins. The field grows upward
-// with the typed text (up to COMPOSER.maxLines, newest lines kept in view) and its buttons stay on the last line.
-export function Composer(props: {
-  bottom: number;
-  text: string;
-  fullText?: string;
-  holdsReadiness?: boolean;
-  caretOpacity: number;
-  placeholder: string;
-  locale: Locale;
-  assetUrl: (path: string) => string;
-}): JSX.Element {
-  const { text, fullText, holdsReadiness = false, caretOpacity, locale, assetUrl } = props;
-  const measureRef = useRef<HTMLParagraphElement>(null);
+/**
+ * Measures soft-wrap UTF-16 break indices of `fullText` against `measureRef`, re-measuring after
+ * `document.fonts.ready` and holding render readiness when `holdsReadiness` is true.
+ */
+export function useComposerWrapBreaks(
+  measureRef: RefObject<HTMLParagraphElement | null>,
+  fullText: string | undefined,
+  locale: Locale,
+  holdsReadiness: boolean,
+): number[] | null {
   const [wrapBreaks, setWrapBreaks] = useState<number[] | null>(null);
 
   const measure = useCallback(() => {
@@ -123,20 +152,21 @@ export function Composer(props: {
     }
     const next = measureWrapBreaks(el, fullText, locale);
     setWrapBreaks((prev) => (sameBreaks(prev, next) ? prev : next));
-  }, [fullText, locale]);
+  }, [measureRef, fullText, locale]);
 
   useLayoutEffect(measure, [measure]);
 
   useLayoutEffect(() => {
-    if (!holdsReadiness || !fullText) return;
-    const handle = delayRender('composer wrap layout');
+    if (!fullText) return;
+    const fonts = typeof document !== 'undefined' ? document.fonts : undefined;
+    if (!holdsReadiness && (!fonts || fonts.status === 'loaded')) return;
+    const handle = holdsReadiness ? delayRender('composer wrap layout') : null;
     let released = false;
     const release = () => {
       if (released) return;
       released = true;
-      continueRender(handle);
+      if (handle !== null) continueRender(handle);
     };
-    const fonts = typeof document !== 'undefined' ? document.fonts : undefined;
     (fonts ? fonts.ready : Promise.resolve()).then(() => {
       if (released) return;
       flushSync(measure);
@@ -144,6 +174,36 @@ export function Composer(props: {
     }, release);
     return release;
   }, [holdsReadiness, fullText, measure]);
+
+  return wrapBreaks;
+}
+
+// Figma "Composer": `bottom` is the bottom edge of the block including its 10px margins. The field grows upward
+// with the typed text (up to COMPOSER.maxLines, newest lines kept in view) and its buttons stay on the last line.
+export function Composer(props: {
+  bottom: number;
+  text: string;
+  fullText?: string;
+  holdsReadiness?: boolean;
+  measureRef?: RefObject<HTMLParagraphElement | null>;
+  wrapBreaks?: readonly number[] | null;
+  extraHeight?: number;
+  caretOpacity: number;
+  placeholder: string;
+  locale: Locale;
+  assetUrl: (path: string) => string;
+}): JSX.Element {
+  const { text, fullText, holdsReadiness = false, caretOpacity, locale, assetUrl } = props;
+  const internalMeasureRef = useRef<HTMLParagraphElement>(null);
+  const activeMeasureRef = props.measureRef ?? internalMeasureRef;
+  const managesOwnBreaks = props.wrapBreaks === undefined;
+  const measuredBreaks = useComposerWrapBreaks(
+    activeMeasureRef,
+    managesOwnBreaks ? fullText : undefined,
+    locale,
+    managesOwnBreaks ? holdsReadiness : false,
+  );
+  const wrapBreaks = managesOwnBreaks ? measuredBreaks : props.wrapBreaks;
 
   const inputStyle: CSSProperties = {
     margin: 0,
@@ -153,7 +213,14 @@ export function Composer(props: {
     ...localeTextStyle(locale),
   };
 
-  const lines = text ? splitAtWrapBreaks(text, wrapBreaks ?? []) : [];
+  const breaks = wrapBreaks ?? [];
+  const lines = text ? splitAtWrapBreaks(text, breaks) : [];
+  const lineCount = visualLineCount(text, breaks);
+  const extraHeight = Math.max(0, props.extraHeight ?? 0);
+  const explicitHeight = wrapBreaks !== null || extraHeight > 0;
+  // Pin text to the top while growing 1..maxLines so line 1 glides smoothly with the rising pill border
+  // without clipping; pin to the bottom when empty (during post-send shrink) or scrolling past maxLines.
+  const pinBottom = !text || lineCount > COMPOSER.maxLines;
 
   return (
     <div
@@ -163,7 +230,7 @@ export function Composer(props: {
         left: COMPOSER.marginX,
         bottom: SCREEN.height - props.bottom + COMPOSER.marginY,
         width: SCREEN.width - COMPOSER.marginX * 2,
-        minHeight: COMPOSER.height,
+        ...(explicitHeight ? { height: COMPOSER.height + extraHeight } : { minHeight: COMPOSER.height }),
         boxSizing: 'border-box',
         padding: COMPOSER.padding,
         borderRadius: COMPOSER.radius,
@@ -183,18 +250,19 @@ export function Composer(props: {
           position: 'relative',
           flex: '1 0 0',
           minWidth: 1,
+          alignSelf: pinBottom ? 'flex-end' : 'flex-start',
           boxSizing: 'border-box',
           padding: `${textInset}px 0`,
           maxHeight: LINE_HEIGHT * COMPOSER.maxLines + textInset * 2,
           overflow: 'hidden',
           display: 'flex',
           flexDirection: 'column',
-          justifyContent: 'flex-end',
+          justifyContent: pinBottom ? 'flex-end' : 'flex-start',
         }}
       >
         {fullText ? (
           <p
-            ref={measureRef}
+            ref={activeMeasureRef}
             aria-hidden
             style={{
               ...inputStyle,

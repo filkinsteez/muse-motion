@@ -14,7 +14,7 @@ export interface SequenceInput {
   fps: number;
 }
 
-/** A slice of a plate's audio placed on the output timeline. */
+/** A slice of a soundtrack or plate placed on the output timeline. */
 export interface AudioClip {
   path: string;
   sourceStartSec: number;
@@ -71,7 +71,7 @@ export async function encodeProres(
   await ffmpeg('ProRes 4444 encode', args, opts.signal);
 }
 
-/** JPEG/PNG sequence → H.264 High yuv420p MP4 for review and social, with optional plate audio. */
+/** JPEG/PNG sequence → H.264 High yuv420p MP4 for review and social, with optional audio. */
 export async function encodeMp4(
   input: SequenceInput,
   outFile: string,
@@ -95,7 +95,8 @@ export async function encodeMp4(
     graph.push(clips.length === 1 ? '[a0]apad[aout]' : `${labels}amix=inputs=${clips.length}:duration=longest:normalize=0,apad[aout]`);
   }
   args.push('-filter_complex', graph.join(';'), '-map', '[v]');
-  if (clips.length) args.push('-map', '[aout]', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2');
+  // A millisecond movie timescale rounds AAC edit lists on fractional-second cuts.
+  if (clips.length) args.push('-map', '[aout]', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2', '-movie_timescale', '48000');
   else args.push('-an');
 
   args.push(

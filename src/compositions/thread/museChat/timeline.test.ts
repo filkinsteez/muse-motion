@@ -3,6 +3,8 @@ import {
   caretBlink,
   chatMotionSpans,
   chatTimeline,
+  composerExpansion,
+  composerWrapStops,
   graphemes,
   keyboardProgress,
   keyPress,
@@ -10,6 +12,7 @@ import {
   typedCount,
   typedText,
   typingPlan,
+  visualLineCount,
   type ChatLine,
   type TypingPlan,
 } from './timeline';
@@ -276,5 +279,50 @@ describe('keyboard and rows', () => {
       [0, 8, 'muse chat message'],
       [70, 78, 'muse chat message'],
     ]);
+  });
+
+  it('eases multi-line composer expansion smoothly and hands off to the sent row with zero downward dip', () => {
+    const prompt = 'Ask Paul when he wants to ski, and book the passes.';
+    const breakAt = prompt.indexOf('book');
+    expect(visualLineCount(prompt.slice(0, breakAt), [breakAt])).toBe(1);
+    expect(visualLineCount(prompt.slice(0, breakAt + 1), [breakAt])).toBe(2);
+    expect(visualLineCount('Line 1\nLine 2', [])).toBe(2);
+
+    const tl = chatTimeline([agent(0), user(32, true), agent(98)], 24, { typeSeconds: 1.5, sendPauseSeconds: 0.25 });
+    const intro = tl.intro!;
+    const plan = typingPlan(prompt, 'en-US', intro.typeStart, intro.typeEnd - intro.typeStart, { variation: 1, seed: 0 });
+    const stops = composerWrapStops(plan, intro, [breakAt], 22, 5);
+    expect(stops).toHaveLength(1);
+    const wrapFrame = stops[0]!.frame;
+    expect(stops[0]!.delta).toBe(22);
+
+    // Before wrap: 0 extra height.
+    expect(composerExpansion(wrapFrame - 1, intro, stops, 24)).toEqual({ growExtra: 0, pillExtra: 0 });
+
+    // During the 6-frame easeOutCubic ramp: growExtra === pillExtra and monotonically rises 0 -> 22.
+    let prev = 0;
+    for (let f = wrapFrame; f <= wrapFrame + 5; f++) {
+      const exp = composerExpansion(f, intro, stops, 24);
+      expect(exp.growExtra).toBeCloseTo(exp.pillExtra, 9);
+      expect(exp.growExtra).toBeGreaterThan(prev);
+      prev = exp.growExtra;
+    }
+    expect(composerExpansion(wrapFrame + 5, intro, stops, 24)).toEqual({ growExtra: 22, pillExtra: 22 });
+
+    // On send: pill clears cleanly to 0 across all 180° shutter sub-frames, while row 0 (above the composer)
+    // moves monotonically UP (offset never dips) and the sent user row starts at offset 0 with full sendRisePx rise.
+    const heights = [88, 68, 44];
+    expect(composerExpansion(intro.send - 0.2143, intro, stops, 24).pillExtra).toBe(0);
+    expect(composerExpansion(intro.send, intro, stops, 24).pillExtra).toBe(0);
+    expect(composerExpansion(intro.send - 1 + 0.2143, intro, stops, 24).pillExtra).toBe(22);
+    let prevOffset0 = 22;
+    for (let f = intro.send; f <= intro.send + 10; f++) {
+      const exp = composerExpansion(f, intro, stops, 24);
+      const rf = rowFrames(tl, heights, 44, 12, f, 24, exp.growExtra);
+      expect(rf[1]!.offset).toBe(0);
+      expect(rf[0]!.offset).toBeGreaterThanOrEqual(prevOffset0 - 1e-9);
+      prevOffset0 = rf[0]!.offset;
+    }
+    expect(prevOffset0).toBeCloseTo(68 + 12, 9);
   });
 });

@@ -202,6 +202,7 @@ function TransitionEdgeBlockS2({ beat, phase, fps }: { beat: Beat; phase: Transi
       const merged: BeatTransition = { ...cur, ...patch };
       if (merged.focusX === undefined) delete merged.focusX;
       if (merged.focusY === undefined) delete merged.focusY;
+      if (!merged.panY) delete merged.panY;
       setTransitionOnBeat(b, phase, merged);
     }, `transition:${phase}:${key}`);
   };
@@ -212,6 +213,7 @@ function TransitionEdgeBlockS2({ beat, phase, fps }: { beat: Beat; phase: Transi
 
   const zoomMag = transition ? Number(resolveTransitionZoomMagnitude(transition, phase).toFixed(2)) : 1.5;
   const warpPct = transition ? Math.round((transition.warp ?? DEFAULT_TRANSITION_WARP) * 100) : Math.round(DEFAULT_TRANSITION_WARP * 100);
+  const panPct = Math.round((transition?.panY ?? 0) * 100);
   const focusXPct = Math.round((transition?.focusX ?? DEFAULT_TRANSITION_FOCUS) * 100);
   const focusYPct = Math.round((transition?.focusY ?? DEFAULT_TRANSITION_FOCUS) * 100);
   const hasCustomFocus =
@@ -275,12 +277,22 @@ function TransitionEdgeBlockS2({ beat, phase, fps }: { beat: Beat; phase: Transi
             <DialScrub
               label="Zoom"
               value={zoomMag}
-              min={kind === 'lens-warp' ? 1 : 1.05}
+              min={1}
               max={4}
-              step={0.05}
+              step={0.01}
               unit="×"
               testId={`dial-transition-${phase}-zoom`}
               onChange={(v) => updateTransition({ zoom: Math.round(v * 100) / 100 }, 'zoom')}
+            />
+            <DialScrub
+              label="Pan"
+              value={panPct}
+              min={-100}
+              max={100}
+              step={1}
+              unit="%"
+              testId={`dial-transition-${phase}-pan`}
+              onChange={(pct) => updateTransition({ panY: Math.max(-1, Math.min(1, Math.round(pct) / 100)) }, 'pan')}
             />
             {kind === 'lens-warp' && (
               <DialScrub

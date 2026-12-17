@@ -91,4 +91,18 @@ describe('FamilyHubSpace', () => {
     act(() => root.render(<SharedSpace {...shared} />));
     expect(container.querySelector('[data-space-screen="sharedSpace"]')).not.toBeNull();
   });
+
+  it('keeps the pickup assignment slot and main content column at fixed heights across states (zero flex reflow wiggle)', () => {
+    const before = render({ animate: false, state: 'before' });
+    const beforeSlot = before.querySelector<HTMLElement>('[data-fh="assignment"]');
+    const content = before.children[1] as HTMLElement;
+    expect(beforeSlot?.style.height).toBe('64px');
+    expect(content.style.height).toBe('738px');
+
+    const mid = render({ frame: 14 });
+    expect(mid.querySelector<HTMLElement>('[data-fh="assignment"]')?.style.height).toBe('64px');
+
+    const after = render({ animate: false, state: 'after' });
+    expect(after.querySelector<HTMLElement>('[data-fh="assignment"]')?.style.height).toBe('64px');
+  });
 });
